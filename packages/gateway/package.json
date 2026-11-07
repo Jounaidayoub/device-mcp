@@ -17,9 +17,15 @@
     "start": "node dist/server.js"
   },
   "dependencies": {
+    "@better-auth/cimd": "^1.7.18",
+    "@better-auth/mcp": "^1.7.18",
     "@device-mcp/core": "workspace:*",
-    "@hono/node-server": "^1.13.0",
-    "hono": "^4.6.0",
-    "zod": "^4.0.0"
+    "@hono/node-server": "^2.1.6",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "better-auth": "^1.7.18",
+    "better-sqlite3": "^13.0.3",
+    "hono": "^4.13.17",
+    "jose": "^6.2.15",
+    "zod": "^4.6.7"
   }
 }
