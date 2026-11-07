@@ -315,7 +315,9 @@ async function runChecks(): Promise<number> {
     console.log("");
     console.log(`verify: ${passed} passed, ${failures} failed, ${receipts.length} receipts`);
     console.log("UNPROVEN real JWT OAuth (x-sub stub only, never verified here)");
-    console.log("UNPROVEN MCP Inspector CLI (run USE_INSPECTOR=1 pnpm verify to prove)");
+    if (process.env.USE_INSPECTOR !== "1") {
+      console.log("UNPROVEN MCP Inspector CLI (run USE_INSPECTOR=1 pnpm verify to prove)");
+    }
     console.log("UNPROVEN WS transport (GET /ws is a 501 stub)");
     console.log("UNPROVEN dashboard UI (no web surface; see pnpm verify:browser SKIPs)");
     return failures > 0 ? 1 : 0;
@@ -366,19 +368,38 @@ async function runChecks(): Promise<number> {
 
     if (process.env.USE_INSPECTOR === "1") {
       try {
-        const { execFileSync } = await import("node:child_process");
-        const out = execFileSync(
-          "pnpm",
-          [
-            "dlx",
-            "@modelcontextprotocol/inspector",
-            "--cli",
-            `${base}/mcp`,
-            "--method",
-            "tools/list",
-          ],
-          { encoding: "utf8", timeout: 60000 },
-        );
+        const { execFile } = await import("node:child_process");
+        const out = await new Promise<string>((resolve, reject) => {
+          execFile(
+            "pnpm",
+            [
+              "dlx",
+              "@modelcontextprotocol/inspector",
+              "--cli",
+              `${base}/mcp`,
+              "--transport",
+              "http",
+              "--method",
+              "tools/list",
+              "--header",
+              `x-sub: ${SUB}`,
+              "--protocol-era",
+              "modern",
+              "--connect-timeout",
+              "30000",
+            ],
+            { encoding: "utf8", timeout: 90000 },
+            (error, stdout, stderr) => {
+              if (error) {
+                const combined = `${stdout}\n${stderr}`;
+                // eslint-disable-next-line no-unsafe-optional-chaining
+                if (!combined.trim()) return reject(error);
+                return resolve(combined);
+              }
+              resolve(stdout + "\n" + stderr);
+            },
+          );
+        });
         record(
           "inspector --cli tools/list",
           out.includes("list_devices"),
