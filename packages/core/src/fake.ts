@@ -3,13 +3,13 @@ import {
   textResult,
   type ToolCallInput,
   type ToolCallResult,
+  type ToolName,
 } from "./call.js";
 import type {
   DeviceConnection,
   DeviceInfo,
   DeviceRecord,
 } from "./device.js";
-import { validateToolArgs, type ToolName } from "./tool.js";
 
 export type FakeToolHandler = (
   input: ToolCallInput,
@@ -43,12 +43,10 @@ export class InMemoryDeviceConnection implements DeviceConnection {
   async call(input: ToolCallInput, signal?: AbortSignal): Promise<ToolCallResult> {
     if (!this.online) throw new Error(`Device offline: ${this.info.id}`);
     const parsed = parseToolCallInput(input);
-
-    const args = validateToolArgs(parsed.name, parsed.arguments);
     this.calls.push(parsed);
     const handler = this.handlers[parsed.name];
-    if (handler) return handler(parsed, args as Record<string, unknown>, signal);
-    return textResult(`${parsed.name}: ${JSON.stringify(args)}`);
+    if (handler) return handler(parsed, parsed.arguments, signal);
+    return textResult(`${parsed.name}: ${JSON.stringify(parsed.arguments)}`);
   }
 
   cancel(id: string): void {

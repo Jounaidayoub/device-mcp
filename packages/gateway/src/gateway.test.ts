@@ -113,7 +113,7 @@ describe("gateway MCP shell", () => {
     assert.equal(missing.error?.code, -32004);
   });
 
-  it("invalid tool args surface as isError tool result, not protocol error", async () => {
+  it("tool args pass through to the device for host-side validation", async () => {
     const registry = new DeviceRegistry();
     registry.register(
       createFakeDevice({
@@ -126,8 +126,9 @@ describe("gateway MCP shell", () => {
       { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read", arguments: { device: "d1" } } },
       "alice",
     );
-    assert.equal(res.result?.isError, true);
     assert.equal(res.error, undefined);
+    assert.notEqual(res.result?.isError, true);
+    assert.match(res.result?.content?.[0]?.text ?? "", /read/);
   });
 
   it("unknown tool / method are protocol errors", async () => {

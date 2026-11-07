@@ -2,14 +2,11 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   parseToolCallInput,
+  toolNameSchema,
   type ToolCallInput,
   type ToolCallResult,
-} from "./call.js";
-import {
-  toolNameSchema,
-  validateToolArgs,
   type ToolName,
-} from "./tool.js";
+} from "./call.js";
 
 export const deviceInfoSchema = z.object({
   id: z.string().min(1),
@@ -148,11 +145,17 @@ export async function routeToolCall(options: {
 }): Promise<ToolCallResult> {
   const record = options.registry.require(options.deviceId);
   assertDeviceOwned(record.info, options.sub);
-  const validated = validateToolArgs(options.name, options.args);
+  if (
+    typeof options.args !== "object" ||
+    options.args === null ||
+    Array.isArray(options.args)
+  ) {
+    throw new Error("Tool arguments must be an object");
+  }
   const input: ToolCallInput = parseToolCallInput({
     id: options.id ?? randomUUID(),
     name: options.name,
-    arguments: validated,
+    arguments: options.args,
   });
   return record.connection.call(input, options.signal);
 }

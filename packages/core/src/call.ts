@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { toolNameSchema } from "./tool.js";
+
+export const toolNames = ["read", "bash", "edit", "write"] as const;
+export type ToolName = (typeof toolNames)[number];
+
+export const toolNameSchema = z.enum(toolNames);
+
+export function isToolName(value: unknown): value is ToolName {
+  return toolNameSchema.safeParse(value).success;
+}
 
 export const toolCallInputSchema = z.object({
   id: z.string().uuid(),

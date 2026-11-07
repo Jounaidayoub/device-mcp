@@ -11,14 +11,12 @@ import {
   filterDevicesForOwner,
   isDeviceOwnedBy,
   listDevices,
-  makeTool,
   parseDeviceInfo,
   parseProtocolMessage,
   parseToolCallInput,
   parseToolCallResult,
   routeToolCall,
   textResult,
-  validateToolArgs,
   type DeviceInfo,
 } from "./index.js";
 
@@ -36,7 +34,7 @@ function info(over: Partial<DeviceInfo> = {}): DeviceInfo {
   };
 }
 
-describe("ToolCallInput / ToolCallResult validation", () => {
+describe("ToolCallInput / ToolCallResult wire validation", () => {
   it("parses a valid call", () => {
     const parsed = parseToolCallInput({
       id: "123e4567-e89b-12d3-a456-426614174000",
@@ -66,6 +64,15 @@ describe("ToolCallInput / ToolCallResult validation", () => {
     );
   });
 
+  it("passes tool arguments through untouched", () => {
+    const parsed = parseToolCallInput({
+      id: "123e4567-e89b-12d3-a456-426614174000",
+      name: "write",
+      arguments: { path: "a", anything: [1, 2, 3] },
+    });
+    assert.deepEqual(parsed.arguments, { path: "a", anything: [1, 2, 3] });
+  });
+
   it("round-trips text/image results and helpers", () => {
     assert.deepEqual(textResult("hi"), {
       content: [{ type: "text", text: "hi" }],
@@ -77,53 +84,6 @@ describe("ToolCallInput / ToolCallResult validation", () => {
     });
     assert.equal(parsed.content[0]?.type, "image");
     assert.throws(() => parseToolCallResult({ content: [{ type: "x" }] }));
-  });
-});
-
-describe("per-tool argument schemas (cloned from Pi)", () => {
-  it("read: path required, offset/limit optional ints >= 1", () => {
-    assert.deepEqual(validateToolArgs("read", { path: "a" }), { path: "a" });
-    validateToolArgs("read", { path: "a", offset: 3, limit: 10 });
-    assert.throws(() => validateToolArgs("read", {}));
-    assert.throws(() => validateToolArgs("read", { path: "a", offset: 0 }));
-    assert.throws(() => validateToolArgs("read", { path: "a", limit: 1.5 }));
-  });
-
-  it("bash: command required non-empty, timeout positive", () => {
-    validateToolArgs("bash", { command: "ls" });
-    validateToolArgs("bash", { command: "ls", timeout: 5 });
-    assert.throws(() => validateToolArgs("bash", { command: "" }));
-    assert.throws(() => validateToolArgs("bash", { command: "ls", timeout: 0 }));
-  });
-
-  it("edit: edits[] with oldText/newText, at least one edit", () => {
-    validateToolArgs("edit", {
-      path: "a",
-      edits: [{ oldText: "x", newText: "y" }],
-    });
-    assert.throws(() => validateToolArgs("edit", { path: "a", edits: [] }));
-    assert.throws(() =>
-      validateToolArgs("edit", { path: "a", edits: [{ oldText: "", newText: "y" }] }),
-    );
-    assert.throws(() => validateToolArgs("edit", { path: "a", edits: [{ oldText: "x" }] }));
-  });
-
-  it("write: path + content (content may be empty)", () => {
-    validateToolArgs("write", { path: "a", content: "" });
-    assert.throws(() => validateToolArgs("write", { path: "a" }));
-  });
-
-  it("makeTool validates params before handler runs", async () => {
-    let ran = false;
-    const tool = makeTool("read", async () => {
-      ran = true;
-      return textResult("ok");
-    });
-    await assert.rejects(tool.execute("id-1", { path: "" }));
-    assert.equal(ran, false);
-    const result = await tool.execute("id-1", { path: "a.txt" });
-    assert.equal(result.content[0]?.type, "text");
-    assert.equal(tool.name, "read");
   });
 });
 
@@ -188,7 +148,7 @@ describe("owner filter + registry", () => {
 });
 
 describe("InMemoryDeviceConnection fake", () => {
-  it("describe returns info; call validates + records + echoes by default", async () => {
+  it("describe returns info; call records + echoes by default", async () => {
     const { connection } = createFakeDevice(info());
     assert.deepEqual(await connection.describe(), info());
     const result = await connection.call({
@@ -203,7 +163,7 @@ describe("InMemoryDeviceConnection fake", () => {
     assert.equal(connection.calls.length, 1);
   });
 
-  it("dispatches to custom handler with validated args", async () => {
+  it("dispatches to custom handler with args", async () => {
     const { connection } = createFakeDevice(info(), {
       bash: async (_input, args) => textResult(`ran:${args.command}`),
     });
@@ -215,14 +175,14 @@ describe("InMemoryDeviceConnection fake", () => {
     assert.equal((result.content[0] as { text: string }).text, "ran:echo ok");
   });
 
-  it("rejects invalid tool args and fails when offline", async () => {
+  it("fails when offline and rejects bad wire input", async () => {
     const { connection } = createFakeDevice(info());
     await assert.rejects(
       connection.call({
-        id: "123e4567-e89b-12d3-a456-426614174000",
-        name: "write",
-        arguments: { path: "a" },
-      }),
+        id: "not-a-uuid",
+        name: "read",
+        arguments: {},
+      } as never),
     );
     connection.setOnline(false);
     await assert.rejects(connection.describe(), /offline/);
@@ -256,11 +216,10 @@ describe("routing: listDevices + routeToolCall", () => {
       { id: "a", name: "laptop", platform: "linux", online: true },
       { id: "b", name: "laptop", platform: "linux", online: false },
     ]);
-
     assert.deepEqual(await listDevices(registry, other), []);
   });
 
-  it("routeToolCall checks owner, validates args, calls connection", async () => {
+  it("routeToolCall checks owner, passes args through, calls connection", async () => {
     const registry = new DeviceRegistry();
     const { record, connection } = createFakeDevice(info({ id: "a" }), {
       read: async (_input, args) => textResult(`file:${args.path}`),
@@ -276,7 +235,6 @@ describe("routing: listDevices + routeToolCall", () => {
     });
     assert.equal((result.content[0] as { text: string }).text, "file:x.txt");
     assert.equal(connection.calls.length, 1);
-
     assert.match(connection.calls[0]!.id, /^[0-9a-f-]{36}$/i);
 
     await assert.rejects(
@@ -288,7 +246,8 @@ describe("routing: listDevices + routeToolCall", () => {
       DeviceNotFoundError,
     );
     await assert.rejects(
-      routeToolCall({ registry, sub: owner, deviceId: "a", name: "read", args: {} }),
+      routeToolCall({ registry, sub: owner, deviceId: "a", name: "read", args: [] }),
+      /must be an object/,
     );
   });
 });
