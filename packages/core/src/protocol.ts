@@ -1,0 +1,42 @@
+import { z } from "zod";
+import { toolCallInputSchema, toolCallResultSchema } from "./call.js";
+import { deviceInfoSchema } from "./device.js";
+
+export const helloMessageSchema = z.object({
+  type: z.literal("hello"),
+  info: deviceInfoSchema,
+});
+export const callMessageSchema = z.object({
+  type: z.literal("call"),
+  call: toolCallInputSchema,
+});
+export const resultMessageSchema = z.object({
+  type: z.literal("result"),
+  id: z.string().min(1),
+  result: toolCallResultSchema,
+});
+export const cancelMessageSchema = z.object({
+  type: z.literal("cancel"),
+  id: z.string().min(1),
+});
+
+export const protocolMessageSchema = z.discriminatedUnion("type", [
+  helloMessageSchema,
+  callMessageSchema,
+  resultMessageSchema,
+  cancelMessageSchema,
+]);
+export type ProtocolMessage = z.infer<typeof protocolMessageSchema>;
+
+export type HelloMessage = z.infer<typeof helloMessageSchema>;
+export type CallMessage = z.infer<typeof callMessageSchema>;
+export type ResultMessage = z.infer<typeof resultMessageSchema>;
+export type CancelMessage = z.infer<typeof cancelMessageSchema>;
+
+export function parseProtocolMessage(value: unknown): ProtocolMessage {
+  return protocolMessageSchema.parse(value);
+}
+
+export function isProtocolMessage(value: unknown): value is ProtocolMessage {
+  return protocolMessageSchema.safeParse(value).success;
+}

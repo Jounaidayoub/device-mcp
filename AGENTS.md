@@ -8,6 +8,7 @@
 - If testing requires the user's actual browser, use Chrome DevTools MCP.
 - Delegate bounded mechanical work to cheaper agents, while guiding and orchestrating their work.
 - Use cf for Cloudflare operations. Commit code, .env examples, migrations, and docs only — never credentials or runtime state.
+- No comments at all.
 
 ## Context pointers
 
