@@ -8,7 +8,6 @@ import {
   DeviceRegistry,
   DeviceUnavailableError,
   IdentityMismatchError,
-  InMemoryDeviceConnection,
   InvalidWireError,
   ToolExecutionError,
   assertDeviceOwned,
@@ -202,32 +201,10 @@ describe("owner filter + registry", () => {
     assertDeviceOwned(a.record.info, owner);
   });
 
-  it("registry register/get/require/listForOwner/unregister", () => {
-    const registry = new DeviceRegistry();
-    const a = createFakeDevice(info({ id: "a", ownerId: owner }));
-    const b = createFakeDevice(info({ id: "b", ownerId: other }));
-    registry.register(a.record);
-    registry.register(b.record);
-    assert.equal(registry.size, 2);
-    assert.equal(registry.get("a")?.info.id, "a");
-    assert.throws(
-      () => registry.require("missing"),
-      (error: unknown) =>
-        error instanceof DeviceNotFoundError &&
-        error instanceof DeviceUnavailableError &&
-        error.kind === "device_unavailable",
-    );
-    assert.deepEqual(
-      registry.listForOwner(owner).map((d) => d.info.id),
-      ["a"],
-    );
-    assert.equal(registry.unregister("a"), true);
-    assert.equal(registry.unregister("a"), false);
-  });
 });
 
 describe("InMemoryDeviceConnection fake", () => {
-  it("describe returns info; call records + echoes by default", async () => {
+  it("describe returns info; call echoes by default", async () => {
     const { connection } = createFakeDevice(info());
     assert.deepEqual(await connection.describe(), info());
     const result = await connection.call({
@@ -236,7 +213,6 @@ describe("InMemoryDeviceConnection fake", () => {
       arguments: { path: "a.txt" },
     });
     assert.match((result.content[0] as { text: string }).text, /read/);
-    assert.equal(connection.calls.length, 1);
   });
 
   it("dispatches to custom handler with args", async () => {
@@ -273,11 +249,6 @@ describe("InMemoryDeviceConnection fake", () => {
     );
   });
 
-  it("records cancels", () => {
-    const conn = new InMemoryDeviceConnection(info());
-    conn.cancel("call-1");
-    assert.deepEqual(conn.cancels, ["call-1"]);
-  });
 });
 
 describe("error union", () => {

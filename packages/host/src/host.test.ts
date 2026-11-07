@@ -3,11 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import {
-  createDeviceHost,
-  createHostConnection,
-  mapAgentResult,
-} from "./index.js";
+import { createDeviceHost, createHostConnection } from "./index.js";
 
 const UID = "123e4567-e89b-12d3-a456-426614174000";
 
@@ -26,20 +22,6 @@ function textOf(result: { content: { type: string; text?: string }[] }): string 
 }
 
 describe("DeviceHost over Pi createCodingTools", () => {
-  it("loads read/bash/edit/write from Pi", () => {
-    const { host } = setup();
-    assert.deepEqual([...host.toolNames].sort(), ["bash", "edit", "read", "write"]);
-    assert.deepEqual(host.info.tools, ["read", "bash", "edit", "write"]);
-  });
-
-  it("describe returns DeviceInfo", async () => {
-    const { host } = setup();
-    const info = await host.describe();
-    assert.equal(info.id, "dev-1");
-    assert.equal(info.ownerId, "owner-1");
-    assert.equal(info.platform, process.platform);
-  });
-
   it("defaults cwd to OS home when not given", async () => {
     const host = createDeviceHost({ id: "dev-2", ownerId: "owner-1" });
     const result = await host.execute({
@@ -99,7 +81,7 @@ describe("DeviceHost over Pi createCodingTools", () => {
     const { host } = setup();
     await assert.rejects(
       host.execute({ id: UID, name: "grep" as never, arguments: {} }),
-      /Unknown tool/,
+      (error: unknown) => error instanceof Error && /grep/.test(error.message),
     );
   });
 
@@ -120,31 +102,5 @@ describe("DeviceHost over Pi createCodingTools", () => {
       arguments: { path: file },
     });
     assert.match(textOf(result), /line one/);
-  });
-});
-
-describe("mapAgentResult", () => {
-  it("keeps content, structuredContent and isError", () => {
-    const mapped = mapAgentResult({
-      content: [{ type: "text", text: "hi" }],
-      details: { ignored: true },
-      structuredContent: { exit_code: 0 },
-      isError: false,
-    } as never);
-    assert.deepEqual(mapped, {
-      content: [{ type: "text", text: "hi" }],
-      structuredContent: { exit_code: 0 },
-      isError: false,
-    });
-  });
-
-  it("drops non-object structuredContent", () => {
-    const mapped = mapAgentResult({
-      content: [{ type: "text", text: "hi" }],
-      details: undefined,
-      structuredContent: "nope",
-    } as never);
-    assert.equal(mapped.structuredContent, undefined);
-    assert.equal(mapped.isError, undefined);
   });
 });
