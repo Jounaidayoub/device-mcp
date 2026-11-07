@@ -1,6 +1,9 @@
 import { createFakeDevice, DeviceRegistry } from "@device-mcp/core";
+import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
-import { handleMcpRequest } from "./mcp.js";
+import { authInfoForSub, createMcpServer, MCP_RESOURCE } from "./mcp.js";
+
+export const MCP_RESOURCE_URL = new URL(MCP_RESOURCE);
 
 export function resolveSub(c: {
   req: { header: (name: string) => string | undefined };
@@ -29,17 +32,16 @@ export function seedRegistry(sub = "stub-user"): DeviceRegistry {
 export function createApp(registry: DeviceRegistry = seedRegistry()) {
   const app = new Hono();
 
+  const mcpHandler = createMcpHandler(
+    () => createMcpServer(registry),
+    { legacy: "reject" },
+  );
+
   app.get("/health", (c) => c.json({ ok: true }));
 
-  const mcpPost = async (c: { req: { json: () => Promise<unknown> }; json: (v: unknown, s?: number) => Response }) => {
-    const body = await c.req.json().catch(() => null);
-    const sub = resolveSub(c as never);
-    const response = await handleMcpRequest(registry, sub, body);
-    if (response === null) return c.json({}, 202);
-    return c.json(response);
-  };
-  app.post("/mcp", mcpPost);
-  app.post("/rpc", mcpPost);
+  app.post("/mcp", (c) =>
+    mcpHandler.fetch(c.req.raw, { authInfo: authInfoForSub(resolveSub(c)) }),
+  );
 
   app.get("/ws", (c) =>
     c.json(

@@ -3,22 +3,53 @@ import { describe, it } from "node:test";
 import { createFakeDevice, DeviceRegistry } from "@device-mcp/core";
 import { createApp } from "./app.js";
 
+const PROTO = "2026-07-28";
+
+function envelope(params: Record<string, unknown> = {}) {
+  return {
+    ...params,
+    _meta: {
+      "io.modelcontextprotocol/protocolVersion": PROTO,
+      "io.modelcontextprotocol/clientCapabilities": {},
+    },
+  };
+}
+
 async function rpc(
   app: ReturnType<typeof createApp>,
-  body: unknown,
+  body: Record<string, unknown>,
   sub?: string,
 ) {
+  const method = body.method;
+  const request =
+    method === "initialize"
+      ? body
+      : {
+          ...body,
+          params: envelope(
+            (body.params as Record<string, unknown> | undefined) ?? {},
+          ),
+        };
+  const toolName = (body.params as Record<string, unknown> | undefined)?.name;
   const res = await app.request("/mcp", {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      "MCP-Protocol-Version": PROTO,
+      ...(typeof method === "string" ? { "Mcp-Method": method } : {}),
+      ...(typeof toolName === "string" ? { "Mcp-Name": toolName } : {}),
       ...(sub ? { "x-sub": sub } : {}),
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(request),
   });
   assert.equal(res.status, 200);
   return (await res.json()) as {
-    result?: { tools?: { name: string }[]; content?: { text: string }[]; isError?: boolean };
+    result?: {
+      tools?: { name: string }[];
+      serverInfo?: { name: string };
+      content?: { text: string }[];
+      isError?: boolean;
+    };
     error?: { code: number; message: string };
   };
 }
@@ -33,17 +64,30 @@ describe("gateway MCP shell", () => {
     );
   });
 
-  it("initialize + ping", async () => {
+  it("unknown method is a protocol error", async () => {
     const app = createApp(new DeviceRegistry());
-    const init = await rpc(app, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "t", version: "0" } },
+    const res = await app.request("/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "MCP-Protocol-Version": PROTO,
+        "Mcp-Method": "nope",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "nope",
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": PROTO,
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      }),
     });
-    assert.ok(init.result);
-    const ping = await rpc(app, { jsonrpc: "2.0", id: 2, method: "ping" });
-    assert.deepEqual(ping.result, {});
+    assert.equal(res.status, 404);
+    const body = (await res.json()) as { error?: { code: number } };
+    assert.equal(body.error?.code, -32601);
   });
 
   it("list_devices returns only owned devices", async () => {
@@ -90,7 +134,7 @@ describe("gateway MCP shell", () => {
     assert.equal(res.result?.content?.[0]?.text, "file:a.txt");
   });
 
-  it("owner check: other sub gets access error, missing device gets not-found", async () => {
+  it("owner check: other sub and missing device surface as tool errors", async () => {
     const registry = new DeviceRegistry();
     registry.register(
       createFakeDevice({
@@ -103,14 +147,16 @@ describe("gateway MCP shell", () => {
       { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read", arguments: { device: "d1", path: "a" } } },
       "bob",
     );
-    assert.equal(denied.error?.code, -32003);
+    assert.equal(denied.result?.isError, true);
+    assert.match(denied.result?.content?.[0]?.text ?? "", /d1/);
 
     const missing = await rpc(
       app,
       { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "read", arguments: { device: "nope", path: "a" } } },
       "alice",
     );
-    assert.equal(missing.error?.code, -32004);
+    assert.equal(missing.result?.isError, true);
+    assert.match(missing.result?.content?.[0]?.text ?? "", /nope/);
   });
 
   it("tool args pass through to the device for host-side validation", async () => {
@@ -131,15 +177,13 @@ describe("gateway MCP shell", () => {
     assert.match(res.result?.content?.[0]?.text ?? "", /read/);
   });
 
-  it("unknown tool / method are protocol errors", async () => {
+  it("unknown tool is a protocol error", async () => {
     const app = createApp(new DeviceRegistry());
     const unknownTool = await rpc(app, {
       jsonrpc: "2.0", id: 1, method: "tools/call",
       params: { name: "grep", arguments: {} },
     });
     assert.equal(unknownTool.error?.code, -32602);
-    const unknownMethod = await rpc(app, { jsonrpc: "2.0", id: 2, method: "nope" });
-    assert.equal(unknownMethod.error?.code, -32601);
   });
 
   it("GET /health ok, GET /ws is a 501 stub", async () => {
