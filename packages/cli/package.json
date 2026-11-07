@@ -1,0 +1,30 @@
+{
+  "name": "@device-mcp/cli",
+  "version": "0.0.0",
+  "description": "device-mcp device CLI",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "device-mcp": "./bin.mjs"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/qrcode-terminal": "^0.12.2",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@device-mcp/core": "workspace:*",
+    "@device-mcp/host": "workspace:*",
+    "qrcode-terminal": "^0.12.0",
+    "zod": "^4.6.7"
+  }
+}
