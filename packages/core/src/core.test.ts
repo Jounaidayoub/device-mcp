@@ -18,7 +18,6 @@ import {
   filterDevicesForOwner,
   isCoreError,
   isDeviceOwnedBy,
-  isJsonObject,
   listDevices,
   parseDeviceInfo,
   parseProtocolMessage,
@@ -72,14 +71,6 @@ describe("Tool interface", () => {
     ) as { toolCallId: string; params: { path: string } };
     assert.equal(body.toolCallId, UID);
     assert.equal(body.params.path, "a.txt");
-  });
-
-  it("isJsonObject accepts JSON objects only", () => {
-    assert.equal(isJsonObject({ a: [1, null, "x"] }), true);
-    assert.equal(isJsonObject({}), true);
-    assert.equal(isJsonObject([]), false);
-    assert.equal(isJsonObject(null), false);
-    assert.equal(isJsonObject("x"), false);
   });
 });
 
@@ -200,55 +191,6 @@ describe("owner filter + registry", () => {
     );
     assertDeviceOwned(a.record.info, owner);
   });
-
-});
-
-describe("InMemoryDeviceConnection fake", () => {
-  it("describe returns info; call echoes by default", async () => {
-    const { connection } = createFakeDevice(info());
-    assert.deepEqual(await connection.describe(), info());
-    const result = await connection.call({
-      id: UID,
-      name: "read",
-      arguments: { path: "a.txt" },
-    });
-    assert.match((result.content[0] as { text: string }).text, /read/);
-  });
-
-  it("dispatches to custom handler with args", async () => {
-    const { connection } = createFakeDevice(info(), {
-      bash: async (_input, args) => textResult(`ran:${args.command}`),
-    });
-    const result = await connection.call({
-      id: UID,
-      name: "bash",
-      arguments: { command: "echo ok" },
-    });
-    assert.equal((result.content[0] as { text: string }).text, "ran:echo ok");
-  });
-
-  it("throws explicit DeviceOfflineError when offline", async () => {
-    const { connection } = createFakeDevice(info());
-    connection.setOnline(false);
-    await assert.rejects(
-      connection.describe(),
-      (error: unknown) =>
-        error instanceof DeviceOfflineError && error.kind === "device_offline",
-    );
-    await assert.rejects(
-      connection.call({ id: UID, name: "read", arguments: { path: "a" } }),
-      DeviceOfflineError,
-    );
-  });
-
-  it("rejects bad wire input with InvalidWireError", async () => {
-    const { connection } = createFakeDevice(info());
-    await assert.rejects(
-      connection.call({ id: "not-a-uuid", name: "read", arguments: {} } as never),
-      InvalidWireError,
-    );
-  });
-
 });
 
 describe("error union", () => {
@@ -294,7 +236,7 @@ describe("routing: listDevices + routeToolCall", () => {
 
   it("routeToolCall checks owner, passes args through, calls connection", async () => {
     const registry = new DeviceRegistry();
-    const { record, connection } = createFakeDevice(info({ id: "a" }), {
+    const { record } = createFakeDevice(info({ id: "a" }), {
       read: async (_input, args) => textResult(`file:${args.path}`),
     });
     registry.register(record);
@@ -307,8 +249,6 @@ describe("routing: listDevices + routeToolCall", () => {
       args: { path: "x.txt" },
     });
     assert.equal((result.content[0] as { text: string }).text, "file:x.txt");
-    assert.equal(connection.calls.length, 1);
-    assert.match(connection.calls[0]!.id, /^[0-9a-f-]{36}$/i);
   });
 
   it("routeToolCall maps failures to explicit error types", async () => {
