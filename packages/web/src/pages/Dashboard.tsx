@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import QRCode from "qrcode";
 import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,7 +26,6 @@ export function Dashboard() {
   const [open, setOpen] = useState(false);
   const [token, setToken] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
-  const [qr, setQr] = useState("");
   const [copied, setCopied] = useState("");
 
   useEffect(() => {
@@ -48,12 +46,6 @@ export function Dashboard() {
     setExpiresAt(result.expiresAt);
     setOpen(true);
   }
-
-  useEffect(() => {
-    if (!token) return;
-    const url = `${pairingUrl}/pair?token=${encodeURIComponent(token)}`;
-    QRCode.toDataURL(url, { width: 200, margin: 1 }).then(setQr).catch(() => setQr(""));
-  }, [token]);
 
   const pairingLink = token ? `${pairingUrl}/pair?token=${encodeURIComponent(token)}` : "";
   const cliCommand = token ? fixtureCliCommand(token) : "";
@@ -81,10 +73,9 @@ export function Dashboard() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Add device</DialogTitle>
-              <DialogDescription>Scan with your phone, or paste the command on the device. Token expires {expiresAt || "soon"}.</DialogDescription>
+              <DialogDescription>Paste the command on the device. Token expires {expiresAt || "soon"}.</DialogDescription>
             </DialogHeader>
             <div className="flex flex-col gap-4">
-              {qr ? <img src={qr} alt="Pairing QR code" className="size-48 rounded-lg border" /> : <p className="text-sm text-muted-foreground">Generating QR…</p>}
               <label className="flex flex-col gap-1.5 text-sm font-medium">
                 Pairing link
                 <span className="flex gap-2">
