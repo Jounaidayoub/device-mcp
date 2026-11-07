@@ -9,7 +9,7 @@ Vocabulary: **Module** = interface + implementation. **Interface** = everything 
 - **Gateway Module** — Interface: MCP Server (`list_devices`, `read`, `bash`, `edit`, `write` as Tools). Implementation: routes to DeviceConnection.
 - **DeviceHost Module** — Interface: `Tool.execute(toolCallId, params, signal?) -> ToolCallResult` + `describe() -> DeviceInfo`. Implementation: loads Tools, runs as OS user.
 - **DeviceConnection Interface** (Seam: Gateway <-> Device) — Deep Module: `describe()` + `call(ToolCallInput)`. Adapters: WebSocket channel adapter, HTTP adapter. Same caller, N transports.
-- **Tool Interface** — Deep Module: one `execute()` hides FS/shell quirks, truncation, abort. Not a Plugin API. Tools are first-class: `read`, `bash`, `edit`, `write`.
+- **Tools are Pi built-ins.** `read / bash / edit / write` execute via Pi's `createCodingTools` in the shell adapter. Core keeps only wire types, no Tool interface.
 - **Auth Seam** (Gateway <-> identity) — Adapter: Better Auth + `@better-auth/mcp`. Gateway trusts only verified JWT `sub`/`azp`.
 
 Seam decision: put the Seam at `DeviceConnection`. Everything that varies (Cloudflare DO vs plain WS relay, HTTP vs Tailscale/frp/Tunnel, Worker vs Node gateway) sits in Adapters behind it. Locality: transport quirks don't leak into MCP logic.
@@ -19,7 +19,9 @@ Seam decision: put the Seam at `DeviceConnection`. Everything that varies (Cloud
 - **Device**: `id, name, platform, tools[]`, `ownerId = JWT sub`. No `cwd`. Default root = home dir of OS user running daemon.
 - No grants now. Authenticated client (any `azp`) sees all devices where `ownerId == sub`. Access model deferred for later study.
 
-## ToolCall (cloned from Pi `packages/coding-agent`)
+Tool behaviour comes from Pi built-ins (`read / bash / edit / write`). Core owns wire shapes only; the host shell reuses Pi's `createCodingTools` and maps its result to `ToolCallResult`. Core has no tool definitions.
+
+## ToolCall (Pi wire shape)
 
 - **`ToolCallInput`**: `{ id: uuid, name: "read"|"bash"|"edit"|"write", arguments: object }`
   - `read {path, offset?, limit?}`, `bash {command, timeout?}`, `edit {path, edits:[{oldText,newText}]}`, `write {path, content}`

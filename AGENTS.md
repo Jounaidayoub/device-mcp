@@ -24,5 +24,5 @@
 - **Broad, seamless, multi-surface.** Same core behind GUI tray (Win/Mac/Linux), CLI/headless, web dashboard. Simplicity for non-developers, speed for developers.
 - **Platform agnostic.** Gateway or transport varies by adapter (Cloudflare / self-host / VPS / Tailscale / frp / Tunnel). Core Interfaces stay same.
 - **Core first.** Design deep Modules: small Interface, behaviour hidden inside. Speak Module / Interface / Seam / Adapter / Depth / Leverage / Locality consistently. Introduce a Seam only where behaviour actually varies.
-- **Tools first-class.** `list_devices` + `read / bash / edit / write` only. Adapters are implementation variants behind the same Interface, not a Plugin API.
+- **Tools are Pi built-ins.** `list_devices` + `read / bash / edit / write` only. Adapters are implementation variants behind the same Interface, not a Plugin API. Tool behaviour comes from Pi, core owns wire types only.
 - **Auth delegated to Better Auth.** Gateway trusts verified JWT `sub`/`azp` from `@better-auth/mcp`. Default is all owner devices; default root is user home. Tools run as the OS user. Keep model behavior and orchestration outside this project.
