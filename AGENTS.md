@@ -26,3 +26,4 @@
 - **Core first.** Design deep Modules: small Interface, behaviour hidden inside. Speak Module / Interface / Seam / Adapter / Depth / Leverage / Locality consistently. Introduce a Seam only where behaviour actually varies.
 - **Tools are Pi built-ins.** `list_devices` + `read / bash / edit / write` only. Adapters are implementation variants behind the same Interface, not a Plugin API. Tool behaviour comes from Pi, core owns wire types only.
 - **Auth delegated to Better Auth.** Gateway trusts verified JWT `sub`/`azp` from `@better-auth/mcp`. Default is all owner devices; default root is user home. Tools run as the OS user. Keep model behavior and orchestration outside this project.
+- **Errors are explicit types.** Define Error union in core, never throw strings. Map errors at boundaries, handle them there. No implicit failures.

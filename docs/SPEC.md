@@ -59,6 +59,19 @@ One live channel per device. New replaces old, in-flight fails, never replayed. 
 
 Better Auth handles user auth (email/social/magic-link/passkey), sessions, MCP OAuth 2.1 server (`@better-auth/mcp`), PKCE, dynamic registration, consent. Gateway verifies JWT via JWKS, extracts `sub`/`azp`. Device credential is separate long-lived hashed token for WS connect. No custom user auth code.
 
+## Errors (explicit, boundary-mapped)
+
+Errors defined in core as typed union. No string throws.
+
+- `DeviceUnavailable` — no device with id owned by sub
+- `DeviceOffline` — describe/call fails, socket closed, timeout
+- `IdentityMismatch` — hello.id != authenticated id
+- `InvalidWire` — zod fails ToolCallInput / protocol message
+- `ToolExecution` — Pi threw, mapped to `ToolCallResult` with `isError:true` + content
+- `AuthFailed` — JWT verify fails, handled by `requireMcpAuth` -> 401
+
+Adapters map shell errors (fetch fail, WS close, Pi throw) to these ids. Gateway maps them to MCP codes (-32003 denied, -32004 not-found, -32602 invalid args).
+
 ## Deferred / Out of core now
 
 - Access model (per-app/per-device/per-tool)
