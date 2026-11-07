@@ -451,7 +451,6 @@ async function runChecks(): Promise<number> {
             (error, stdout, stderr) => {
               if (error) {
                 const combined = `${stdout}\n${stderr}`;
-                // eslint-disable-next-line no-unsafe-optional-chaining
                 if (!combined.trim()) return reject(error);
                 return resolve(combined);
               }
