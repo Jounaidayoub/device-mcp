@@ -12,6 +12,7 @@ import {
   type ToolName,
 } from "@device-mcp/core";
 import * as z from "zod";
+import { buildToolInputSchema, getPiToolMeta } from "./tool-metadata.js";
 
 export const MCP_RESOURCE = "https://device-mcp.local/mcp";
 
@@ -57,11 +58,12 @@ export function createMcpServer(registry: DeviceRegistry): McpServer {
   );
 
   for (const name of toolNames as readonly ToolName[]) {
+    const meta = getPiToolMeta(name);
     server.registerTool(
       name,
       {
-        description: `Run ${name} on the given device.`,
-        inputSchema: z.looseObject({ device: z.string().min(1) }),
+        description: meta.description,
+        inputSchema: buildToolInputSchema(name),
       },
       async (args, ctx) => {
         const sub = resolveSubFromExtra(ctx.http?.authInfo?.extra);

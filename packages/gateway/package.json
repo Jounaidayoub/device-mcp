@@ -31,6 +31,7 @@
   },
   "devDependencies": {
     "@device-mcp/host": "workspace:*",
+    "@earendil-works/pi-coding-agent": "^1.5.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/ws": "^8.18.2"
   }

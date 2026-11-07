@@ -12,6 +12,7 @@ import {
   signUpUser,
   type AuthInstance,
 } from "./auth.js";
+import { loadLivePiMeta } from "./tool-metadata-live.js";
 
 const PROTO = "2026-07-28";
 
@@ -330,5 +331,36 @@ describe("gateway MCP shell with real JWT auth", () => {
     const app = await appFor(new DeviceRegistry());
     const health = await app.request("/health");
     assert.equal(health.status, 200);
+  });
+
+  it("tools/list descriptions equal Pi descriptions", async () => {
+    const app = await appFor(new DeviceRegistry());
+    const token = await tokenFor("alice");
+    const res = await app.request("/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "MCP-Protocol-Version": PROTO,
+        "Mcp-Method": "tools/list",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "tools/list",
+        params: { _meta: { "io.modelcontextprotocol/protocolVersion": PROTO, "io.modelcontextprotocol/clientCapabilities": {} } },
+      }),
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      result?: { tools?: { name: string; description?: string }[] };
+    };
+    const live = await loadLivePiMeta(process.cwd());
+    const byName = new Map((body.result?.tools ?? []).map((t) => [t.name, t]));
+    for (const name of ["read", "bash", "edit", "write"] as const) {
+      const listed = byName.get(name)?.description ?? "";
+      const piDesc = live[name]?.description ?? "";
+      assert.ok(piDesc.length > 40, `pi description for ${name} unexpectedly short`);
+      assert.equal(listed.trim(), piDesc.trim(), `description for ${name} must equal Pi`);
+      assert.notEqual(listed.trim(), `Run ${name} on the given device.`);
+    }
   });
 });
