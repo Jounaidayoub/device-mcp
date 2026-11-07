@@ -47,6 +47,8 @@ One live channel per device. New replaces old, in-flight fails, never replayed. 
 - `list_devices() -> [{id, name, platform, online}]` — `online` = `describe()` succeeds
 - `read / bash / edit / write {device: id, ...toolArgs} -> ToolCallResult`
 
+Tools exposure is static 4 now. A device host may later run non-Pi tools (`screenshot`, `location`) via same Tool Interface. Gateway would then union `describe().tools` per owner on each `tools/list` instead of static registration. Clients never define tools; server always advertises — discovery via `tools/list`, not client injection.
+
 ## Flows
 
 1. **Pair:** Sign in -> setup token (single-use, TTL) -> device presents key+name -> gateway creates Device owned by `sub` -> device stores credential -> opens channel -> `hello` -> online
