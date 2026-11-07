@@ -7,6 +7,14 @@ import {
   type ToolCallResult,
   type ToolName,
 } from "./call.js";
+import {
+  AuthFailedError,
+  DeviceUnavailableError,
+  InvalidWireError,
+  isCoreError,
+  toCoreError,
+} from "./errors.js";
+import { isJsonObject } from "./tool.js";
 
 export const deviceInfoSchema = z.object({
   id: z.string().min(1),
@@ -18,7 +26,11 @@ export const deviceInfoSchema = z.object({
 export type DeviceInfo = z.infer<typeof deviceInfoSchema>;
 
 export function parseDeviceInfo(value: unknown): DeviceInfo {
-  return deviceInfoSchema.parse(value);
+  const parsed = deviceInfoSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new InvalidWireError(`DeviceInfo: ${parsed.error.message}`, parsed.error);
+  }
+  return parsed.data;
 }
 
 export const deviceListItemSchema = z.object({
@@ -40,21 +52,16 @@ export interface DeviceRecord {
   connection: DeviceConnection;
 }
 
-export class DeviceNotFoundError extends Error {
-  readonly code = "device_not_found";
-  constructor(readonly deviceId: string) {
-    super(`Device not found: ${deviceId}`);
+export class DeviceNotFoundError extends DeviceUnavailableError {
+  constructor(deviceId: string) {
+    super(deviceId);
     this.name = "DeviceNotFoundError";
   }
 }
 
-export class DeviceAccessError extends Error {
-  readonly code = "device_access_denied";
-  constructor(
-    readonly deviceId: string,
-    readonly sub: string,
-  ) {
-    super(`Device ${deviceId} is not owned by ${sub}`);
+export class DeviceAccessError extends AuthFailedError {
+  constructor(deviceId: string, sub: string) {
+    super(deviceId, sub);
     this.name = "DeviceAccessError";
   }
 }
@@ -145,17 +152,24 @@ export async function routeToolCall(options: {
 }): Promise<ToolCallResult> {
   const record = options.registry.require(options.deviceId);
   assertDeviceOwned(record.info, options.sub);
-  if (
-    typeof options.args !== "object" ||
-    options.args === null ||
-    Array.isArray(options.args)
-  ) {
-    throw new Error("Tool arguments must be an object");
+  if (!isJsonObject(options.args)) {
+    throw new InvalidWireError("Tool arguments must be a JSON object");
   }
-  const input: ToolCallInput = parseToolCallInput({
-    id: options.id ?? randomUUID(),
-    name: options.name,
-    arguments: options.args,
-  });
-  return record.connection.call(input, options.signal);
+  const id = options.id ?? randomUUID();
+  let input: ToolCallInput;
+  try {
+    input = parseToolCallInput({
+      id,
+      name: options.name,
+      arguments: options.args,
+    });
+  } catch (cause) {
+    if (isCoreError(cause)) throw cause;
+    throw new InvalidWireError("ToolCallInput wire validation failed", cause);
+  }
+  try {
+    return await record.connection.call(input, options.signal);
+  } catch (cause) {
+    throw toCoreError(cause, { toolCallId: id, toolName: options.name });
+  }
 }

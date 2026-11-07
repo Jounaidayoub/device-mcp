@@ -10,6 +10,7 @@ import type {
   DeviceInfo,
   DeviceRecord,
 } from "./device.js";
+import { DeviceOfflineError } from "./errors.js";
 
 export type FakeToolHandler = (
   input: ToolCallInput,
@@ -36,12 +37,12 @@ export class InMemoryDeviceConnection implements DeviceConnection {
   }
 
   async describe(): Promise<DeviceInfo> {
-    if (!this.online) throw new Error(`Device offline: ${this.info.id}`);
+    if (!this.online) throw new DeviceOfflineError(this.info.id);
     return this.info;
   }
 
   async call(input: ToolCallInput, signal?: AbortSignal): Promise<ToolCallResult> {
-    if (!this.online) throw new Error(`Device offline: ${this.info.id}`);
+    if (!this.online) throw new DeviceOfflineError(this.info.id);
     const parsed = parseToolCallInput(input);
     this.calls.push(parsed);
     const handler = this.handlers[parsed.name];

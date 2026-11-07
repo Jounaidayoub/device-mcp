@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { toolCallInputSchema, toolCallResultSchema } from "./call.js";
-import { deviceInfoSchema } from "./device.js";
+import { deviceInfoSchema, type DeviceInfo } from "./device.js";
+import { IdentityMismatchError, InvalidWireError } from "./errors.js";
 
 export const helloMessageSchema = z.object({
   type: z.literal("hello"),
@@ -34,9 +35,29 @@ export type ResultMessage = z.infer<typeof resultMessageSchema>;
 export type CancelMessage = z.infer<typeof cancelMessageSchema>;
 
 export function parseProtocolMessage(value: unknown): ProtocolMessage {
-  return protocolMessageSchema.parse(value);
+  const parsed = protocolMessageSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new InvalidWireError(
+      `ProtocolMessage: ${parsed.error.message}`,
+      parsed.error,
+    );
+  }
+  return parsed.data;
 }
 
 export function isProtocolMessage(value: unknown): value is ProtocolMessage {
   return protocolMessageSchema.safeParse(value).success;
+}
+
+export function assertHelloIdentity(
+  hello: HelloMessage,
+  authenticatedDeviceId: string,
+): void {
+  if (hello.info.id !== authenticatedDeviceId) {
+    throw new IdentityMismatchError(authenticatedDeviceId, hello.info.id);
+  }
+}
+
+export function helloInfo(message: ProtocolMessage): DeviceInfo | undefined {
+  return message.type === "hello" ? message.info : undefined;
 }

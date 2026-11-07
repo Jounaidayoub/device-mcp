@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { InvalidWireError } from "./errors.js";
+import { jsonObjectSchema } from "./tool.js";
 
 export const toolNames = ["read", "bash", "edit", "write"] as const;
 export type ToolName = (typeof toolNames)[number];
@@ -12,7 +14,7 @@ export function isToolName(value: unknown): value is ToolName {
 export const toolCallInputSchema = z.object({
   id: z.string().uuid(),
   name: toolNameSchema,
-  arguments: z.record(z.string(), z.unknown()),
+  arguments: jsonObjectSchema,
 });
 export type ToolCallInput = z.infer<typeof toolCallInputSchema>;
 
@@ -35,12 +37,21 @@ export const toolCallResultSchema = z.object({
 });
 export type ToolCallResult = z.infer<typeof toolCallResultSchema>;
 
+function invalidWire(what: string, cause: unknown): InvalidWireError {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  return new InvalidWireError(`${what}: ${detail}`, cause);
+}
+
 export function parseToolCallInput(value: unknown): ToolCallInput {
-  return toolCallInputSchema.parse(value);
+  const parsed = toolCallInputSchema.safeParse(value);
+  if (!parsed.success) throw invalidWire("ToolCallInput", parsed.error);
+  return parsed.data;
 }
 
 export function parseToolCallResult(value: unknown): ToolCallResult {
-  return toolCallResultSchema.parse(value);
+  const parsed = toolCallResultSchema.safeParse(value);
+  if (!parsed.success) throw invalidWire("ToolCallResult", parsed.error);
+  return parsed.data;
 }
 
 export function textResult(
