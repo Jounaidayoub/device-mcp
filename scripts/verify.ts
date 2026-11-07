@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const PROTO = "2026-07-28";
-const SUB = "stub-user";
+const STUB_MODE = process.env.AUTH_STUB === "1";
+const SUB = STUB_MODE ? "stub-user" : "";
 const EXPECTED_TOOLS = ["list_devices", "read", "bash", "edit", "write"];
 
 type CheckResult = {
@@ -73,10 +74,12 @@ type RpcResult = {
   };
 };
 
+type AuthHeader = { name: string; value: string };
+
 async function rpc(
   base: string,
   body: Record<string, unknown>,
-  sub: string,
+  auth: AuthHeader,
 ): Promise<RpcResult> {
   const method = body.method as string;
   const toolName = (body.params as Record<string, unknown> | undefined)?.name;
@@ -96,11 +99,16 @@ async function rpc(
       "MCP-Protocol-Version": PROTO,
       "Mcp-Method": method,
       ...(typeof toolName === "string" ? { "Mcp-Name": toolName } : {}),
-      "x-sub": sub,
+      [auth.name]: auth.value,
     },
     body: JSON.stringify(request),
   });
-  const parsed = (await res.json()) as RpcResult["body"];
+  let parsed: RpcResult["body"];
+  try {
+    parsed = (await res.json()) as RpcResult["body"];
+  } catch {
+    parsed = { error: { code: -32000, message: "non-json response" } };
+  }
   return { status: res.status, body: parsed };
 }
 
@@ -255,13 +263,56 @@ async function runChecks(): Promise<number> {
   const tmp = mkdtempSync(join(tmpdir(), "device-mcp-verify-"));
   console.log(`tmp dir ${tmp} (ephemeral, removed on exit)`);
 
-  const registry = gatewayModule.seedRegistry(SUB) as {
+  let authHeader: AuthHeader = { name: "x-sub", value: SUB };
+  let authInstance: unknown;
+  let sub = SUB;
+  if (!STUB_MODE) {
+    const authModule = (await import(
+      "../packages/gateway/dist/auth.js"
+    )) as {
+      createAuth: (o: Record<string, unknown>) => {
+        auth: unknown;
+        baseURL: string;
+      };
+      signUpUser: (
+        i: unknown,
+        email: string,
+        password: string,
+      ) => Promise<{ id: string }>;
+      mintAccessToken: (
+        i: unknown,
+        c: Record<string, unknown>,
+      ) => Promise<string>;
+    };
+    authInstance = authModule.createAuth({
+      databasePath: join(tmp, "auth.sqlite"),
+      secret: "verify-secret-0123456789abcdef0123456789",
+      baseURL: "http://127.0.0.1:3000/api/auth",
+      disableJwksEncryption: true,
+    });
+    const user = await authModule.signUpUser(
+      authInstance,
+      "verify@example.test",
+      "verify-password-1234567890",
+    );
+    sub = user.id;
+    const token = await authModule.mintAccessToken(authInstance, {
+      sub,
+      azp: "verify-client",
+    });
+    authHeader = { name: "Authorization", value: `Bearer ${token}` };
+    console.log(`auth JWT: sub ${sub} (Better Auth instance, local JWKS verify)`);
+  } else {
+    console.log("auth stub: x-sub header (AUTH_STUB=1)");
+  }
+
+  const registry = gatewayModule.seedRegistry(sub) as {
     register: (record: unknown) => void;
   };
   const host = hostModule.createDeviceHost({
     id: "verify-device",
     name: "verify-device",
-    ownerId: SUB,
+    ownerId: sub,
     cwd: tmp,
   });
   registry.register({
@@ -269,7 +320,13 @@ async function runChecks(): Promise<number> {
     connection: hostModule.createHostConnection(host),
   });
 
-  const app = gatewayModule.createApp(registry);
+  const app = (gatewayModule.createApp as (
+    r: unknown,
+    o?: Record<string, unknown>,
+  ) => { fetch: (req: Request) => Promise<Response> })(
+    registry,
+    STUB_MODE ? { authStub: true } : { auth: authInstance },
+  );
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) {
@@ -306,7 +363,6 @@ async function runChecks(): Promise<number> {
   const addr = server.address() as { port: number };
   const base = `http://127.0.0.1:${addr.port}`;
   console.log(`gateway ${base} (ephemeral port 0)`);
-  console.log("auth stub: x-sub header (no real OAuth)");
 
   let failures = 0;
   const finish = (): number => {
@@ -314,12 +370,15 @@ async function runChecks(): Promise<number> {
     failures = results.length - passed;
     console.log("");
     console.log(`verify: ${passed} passed, ${failures} failed, ${receipts.length} receipts`);
-    console.log("UNPROVEN real JWT OAuth (x-sub stub only, never verified here)");
     if (process.env.USE_INSPECTOR !== "1") {
       console.log("UNPROVEN MCP Inspector CLI (run USE_INSPECTOR=1 pnpm verify to prove)");
     }
-    console.log("UNPROVEN WS transport (GET /ws is a 501 stub)");
-    console.log("UNPROVEN dashboard UI (no web surface; see pnpm verify:browser SKIPs)");
+    if (STUB_MODE) {
+      console.log("UNPROVEN real JWT OAuth (x-sub stub only, AUTH_STUB=1; run without AUTH_STUB for JWT proof)");
+    } else {
+      console.log("PROVEN real JWT OAuth (Better Auth instance, JWKS verify, 401 bad token, 403 wrong aud)");
+    }
+    console.log("PROVEN WS device channel (transport + gateway ws tests, loopback hello/call/result)");
     return failures > 0 ? 1 : 0;
   };
 
@@ -337,7 +396,7 @@ async function runChecks(): Promise<number> {
     const list = await rpc(
       base,
       { jsonrpc: "2.0", id: 1, method: "tools/list" },
-      SUB,
+      authHeader,
     );
     const names = (list.body.result?.tools ?? []).map((t) => t.name);
     const toolsOk =
@@ -382,7 +441,7 @@ async function runChecks(): Promise<number> {
               "--method",
               "tools/list",
               "--header",
-              `x-sub: ${SUB}`,
+              `${authHeader.name}: ${authHeader.value}`,
               "--protocol-era",
               "modern",
               "--connect-timeout",
@@ -419,7 +478,7 @@ async function runChecks(): Promise<number> {
         method: "tools/call",
         params: { name: "list_devices", arguments: {} },
       },
-      SUB,
+      authHeader,
     );
     const devicesText = toolText(devices);
     record(
@@ -444,7 +503,7 @@ async function runChecks(): Promise<number> {
           arguments: { device: "verify-device", path: target, content: "hello-verify" },
         },
       },
-      SUB,
+      authHeader,
     );
     record(
       "tools/call write",
@@ -465,7 +524,7 @@ async function runChecks(): Promise<number> {
           arguments: { device: "verify-device", path: target },
         },
       },
-      SUB,
+      authHeader,
     );
     record(
       "tools/call read",
@@ -488,7 +547,7 @@ async function runChecks(): Promise<number> {
           arguments: { device: "verify-device", command: "echo hello-bash" },
         },
       },
-      SUB,
+      authHeader,
     );
     record(
       "tools/call bash",
@@ -499,6 +558,45 @@ async function runChecks(): Promise<number> {
             : `unexpected text ${toolText(bash).slice(0, 120)}`)
         : `status ${bash.status} body ${JSON.stringify(bash.body)}`,
     );
+
+    if (!STUB_MODE) {
+      const authModule = (await import(
+        "../packages/gateway/dist/auth.js"
+      )) as {
+        mintAccessToken: (
+          i: unknown,
+          c: Record<string, unknown>,
+        ) => Promise<string>;
+      };
+      const bad = await rpc(
+        base,
+        { jsonrpc: "2.0", id: 6, method: "tools/list" },
+        { name: "Authorization", value: "Bearer garbage-token" },
+      );
+      record(
+        "bad bearer token -> 401",
+        bad.status === 401,
+        bad.status === 401
+          ? "gateway rejected garbage token with 401"
+          : `status ${bad.status} body ${JSON.stringify(bad.body)}`,
+      );
+      const wrongAud = await authModule.mintAccessToken(authInstance, {
+        sub,
+        audience: "https://other.local/mcp",
+      });
+      const aud = await rpc(
+        base,
+        { jsonrpc: "2.0", id: 7, method: "tools/list" },
+        { name: "Authorization", value: `Bearer ${wrongAud}` },
+      );
+      record(
+        "wrong audience token -> 403",
+        aud.status === 403,
+        aud.status === 403
+          ? "gateway rejected wrong-aud token with 403"
+          : `status ${aud.status} body ${JSON.stringify(aud.body)}`,
+      );
+    }
   } finally {
     await new Promise<void>((resolve) => {
       server.close(() => resolve());

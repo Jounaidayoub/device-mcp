@@ -1,4 +1,4 @@
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
 import {
   assertHelloIdentity,
   DeviceOfflineError,
@@ -17,6 +17,9 @@ export interface WsGatewayServerOptions {
   port?: number;
   token?: string;
   timeoutMs?: number;
+  httpServer?: Server;
+  path?: string;
+  onHello?: (info: DeviceInfo) => void;
 }
 
 interface Session {
@@ -41,17 +44,32 @@ export async function startWsGatewayServer(
   const resolvedPort = options.port ?? 0;
   const timeoutMs = options.timeoutMs ?? 30_000;
   const sessions = new Map<string, Session>();
-  const server = new WebSocketServer({
-    host: resolvedHost,
-    port: resolvedPort,
-    verifyClient: (info, cb) => {
-      const req = info.req as IncomingMessage & { headers: Record<string, string | string[] | undefined> };
-      if (tokenMatches(req, options.token)) cb(true);
-      else cb(false, 401, "unauthorized");
-    },
-  });
-  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
-  const address = server.address();
+  const attached = options.httpServer !== undefined;
+  const server = attached
+    ? new WebSocketServer({
+        server: options.httpServer,
+        path: options.path ?? "/ws",
+        verifyClient: (info, cb) => {
+          const req = info.req as IncomingMessage & { headers: Record<string, string | string[] | undefined> };
+          if (tokenMatches(req, options.token)) cb(true);
+          else cb(false, 401, "unauthorized");
+        },
+      })
+    : new WebSocketServer({
+        host: resolvedHost,
+        port: resolvedPort,
+        verifyClient: (info, cb) => {
+          const req = info.req as IncomingMessage & { headers: Record<string, string | string[] | undefined> };
+          if (tokenMatches(req, options.token)) cb(true);
+          else cb(false, 401, "unauthorized");
+        },
+      });
+  if (!attached) {
+    await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  }
+  const address = attached
+    ? options.httpServer!.address()
+    : server.address();
   const port = typeof address === "object" && address !== null ? address.port : resolvedPort;
 
   server.on("connection", (ws: WebSocket) => {
@@ -76,6 +94,7 @@ export async function startWsGatewayServer(
         if (existing && existing.ws !== ws) existing.ws.close();
         session = { ws, info: message.info, pending: new Map() };
         sessions.set(message.info.id, session);
+        options.onHello?.(message.info);
         return;
       }
       if (!session) {
@@ -148,7 +167,9 @@ export async function startWsGatewayServer(
   }
 
   return {
-    url: `ws://${resolvedHost}:${port}`,
+    url: attached
+      ? `ws://${resolvedHost}:${port}${options.path ?? "/ws"}`
+      : `ws://${resolvedHost}:${port}`,
     host: resolvedHost,
     port,
     has: (deviceId) => sessions.has(deviceId),
