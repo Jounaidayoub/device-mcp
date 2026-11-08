@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { isCoreError } from "@device-mcp/core";
-import type { JsonObject, ToolCallResult } from "@device-mcp/core";
+import type {
+  JsonObject,
+  ToolCallResult,
+  ToolDefinition,
+} from "@device-mcp/core";
 import type { UserDevices } from "./devices";
 
 export interface ToolSpec {
@@ -47,13 +51,28 @@ export function buildTools(devices: UserDevices): ToolSpec[] {
     async handler(args) {
       const filter = typeof args.device === "string" ? args.device : undefined;
       const items = devices
-        .summaries()
-        .filter((item) => !filter || item.id === filter);
+        .list()
+        .filter((item) => !filter || item.id === filter || item.name === filter)
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          platform: item.platform,
+          online: item.online,
+        }));
       return { content: [{ type: "text", text: JSON.stringify(items) }] };
     },
   };
 
-  const deviceTools = devices.toolDefinitions().map(
+  const toolsByName = new Map<string, ToolDefinition>();
+  for (const device of devices.list()) {
+    for (const tool of device.tools) {
+      if (!toolsByName.has(tool.name)) {
+        toolsByName.set(tool.name, tool);
+      }
+    }
+  }
+
+  const deviceTools = Array.from(toolsByName.values()).map(
     (tool): ToolSpec => ({
       name: tool.name,
       description: tool.description,
@@ -65,8 +84,8 @@ export function buildTools(devices: UserDevices): ToolSpec[] {
       async handler(args, signal) {
         const { device, ...rest } = args;
         try {
-          return await devices.call(
-            String(device),
+          const target = devices.resolve(String(device));
+          return await target.call(
             tool.name,
             rest as JsonObject,
             signal,
