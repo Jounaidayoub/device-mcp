@@ -50,6 +50,17 @@ One minimal vertical slice:
 
 Subagents own one workstream or package. They may inspect implementation details. They must ask before changing contracts or crossing package boundaries. No fake or stub shortcuts.
 
+## Contracts
+
+- `DeviceInfo`: `{ id, name, platform, tools }`. No owner.
+- `ToolCallInput`: `{ id, name, arguments }`.
+- `ToolCallResult`: `{ content, structuredContent?, isError? }`.
+- `DeviceConnection`: `describe()` plus `call(input, signal?)`.
+- Wire messages: `hello`, `call`, `result`, `cancel`.
+- Host exposes `createDeviceHost` and `connectDevice`.
+- Gateway owns user auth, device records, owner checks, MCP, and routing.
+- Device token is separate from user session and scoped to the device WebSocket.
+
 ## Workstreams
 
 - W0 Reset: delete old surfaces, scripts, stale tests; scaffold packages; root config.
