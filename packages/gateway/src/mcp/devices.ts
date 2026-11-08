@@ -1,0 +1,115 @@
+import type {
+  DeviceInfo,
+  JsonObject,
+  ToolCallResult,
+  ToolDefinition,
+} from "@device-mcp/core";
+import { listOwnerDevices } from "../devices";
+import type { Env } from "../env";
+
+interface ChannelStub {
+  describe(): Promise<DeviceInfo | null>;
+  callTool(input: {
+    id: string;
+    name: string;
+    arguments: JsonObject;
+  }): Promise<ToolCallResult>;
+  cancelCall(id: string): Promise<void>;
+}
+
+interface ChannelNamespace {
+  getByName(id: string): ChannelStub;
+}
+
+export class DeviceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DeviceUnavailableError";
+  }
+}
+
+export interface Device {
+  readonly id: string;
+  readonly name: string;
+  readonly platform: string;
+  readonly online: boolean;
+  readonly tools: readonly ToolDefinition[];
+  call(
+    name: string,
+    args: JsonObject,
+    signal: AbortSignal,
+  ): Promise<ToolCallResult>;
+}
+
+export interface UserDevices {
+  list(): Device[];
+  resolve(identifier: string): Device;
+}
+
+export function resolveDevice(
+  devices: readonly Device[],
+  identifier: string,
+): Device {
+  const byId = devices.find((device) => device.id === identifier);
+  if (byId) return byId;
+  const byName = devices.filter((device) => device.name === identifier);
+  if (byName.length === 1) return byName[0]!;
+  throw new DeviceUnavailableError(
+    byName.length > 1
+      ? "Device name is ambiguous. Use the id from list_devices."
+      : "Device not found. Call list_devices and use a device id.",
+  );
+}
+
+export async function loadUserDevices(
+  env: Env,
+  userId: string,
+): Promise<UserDevices> {
+  const rows = userId ? await listOwnerDevices(env, userId) : [];
+  const channels = env.DEVICE_CHANNEL as unknown as ChannelNamespace;
+  const devices: Device[] = await Promise.all(
+    rows.map(async (row) => {
+      const stub = channels.getByName(row.id);
+      const info = await stub.describe().catch(() => null);
+      const id = row.id;
+      const name = info?.name ?? row.name;
+      const platform = info?.platform ?? row.platform;
+      const online = info !== null;
+      const tools = info?.tools ?? [];
+      return {
+        id,
+        name,
+        platform,
+        online,
+        tools,
+        async call(toolName, args, signal) {
+          if (!info) {
+            throw new DeviceUnavailableError(`Device ${name} is offline.`);
+          }
+          if (!tools.some((tool) => tool.name === toolName)) {
+            throw new DeviceUnavailableError(
+              `Device ${name} does not provide ${toolName}.`,
+            );
+          }
+          const callId = crypto.randomUUID();
+          const cancel = () => void stub.cancelCall(callId).catch(() => {});
+          signal.addEventListener("abort", cancel, { once: true });
+          try {
+            return await stub.callTool({
+              id: callId,
+              name: toolName,
+              arguments: args,
+            });
+          } finally {
+            signal.removeEventListener("abort", cancel);
+          }
+        },
+      };
+    }),
+  );
+
+  return {
+    list: () => devices,
+    resolve: (identifier: string) => resolveDevice(devices, identifier),
+  };
+}
