@@ -2,28 +2,26 @@
 
 - Use pnpm for JavaScript and TypeScript commands.
 - Use rg and fd for searches.
-- Run pnpm check and pnpm test after code changes.
-- Use the MCP Inspector CLI for protocol verification and agent-browser for browser checks.
-- Before browser checks, read `agent-browser skills get core`; use synthetic accounts for tests and never print credentials or tokens.
-- If testing requires the user's actual browser, use Chrome DevTools MCP.
-- Delegate bounded mechanical work to cheaper agents, while guiding and orchestrating their work.
-- Use cf for Cloudflare operations. Commit code, .env examples, migrations, and docs only — never credentials or runtime state.
+- Read `docs/INTENT.md` first. It is the only product and current-scope source until replaced.
+- Old docs are not authoritative.
+- Run `pnpm check` and `pnpm test` when tests exist.
 - No comments at all.
+- Never hand-write files that an official initializer, scaffold, or generator can produce. Use the generator, then edit only product logic. Look up current docs and versions before writing. Do not copy stale versions or deprecated snippets from old docs.
+- Examples: `pnpm init`, `tsc --init`, `pnpm create vite`, `pnpm create cloudflare@latest`, `drizzle-kit generate`, Better Auth `auth generate`, framework generators. If a generator is interactive or blocked, stop and ask.
+- Use cf for Cloudflare operations. Commit code, examples, migrations, and docs only, never credentials or runtime state.
 
-## Context pointers
+## Boundaries
 
-- **Read `docs/SPEC.md` when changing core Interfaces** — DeviceConnection Seam, DeviceHost, Tool, ToolCallInput/Result, flows, auth. Single source for core.
-- **Read `docs/PRODUCT.md` when changing product, audience, surfaces, or gateway deployment** — PRD, generic temporary name, platform agnostic. Single source for product.
-- **Tool reference is Pi.** Check `/tmp/pi` if present, else clone `earendil-works/pi` depth-1, study `packages/coding-agent/src/core/tools/` for read/bash/edit/write + ToolCall shapes.
+- core: wire types, DeviceConnection, errors, tool names. No registry, no fake.
+- host: Pi executor and gateway connection. Must not import gateway.
+- cli: thin wrapper over host. No UI.
+- gateway: Worker only. Must not import host or Pi.
+- Server owns device ownership. Device hello never declares owner.
+- Device credentials are scoped to the device channel, not user sessions.
+- No fake devices, seeds, fixtures, auth stubs, bypasses, or verification harnesses.
 
-## Project stance
+## Delegation
 
-- **Prototype disposable.** Favor clarity over compatibility. Rip and replace freely.
-- **Temporary name.** `device-mcp` is a working label only. Keep branding, domains, and docs generic.
-- **Build in the open, open source.** Persist decisions in `docs/` so future runs share the same context.
-- **Broad, seamless, multi-surface.** Same core behind GUI tray (Win/Mac/Linux), CLI/headless, web dashboard. Simplicity for non-developers, speed for developers.
-- **Platform agnostic.** Gateway or transport varies by adapter (Cloudflare / self-host / VPS / Tailscale / frp / Tunnel). Core Interfaces stay same.
-- **Core first.** Design deep Modules: small Interface, behaviour hidden inside. Speak Module / Interface / Seam / Adapter / Depth / Leverage / Locality consistently. Introduce a Seam only where behaviour actually varies.
-- **Tools are Pi built-ins.** `list_devices` + `read / bash / edit / write` only. Adapters are implementation variants behind the same Interface, not a Plugin API. Tool behaviour comes from Pi, core owns wire types only.
-- **Auth delegated to Better Auth.** Gateway trusts verified JWT `sub`/`azp` from `@better-auth/mcp`. Default is all owner devices; default root is user home. Tools run as the OS user. Keep model behavior and orchestration outside this project.
-- **Errors are explicit types.** Define Error union in core, never throw strings. Map errors at boundaries, handle them there. No implicit failures.
+Subagents own one workstream or package. They may inspect implementation details. They must ask before changing contracts or crossing package boundaries. No fake or stub shortcuts.
+
+Tool reference is Pi. Check `/tmp/pi` if present, else clone `earendil-works/pi` depth-1, study `packages/coding-agent/src/core/tools/`.

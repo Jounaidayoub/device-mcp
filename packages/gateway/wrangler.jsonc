@@ -1,21 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "device-mcp-gateway",
-  "main": "src/worker.ts",
+  "main": "src/index.ts",
   "compatibility_date": "2026-11-04",
-  "compatibility_flags": ["nodejs_compat"],
-  "vars": {
-    "AUTH_STUB": "1"
-  },
-  "observability": {
-    "enabled": true
-  },
-  "upload_source_maps": true,
-  "d1_databases": [
-    {
-      "binding": "DEVICE_DB",
-      "database_name": "device-mcp",
-      "database_id": "633a80bf-c25d-4870-a5b5-194da91f7ae8"
-    }
-  ]
+  "observability": { "enabled": true },
+  "upload_source_maps": true
 }

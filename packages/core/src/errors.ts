@@ -1,19 +1,32 @@
-import type { ToolCallResult } from "./call.js";
 import { textResult } from "./call.js";
+import type { ToolCallResult } from "./call.js";
 
 export type CoreErrorKind =
-  | "device_unavailable"
+  | "device_auth_rejected"
+  | "device_identity_mismatch"
   | "device_offline"
-  | "identity_mismatch"
   | "invalid_wire"
-  | "tool_execution"
-  | "auth_failed";
+  | "tool_not_found"
+  | "tool_execution";
 
-export class DeviceUnavailableError extends Error {
-  readonly kind = "device_unavailable" as const;
+export class DeviceAuthRejectedError extends Error {
+  readonly kind = "device_auth_rejected" as const;
   constructor(readonly deviceId: string) {
-    super(`Device unavailable: ${deviceId}`);
-    this.name = "DeviceUnavailableError";
+    super(`Device rejected authentication: ${deviceId}`);
+    this.name = "DeviceAuthRejectedError";
+  }
+}
+
+export class DeviceIdentityMismatchError extends Error {
+  readonly kind = "device_identity_mismatch" as const;
+  constructor(
+    readonly expectedDeviceId: string,
+    readonly actualDeviceId: string,
+  ) {
+    super(
+      `Device identity mismatch: expected ${expectedDeviceId}, got ${actualDeviceId}`,
+    );
+    this.name = "DeviceIdentityMismatchError";
   }
 }
 
@@ -25,19 +38,6 @@ export class DeviceOfflineError extends Error {
   }
 }
 
-export class IdentityMismatchError extends Error {
-  readonly kind = "identity_mismatch" as const;
-  constructor(
-    readonly expectedDeviceId: string,
-    readonly actualDeviceId: string,
-  ) {
-    super(
-      `Device identity mismatch: expected ${expectedDeviceId}, got ${actualDeviceId}`,
-    );
-    this.name = "IdentityMismatchError";
-  }
-}
-
 export class InvalidWireError extends Error {
   readonly kind = "invalid_wire" as const;
   constructor(
@@ -46,6 +46,14 @@ export class InvalidWireError extends Error {
   ) {
     super(`Invalid wire data: ${detail}`);
     this.name = "InvalidWireError";
+  }
+}
+
+export class ToolNotFoundError extends Error {
+  readonly kind = "tool_not_found" as const;
+  constructor(readonly toolName: string) {
+    super(`Tool not found: ${toolName}`);
+    this.name = "ToolNotFoundError";
   }
 }
 
@@ -63,33 +71,35 @@ export class ToolExecutionError extends Error {
   }
 }
 
-export class AuthFailedError extends Error {
-  readonly kind = "auth_failed" as const;
-  constructor(
-    readonly deviceId: string,
-    readonly sub: string,
-  ) {
-    super(`Authentication/authorization failed for device ${deviceId} and subject ${sub}`);
-    this.name = "AuthFailedError";
-  }
-}
+export const DeviceAuthRejected = DeviceAuthRejectedError;
+export type DeviceAuthRejected = DeviceAuthRejectedError;
+export const DeviceIdentityMismatch = DeviceIdentityMismatchError;
+export type DeviceIdentityMismatch = DeviceIdentityMismatchError;
+export const DeviceOffline = DeviceOfflineError;
+export type DeviceOffline = DeviceOfflineError;
+export const InvalidWire = InvalidWireError;
+export type InvalidWire = InvalidWireError;
+export const ToolNotFound = ToolNotFoundError;
+export type ToolNotFound = ToolNotFoundError;
+export const ToolExecution = ToolExecutionError;
+export type ToolExecution = ToolExecutionError;
 
 export type CoreError =
-  | DeviceUnavailableError
+  | DeviceAuthRejectedError
+  | DeviceIdentityMismatchError
   | DeviceOfflineError
-  | IdentityMismatchError
   | InvalidWireError
-  | ToolExecutionError
-  | AuthFailedError;
+  | ToolNotFoundError
+  | ToolExecutionError;
 
 export function isCoreError(value: unknown): value is CoreError {
   return (
-    value instanceof DeviceUnavailableError ||
+    value instanceof DeviceAuthRejectedError ||
+    value instanceof DeviceIdentityMismatchError ||
     value instanceof DeviceOfflineError ||
-    value instanceof IdentityMismatchError ||
     value instanceof InvalidWireError ||
-    value instanceof ToolExecutionError ||
-    value instanceof AuthFailedError
+    value instanceof ToolNotFoundError ||
+    value instanceof ToolExecutionError
   );
 }
 

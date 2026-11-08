@@ -1,105 +1,83 @@
-import { homedir } from "node:os";
+import { createCodingTools } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
-  toolNames,
-  type DeviceConnection,
-  type DeviceInfo,
-  type ToolCallInput,
-  type ToolCallResult,
+  isJsonObject,
+  ToolExecutionError,
+  ToolNotFoundError,
 } from "@device-mcp/core";
-import {
-  createCodingTools,
-  type AgentToolResult,
-} from "@earendil-works/pi-coding-agent";
-
-interface PiTool {
-  name: string;
-  prepareArguments?: (args: unknown) => unknown;
-  execute: (
-    toolCallId: string,
-    params: never,
-    signal?: AbortSignal,
-    onUpdate?: (partial: AgentToolResult<unknown>) => void,
-  ) => Promise<AgentToolResult<unknown>>;
-}
+import type {
+  DeviceInfo,
+  JsonObject,
+  ToolCallContent,
+  ToolCallInput,
+  ToolCallResult,
+  ToolDefinition,
+} from "@device-mcp/core";
 
 export interface DeviceHostOptions {
   id: string;
-  name?: string;
-  ownerId: string;
+  name: string;
   cwd?: string;
 }
 
 export interface DeviceHost {
-  info: DeviceInfo;
-  toolNames: readonly string[];
-  execute(input: ToolCallInput, signal?: AbortSignal): Promise<ToolCallResult>;
+  readonly info: DeviceInfo;
   describe(): Promise<DeviceInfo>;
+  execute(input: ToolCallInput, signal?: AbortSignal): Promise<ToolCallResult>;
 }
 
-export function mapAgentResult(result: AgentToolResult<unknown>): ToolCallResult {
-  const content = result.content
-    .filter(
-      (item): item is
-        | { type: "text"; text: string }
-        | { type: "image"; data: string; mimeType: string } =>
-        item.type === "text" || item.type === "image",
-    )
-    .map((item) =>
-      item.type === "text"
-        ? { type: "text" as const, text: item.text }
-        : { type: "image" as const, data: item.data, mimeType: item.mimeType },
-    );
-  const structured =
-    typeof result.structuredContent === "object" &&
-    result.structuredContent !== null &&
-    !Array.isArray(result.structuredContent)
+function toToolCallResult(result: AgentToolResult): ToolCallResult {
+  const content: ToolCallContent[] = result.content.map((item) =>
+    item.type === "image"
+      ? { type: "image", data: item.data, mimeType: item.mimeType }
+      : { type: "text", text: item.text },
+  );
+  const structuredContent =
+    result.structuredContent !== undefined &&
+    isJsonObject(result.structuredContent)
       ? (result.structuredContent as Record<string, unknown>)
       : undefined;
   return {
     content,
-    ...(structured !== undefined ? { structuredContent: structured } : {}),
+    ...(structuredContent !== undefined ? { structuredContent } : {}),
     ...(result.isError !== undefined ? { isError: result.isError } : {}),
   };
 }
 
 export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
-  const cwd = options.cwd ?? homedir();
-  const tools = new Map<string, PiTool>();
-  for (const tool of createCodingTools(cwd) as unknown as PiTool[]) {
-    tools.set(tool.name, tool);
-  }
-
+  const cwd = options.cwd ?? process.cwd();
+  const tools = createCodingTools(cwd);
+  const byName = new Map(tools.map((tool) => [tool.name, tool] as const));
+  const definitions: ToolDefinition[] = tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    inputSchema: tool.parameters as JsonObject,
+  }));
   const info: DeviceInfo = {
     id: options.id,
-    name: options.name ?? options.id,
+    name: options.name,
     platform: process.platform,
-    tools: [...toolNames],
-    ownerId: options.ownerId,
+    tools: definitions,
   };
-
   return {
     info,
-    toolNames: [...tools.keys()],
-    async describe() {
+    async describe(): Promise<DeviceInfo> {
       return info;
     },
-    async execute(input, signal) {
-      const tool = tools.get(input.name);
+    async execute(
+      input: ToolCallInput,
+      signal?: AbortSignal,
+    ): Promise<ToolCallResult> {
+      const tool = byName.get(input.name);
       if (!tool) {
-        throw new Error(`Unknown tool: ${input.name}`);
+        throw new ToolNotFoundError(input.name);
       }
-      const params = tool.prepareArguments
-        ? tool.prepareArguments(input.arguments)
-        : input.arguments;
-      const result = await tool.execute(input.id, params as never, signal);
-      return mapAgentResult(result);
+      try {
+        const result = await tool.execute(input.id, input.arguments, signal);
+        return toToolCallResult(result);
+      } catch (error) {
+        throw new ToolExecutionError(input.id, input.name, error);
+      }
     },
-  };
-}
-
-export function createHostConnection(host: DeviceHost): DeviceConnection {
-  return {
-    describe: () => host.describe(),
-    call: (input, signal) => host.execute(input, signal),
   };
 }

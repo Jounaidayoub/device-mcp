@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { toolCallInputSchema, toolCallResultSchema } from "./call.js";
-import { deviceInfoSchema, type DeviceInfo } from "./device.js";
-import { IdentityMismatchError, InvalidWireError } from "./errors.js";
+import { deviceInfoSchema } from "./device.js";
+import { InvalidWireError } from "./errors.js";
 
 export const helloMessageSchema = z.object({
   type: z.literal("hello"),
@@ -47,17 +47,4 @@ export function parseProtocolMessage(value: unknown): ProtocolMessage {
 
 export function isProtocolMessage(value: unknown): value is ProtocolMessage {
   return protocolMessageSchema.safeParse(value).success;
-}
-
-export function assertHelloIdentity(
-  hello: HelloMessage,
-  authenticatedDeviceId: string,
-): void {
-  if (hello.info.id !== authenticatedDeviceId) {
-    throw new IdentityMismatchError(authenticatedDeviceId, hello.info.id);
-  }
-}
-
-export function helloInfo(message: ProtocolMessage): DeviceInfo | undefined {
-  return message.type === "hello" ? message.info : undefined;
 }

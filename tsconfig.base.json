@@ -1,11 +1,10 @@
 {
-  "$schema": "https://json.schemastore.org/tsconfig",
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ESNext",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "types": ["node"],
-    "lib": ["ES2022"],
+    "lib": ["ESNext"],
     "strict": true,
     "skipLibCheck": true,
     "declaration": true,
