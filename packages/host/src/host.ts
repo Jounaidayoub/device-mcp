@@ -1,4 +1,4 @@
-import { createCodingTools } from "@earendil-works/pi-coding-agent";
+import { createCodingTools } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/index.js";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
   isJsonObject,
@@ -27,7 +27,7 @@ export interface DeviceHost {
 }
 
 function toToolCallResult(result: AgentToolResult): ToolCallResult {
-  const content: ToolCallContent[] = result.content.map((item) =>
+  const content: ToolCallContent[] = result.content.map((item: ToolCallContent) =>
     item.type === "image"
       ? { type: "image", data: item.data, mimeType: item.mimeType }
       : { type: "text", text: item.text },
