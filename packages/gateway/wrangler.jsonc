@@ -6,6 +6,25 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
   "upload_source_maps": true,
+  "assets": {
+    "directory": "./test-ui",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/",
+      "/api/*",
+      "/devices",
+      "/devices/*",
+      "/device",
+      "/device/*",
+      "/mcp",
+      "/.well-known/*",
+      "/health",
+      "/sign-in",
+      "/sign-up",
+      "/consent",
+      "/dashboard"
+    ]
+  },
   "d1_databases": [
     {
       "binding": "DB",
