@@ -24,6 +24,7 @@ Updated: 2026-11-08
 - Device credentials are scoped to the device channel, not user sessions.
 - Code is disposable. Prefer deletion and simplification over compatibility.
 - No comments in code.
+- Never hand-write what an official initializer, scaffold, or generator can produce. Use the generator, then edit only product logic. Verify current docs and versions first.
 
 ## Current scope
 

@@ -6,6 +6,7 @@
 - Old docs are not authoritative.
 - Run `pnpm check` and `pnpm test` when tests exist.
 - No comments at all.
+- Never hand-write files that an official initializer, scaffold, or generator can produce. Use the generator, then edit only product logic. Look up current docs and versions before writing. Do not copy stale versions or deprecated snippets from old docs.
 - Use cf for Cloudflare operations. Commit code, examples, migrations, and docs only, never credentials or runtime state.
 
 ## Boundaries
