@@ -15,6 +15,7 @@ export function createAuth(env: Env, origin: string) {
   return betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: `${base}/api/auth`,
+    disabledPaths: ["/token"],
     database: drizzleAdapter(createDb(env), {
       provider: "sqlite",
       schema,
@@ -24,7 +25,7 @@ export function createAuth(env: Env, origin: string) {
     },
     plugins: [
       bearer(),
-      jwt(),
+      jwt({ disableSettingJwtHeader: true }),
       deviceAuthorization({}),
       mcp({
         loginPage: "/sign-in",
