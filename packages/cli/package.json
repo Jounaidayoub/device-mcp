@@ -2,6 +2,9 @@
   "name": "@device-mcp/cli",
   "version": "0.0.0",
   "main": "./dist/index.js",
+  "bin": {
+    "device-mcp": "./dist/index.js"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
