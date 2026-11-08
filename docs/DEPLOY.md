@@ -37,15 +37,7 @@ Config: `packages/gateway/wrangler.jsonc`
 }
 ```
 
-D1 binding is a placeholder for local `wrangler dev`. Provisioning steps:
-
-```bash
-cf auth whoami
-cf cli search "create D1 database"
-cf d1 create device-mcp
-cf secrets put BETTER_AUTH_SECRET
-pnpm dlx wrangler deploy
-```
+D1 database `device-mcp` is provisioned in the Cloudflare account and bound as `DEVICE_DB`. The current Worker does not read or write this binding; it is reserved for the unfinished Better Auth and persistent device-registration integration.
 
 `cf deploy` is the `cf` equivalent of `wrangler deploy` for Workflows/Workers projects. Use `cf deploy` when the project is managed by the Cloudflare CLI build system, `wrangler deploy` for the `wrangler.jsonc` project.
 
@@ -73,10 +65,99 @@ pnpm dlx @modelcontextprotocol/inspector --cli http://127.0.0.1:8787/mcp --trans
 
 `list_devices` returns `seed-device` (`platform: workers`, `online: true`). `read` with `device=seed-device&path=/tmp/nonexistent.txt` returns the fake echo.
 
-Remote deploy blocker:
+Remote deployment is active at `https://device-mcp-gateway.jounaidayoub1.workers.dev`. The D1 database is bound but unused by the Worker. The current deployed Worker serves a fake `seed-device`; the temporary real-device proof and cleanup are documented below.
 
-- `cf auth whoami` shows authenticated. `pnpm dlx wrangler whoami` shows not logged in (token expired, non-interactive). Run `pnpm dlx wrangler login` interactively, or set `CLOUDFLARE_API_TOKEN`, then `pnpm dlx wrangler deploy`.
-- Remote deploy needs a real D1 database id (replace the placeholder), `BETTER_AUTH_SECRET`, and a `baseURL`/`TRUSTED_ORIGIN` for the deployed origin. Without those, do not fake PASS. Local `wrangler dev` proof above is the workers-runtime evidence.
+## Current live test endpoint
+
+The deployed MCP endpoint is:
+
+```text
+https://device-mcp-gateway.jounaidayoub1.workers.dev/mcp
+```
+
+It is currently configured with `AUTH_STUB=1`. This is a development bypass, not user authentication: MCP requests must include `x-sub`, and callers can choose its value. Do not connect a real user device or use this mode as a production trust boundary. Better Auth OAuth/JWT verification is not implemented in the Worker adapter yet.
+
+Connect the MCP Inspector CLI to the deployed fake-device endpoint:
+
+```bash
+pnpm dlx @modelcontextprotocol/inspector --cli https://device-mcp-gateway.jounaidayoub1.workers.dev/mcp --transport http --method tools/list --header "x-sub: stub-user" --protocol-era modern
+pnpm dlx @modelcontextprotocol/inspector --cli https://device-mcp-gateway.jounaidayoub1.workers.dev/mcp --transport http --method tools/call --tool-name list_devices --header "x-sub: stub-user" --protocol-era modern
+pnpm dlx @modelcontextprotocol/inspector --cli https://device-mcp-gateway.jounaidayoub1.workers.dev/mcp --transport http --method tools/call --tool-name read --tool-arg device=seed-device --tool-arg path=/tmp/example.txt --header "x-sub: stub-user" --protocol-era modern
+```
+
+Expected: `tools/list` shows `list_devices`, `read`, `bash`, `edit`, and `write`; `list_devices` shows `seed-device`; `read` returns an echo of the requested arguments. That echo is a fake connection response, not a file read from your computer.
+
+## Temporary real-device test through the deployed Worker
+
+This procedure temporarily publishes the device HTTP API to the public internet through Tailscale Funnel. The bearer token protects the HTTP endpoint, but the host runs Pi tools as the OS user and `bash` can execute arbitrary commands. Use a disposable machine/account and synthetic test directory. Do not use this on a machine containing secrets or important files. The Worker remains in stub-auth mode during this test, so this verifies routing and transport, not production authentication.
+
+Build the packages and create a throwaway workspace and device token:
+
+```bash
+pnpm install
+pnpm build
+export DEVICE_MCP_TOKEN="$(openssl rand -hex 32)"
+export HOST_CWD="$(mktemp -d /tmp/device-mcp-live.XXXXXX)"
+printf 'hello from device\n' > "$HOST_CWD/hello.txt"
+```
+
+In terminal 1, start the HTTP host on loopback:
+
+```bash
+PORT=7399 HOST_ID=live-laptop HOST_NAME=live-laptop HOST_CWD="$HOST_CWD" node scripts/host-http.ts
+```
+
+In terminal 2, expose that port temporarily. This creates public HTTPS access to the host while Funnel is enabled:
+
+```bash
+tailscale funnel --bg --yes 7399
+tailscale funnel status --json
+```
+
+Read the HTTPS hostname from Funnel status, then set the Worker device registry as a secret without putting the token in shell history or printing it. Replace `FUNNEL_HOST` with the hostname shown by Tailscale, without a trailing slash:
+
+```bash
+export FUNNEL_HOST='https://FUNNEL_HOST'
+printf '[{"id":"live-laptop","name":"live-laptop","platform":"linux","url":"%s","token":"%s","ownerId":"stub-user"}]' "$FUNNEL_HOST" "$DEVICE_MCP_TOKEN" | pnpm dlx wrangler secret put DEVICES_JSON --config packages/gateway/wrangler.jsonc
+pnpm dlx wrangler deploy --config packages/gateway/wrangler.jsonc
+```
+
+Use Inspector against the deployed Worker. These calls exercise Pi on the device host; keep file paths inside the throwaway directory:
+
+```bash
+export MCP_URL='https://device-mcp-gateway.jounaidayoub1.workers.dev/mcp'
+pnpm dlx @modelcontextprotocol/inspector --cli "$MCP_URL" --transport http --method tools/list --header "x-sub: stub-user" --protocol-era modern
+pnpm dlx @modelcontextprotocol/inspector --cli "$MCP_URL" --transport http --method tools/call --tool-name list_devices --header "x-sub: stub-user" --protocol-era modern
+pnpm dlx @modelcontextprotocol/inspector --cli "$MCP_URL" --transport http --method tools/call --tool-name read --tool-arg device=live-laptop --tool-arg path="$HOST_CWD/hello.txt" --header "x-sub: stub-user" --protocol-era modern
+pnpm dlx @modelcontextprotocol/inspector --cli "$MCP_URL" --transport http --method tools/call --tool-name write --tool-arg device=live-laptop --tool-arg path="$HOST_CWD/from-worker.txt" --tool-arg content='written through the Worker' --header "x-sub: stub-user" --protocol-era modern
+pnpm dlx @modelcontextprotocol/inspector --cli "$MCP_URL" --transport http --method tools/call --tool-name bash --tool-arg device=live-laptop --tool-arg command="cat '$HOST_CWD/from-worker.txt'" --header "x-sub: stub-user" --protocol-era modern
+cat "$HOST_CWD/from-worker.txt"
+```
+
+The final `cat` runs locally on the device and should show `written through the Worker`. This is the observable proof that the remote MCP call reached the real host and changed a real file.
+
+Cleanup immediately after the test:
+
+```bash
+tailscale funnel --https=443 off
+pnpm dlx wrangler secret delete DEVICES_JSON --config packages/gateway/wrangler.jsonc
+pnpm dlx wrangler deploy --config packages/gateway/wrangler.jsonc
+rm -rf "$HOST_CWD"
+unset DEVICE_MCP_TOKEN HOST_CWD FUNNEL_HOST MCP_URL
+```
+
+Stop terminal 1 with Ctrl+C. Confirm `tailscale funnel status --json` no longer lists the temporary `:443` route and that `list_devices` returns only the fake seed device. The separate `:8443` Funnel handler should remain untouched.
+
+## Removing the stub later
+
+Before accepting real users or configuring real devices permanently:
+
+1. Implement Worker-side Better Auth OAuth/JWT verification using D1-backed state and verify the real authorization-code/PKCE flow with an MCP client.
+2. Remove `AUTH_STUB` from `packages/gateway/wrangler.jsonc` and remove `stubAuthEnabled`/`resolveSub` from `packages/gateway/src/worker.ts`.
+3. Add durable device registration and revoke flows rather than relying on `DEVICES_JSON`.
+4. Verify that unauthenticated requests receive 401 and that a valid OAuth token can only discover and call devices owned by its verified `sub`.
+
+Until those steps are complete, the live Worker and the temporary real-device procedure above are development-only. D1 is currently provisioned and bound but has no auth/device tables in use.
 
 ## Tailscale Funnel
 
