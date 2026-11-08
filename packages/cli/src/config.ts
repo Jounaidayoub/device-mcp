@@ -1,0 +1,92 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+export interface StoredCredential {
+  gatewayUrl: string;
+  sessionToken?: string;
+  deviceId?: string;
+  deviceToken?: string;
+  deviceName?: string;
+  platform?: string;
+}
+
+export function stripTrailingSlash(value: string): string {
+  return value.replace(/\/+$/, "");
+}
+
+export function gatewayUrlFromEnv(): string | undefined {
+  const raw = process.env.GATEWAY_URL?.trim();
+  if (!raw) {
+    return undefined;
+  }
+  return stripTrailingSlash(raw);
+}
+
+export function resolveGatewayUrl(explicit?: string): string {
+  const value = stripTrailingSlash(explicit ?? "");
+  if (value) {
+    return value;
+  }
+  const envValue = gatewayUrlFromEnv();
+  if (!envValue) {
+    throw new Error("GATEWAY_URL is not set");
+  }
+  return envValue;
+}
+
+export function credentialPath(): string {
+  const home = homedir();
+  let base: string;
+  if (process.platform === "win32") {
+    base = process.env.APPDATA ?? join(home, "AppData", "Roaming");
+  } else if (process.platform === "darwin") {
+    base = join(home, "Library", "Application Support");
+  } else {
+    base = process.env.XDG_CONFIG_HOME ?? join(home, ".config");
+  }
+  return join(base, "device-mcp", "credential.json");
+}
+
+export async function readCredential(): Promise<StoredCredential | null> {
+  const path = credentialPath();
+  let raw: string;
+  try {
+    raw = await readFile(path, "utf8");
+  } catch {
+    return null;
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== "object" || parsed === null) {
+    return null;
+  }
+  return parsed as StoredCredential;
+}
+
+export async function writeCredential(
+  credential: StoredCredential,
+): Promise<string> {
+  const path = credentialPath();
+  const dir = dirname(path);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(path, `${JSON.stringify(credential, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  return path;
+}
+
+export async function saveCredential(
+  partial: Partial<StoredCredential> & { gatewayUrl: string },
+): Promise<string> {
+  const existing = await readCredential();
+  const merged: StoredCredential = {
+    ...(existing ?? { gatewayUrl: partial.gatewayUrl }),
+    ...partial,
+  };
+  return writeCredential(merged);
+}
+
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
