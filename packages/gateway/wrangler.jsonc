@@ -29,7 +29,8 @@
     {
       "binding": "DB",
       "database_name": "device-mcp-gateway",
-      "database_id": "1b34f7a0-50e1-4ce9-bf25-4fdbd4d3e046"
+      "database_id": "1b34f7a0-50e1-4ce9-bf25-4fdbd4d3e046",
+      "migrations_dir": "drizzle"
     }
   ],
   "durable_objects": {
