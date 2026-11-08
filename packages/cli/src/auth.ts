@@ -36,61 +36,6 @@ function errorMessage(status: number, body: unknown): string {
   return `request failed with status ${status}`;
 }
 
-export async function signup(input: {
-  gatewayUrl: string;
-  email: string;
-  password: string;
-  name?: string;
-}): Promise<string> {
-  return emailSession(input, "/sign-up/email");
-}
-
-export async function login(input: {
-  gatewayUrl: string;
-  email: string;
-  password: string;
-}): Promise<string> {
-  return emailSession(input, "/sign-in/email");
-}
-
-async function emailSession(
-  input: { gatewayUrl: string; email: string; password: string; name?: string },
-  path: string,
-): Promise<string> {
-  const response = await fetch(`${authBaseUrl(input.gatewayUrl)}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      email: input.email,
-      password: input.password,
-      ...(input.name ? { name: input.name } : {}),
-      rememberMe: true,
-    }),
-  });
-  const body = await parseJson(response);
-  if (!response.ok) {
-    throw new Error(errorMessage(response.status, body));
-  }
-  if (typeof body === "object" && body !== null) {
-    const record = body as Record<string, unknown>;
-    if (typeof record.token === "string" && record.token) {
-      return record.token;
-    }
-    if (typeof record.access_token === "string" && record.access_token) {
-      return record.access_token;
-    }
-    const setCookie = response.headers.get("set-cookie") ?? "";
-    const match = setCookie.match(/better-auth\.session_token=([^;]+)/);
-    if (match) {
-      const value = match[1];
-      if (value) {
-        return decodeURIComponent(value);
-      }
-    }
-  }
-  throw new Error("no session token in response");
-}
-
 export async function requestDeviceCode(input: {
   gatewayUrl: string;
   clientId: string;
