@@ -1,11 +1,17 @@
 import { createCodingTools } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { errorResult, isJsonObject, isToolName } from "@device-mcp/core";
+import {
+  isJsonObject,
+  ToolExecutionError,
+  ToolNotFoundError,
+} from "@device-mcp/core";
 import type {
   DeviceInfo,
+  JsonObject,
   ToolCallContent,
   ToolCallInput,
   ToolCallResult,
+  ToolDefinition,
 } from "@device-mcp/core";
 
 export interface DeviceHostOptions {
@@ -42,12 +48,16 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
   const cwd = options.cwd ?? process.cwd();
   const tools = createCodingTools(cwd);
   const byName = new Map(tools.map((tool) => [tool.name, tool] as const));
-  const toolNames = tools.map((tool) => tool.name).filter(isToolName);
+  const definitions: ToolDefinition[] = tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    inputSchema: tool.parameters as JsonObject,
+  }));
   const info: DeviceInfo = {
     id: options.id,
     name: options.name,
     platform: process.platform,
-    tools: toolNames,
+    tools: definitions,
   };
   return {
     info,
@@ -60,15 +70,13 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
     ): Promise<ToolCallResult> {
       const tool = byName.get(input.name);
       if (!tool) {
-        return errorResult(`Unknown tool: ${input.name}`);
+        throw new ToolNotFoundError(input.name);
       }
       try {
         const result = await tool.execute(input.id, input.arguments, signal);
         return toToolCallResult(result);
       } catch (error) {
-        return errorResult(
-          error instanceof Error ? error.message : String(error),
-        );
+        throw new ToolExecutionError(input.id, input.name, error);
       }
     },
   };

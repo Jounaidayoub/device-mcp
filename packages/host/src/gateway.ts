@@ -1,5 +1,9 @@
 import WebSocket from "ws";
-import { errorResult, isProtocolMessage } from "@device-mcp/core";
+import {
+  coreErrorToResult,
+  isProtocolMessage,
+  toCoreError,
+} from "@device-mcp/core";
 import type { DeviceHost } from "./host.js";
 
 export interface ConnectDeviceOptions {
@@ -61,8 +65,11 @@ export function connectDevice(
         send({
           type: "result",
           id: value.call.id,
-          result: errorResult(
-            error instanceof Error ? error.message : String(error),
+          result: coreErrorToResult(
+            toCoreError(error, {
+              toolCallId: value.call.id,
+              toolName: value.call.name,
+            }),
           ),
         });
       } finally {
