@@ -1,4 +1,7 @@
-export * from "./app.js";
-export * from "./auth.js";
-export * from "./mcp.js";
-export * from "./tool-metadata.js";
+import { Hono } from "hono";
+
+const app = new Hono();
+
+app.get("/health", (c) => c.json({ ok: true }));
+
+export default app;

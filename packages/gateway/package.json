@@ -3,36 +3,23 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
-  },
+  "packageManager": "pnpm@12.18.0",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json --noEmit",
     "check": "tsc -p tsconfig.json --noEmit",
-    "start": "node dist/server.js"
+    "test": "node --test",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy --minify",
+    "cf-typegen": "wrangler types --env-interface CloudflareBindings"
   },
   "dependencies": {
-    "@better-auth/cimd": "^1.7.18",
-    "@better-auth/mcp": "^1.7.18",
     "@device-mcp/core": "workspace:*",
-    "@device-mcp/transport": "workspace:*",
-    "@hono/node-server": "^2.1.6",
-    "@modelcontextprotocol/server": "^2.4.0",
-    "better-auth": "^1.7.18",
-    "better-sqlite3": "^13.0.3",
-    "hono": "^4.13.17",
-    "jose": "^6.2.15",
-    "zod": "^4.6.7"
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.17"
   },
   "devDependencies": {
-    "@device-mcp/host": "workspace:*",
-    "@earendil-works/pi-coding-agent": "^1.5.0",
-    "@types/better-sqlite3": "^9.6.0",
-    "@types/ws": "^8.18.2"
+    "@types/node": "^26.6.6",
+    "drizzle-kit": "^0.31.11",
+    "wrangler": "^4.158.0"
   }
 }
