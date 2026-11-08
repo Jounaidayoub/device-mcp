@@ -6,8 +6,8 @@ Ephemeral state. Read `docs/INTENT.md` first.
 
 - `main <- intent <- scaffold`
 - `intent`: product intent, boundaries, contracts, AGENTS, old docs deleted.
-- `scaffold`: four-package skeleton generated with current tools. Not committed yet.
-- Next: commit scaffold, add `core`, delegate W1.
+- `scaffold`: four-package skeleton generated with current tools.
+- `core`: wire contract implemented. Next: W2 host and W3 gateway auth/data in parallel worktrees.
 
 ## Target
 
