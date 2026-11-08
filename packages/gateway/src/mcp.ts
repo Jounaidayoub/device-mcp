@@ -28,7 +28,7 @@ interface ChannelNamespace {
   getByName(id: string): ChannelStub;
 }
 
-function challenge(resource: string, message: string) {
+function challenge(resourceMetadata: string, message: string) {
   return new Response(
     JSON.stringify({
       jsonrpc: "2.0",
@@ -39,7 +39,7 @@ function challenge(resource: string, message: string) {
       status: 401,
       headers: {
         "Content-Type": "application/json",
-        "WWW-Authenticate": `Bearer resource_metadata="${resource}/.well-known/oauth-protected-resource/mcp"`,
+        "WWW-Authenticate": `Bearer resource_metadata="${resourceMetadata}"`,
       },
     },
   );
@@ -64,26 +64,29 @@ async function verifyAccessToken(
   const { payload } = await jwtVerify(token, jwkSet, {
     issuer,
     audience: resource,
+    requiredClaims: ["azp", "exp", "sub"],
   });
-  if (!payload.sub || !payload.azp) throw new Error("missing claims");
+  if (payload.cnf) throw new Error("DPoP-bound tokens not supported");
   return payload;
 }
 
 export function createMcpFetch(env: Env, origin: string) {
-  const resource = `${publicGatewayUrl(env, origin)}/mcp`;
-  const issuer = `${publicGatewayUrl(env, origin)}/api/auth`;
+  const base = publicGatewayUrl(env, origin);
+  const resource = `${base}/mcp`;
+  const issuer = `${base}/api/auth`;
+  const resourceMetadata = `${base}/.well-known/oauth-protected-resource/mcp`;
   return async (request: Request): Promise<Response> => {
     const authorization = request.headers.get("Authorization") ?? "";
     const token = authorization.startsWith("Bearer ")
       ? authorization.slice(7)
       : "";
-    if (!token) return challenge(resource, "missing authorization header");
+    if (!token) return challenge(resourceMetadata, "missing authorization header");
     let claims: JWTPayload;
     try {
       claims = await verifyAccessToken(env, token, issuer, resource);
     } catch (error) {
       return challenge(
-        resource,
+        resourceMetadata,
         error instanceof Error ? error.message : "invalid token",
       );
     }

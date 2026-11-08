@@ -1,5 +1,5 @@
-import { Hono } from "hono";
-import { createAuth } from "./auth";
+import { Hono, type Context } from "hono";
+import { createAuth, publicGatewayUrl } from "./auth";
 import { createDb } from "./db";
 import { findDeviceByToken, registerDevice } from "./devices";
 import { createMcpFetch } from "./mcp";
@@ -17,11 +17,22 @@ app.on(["GET", "POST"], "/api/auth/*", (c) => {
   return auth.handler(c.req.raw);
 });
 
+async function wellKnown(c: Context<{ Bindings: Env }>, suffix: string) {
+  const origin = new URL(c.req.url).origin;
+  const auth = createAuth(c.env, origin);
+  const url = `${publicGatewayUrl(c.env, origin)}/api/auth/.well-known/${suffix}`;
+  return auth.handler(new Request(url, c.req.raw));
+}
+
+app.get("/.well-known/oauth-authorization-server", (c) =>
+  wellKnown(c, "oauth-authorization-server"),
+);
+app.get("/.well-known/openid-configuration", (c) =>
+  wellKnown(c, "openid-configuration"),
+);
 app.on(
   ["GET", "HEAD"],
   [
-    "/.well-known/oauth-authorization-server",
-    "/.well-known/openid-configuration",
     "/.well-known/oauth-protected-resource",
     "/.well-known/oauth-protected-resource/mcp",
   ],

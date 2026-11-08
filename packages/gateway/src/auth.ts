@@ -33,6 +33,9 @@ export function createAuth(env: Env, origin: string) {
         allowDynamicClientRegistration: true,
         allowUnauthenticatedClientRegistration: true,
         clientRegistrationDefaultApplicationType: "infer",
+        clientRegistrationDefaultResources: [`${base}/mcp`],
+        clientRegistrationAllowedResources: [`${base}/mcp`],
+        clientRegistrationRequirePKCE: true,
       }),
     ],
   });
