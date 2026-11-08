@@ -18,6 +18,11 @@
     }
   },
   "dependencies": {
-    "@device-mcp/core": "workspace:*"
+    "@device-mcp/core": "workspace:*",
+    "@earendil-works/pi-coding-agent": "^1.5.0",
+    "ws": "^8.22.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
   }
 }
