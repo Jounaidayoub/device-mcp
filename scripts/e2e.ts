@@ -59,7 +59,7 @@ function resolveGatewayUrl(target: string, explicitUrl?: string): string {
   if (explicitUrl) return explicitUrl.replace(/\/+$/, "");
   if (process.env.GATEWAY_URL) return process.env.GATEWAY_URL.replace(/\/+$/, "");
   if (target === "prod") return "https://device-mcp-gateway.jounaidayoub1.workers.dev";
-  return "http://127.0.0.1:8787";
+  return "http://localhost:8787";
 }
 
 function sleep(ms: number) {
