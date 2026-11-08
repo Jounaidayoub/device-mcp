@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sign in · Device MCP</title>
+    <link rel="stylesheet" href="/ui.css">
+    <script src="/ui.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Sign in</h1>
+      <form data-auth="sign-in">
+        <label>Email <input name="email" type="email" autocomplete="email" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button>Sign in</button>
+      </form>
+      <p data-status role="status"></p>
+      <p><a href="/sign-up">Create an account</a></p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Authorize · Device MCP</title>
+    <link rel="stylesheet" href="/ui.css">
+    <script src="/ui.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Authorize access</h1>
+      <p>Allow this application to access your Device MCP account?</p>
+      <form data-consent>
+        <button name="decision" value="yes">Allow</button>
+        <button name="decision" value="no" class="secondary">Deny</button>
+      </form>
+      <p data-status role="status"></p>
+    </main>
+  </body>
+</html>

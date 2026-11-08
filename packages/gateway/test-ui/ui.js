@@ -1,0 +1,146 @@
+const status = document.querySelector("[data-status]");
+
+async function request(path, options = {}) {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    ...options,
+    headers: { "content-type": "application/json", ...options.headers },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message ?? data.error_description ?? data.error ?? `Request failed (${response.status})`);
+  return data;
+}
+
+function showError(error) {
+  if (status) status.textContent = error.message;
+}
+
+async function requireSession() {
+  const session = await request("/api/auth/get-session");
+  if (session) return true;
+  const callbackURL = `${location.pathname}${location.search}`;
+  const signInUrl = new URL("/sign-in", location.origin);
+  signInUrl.searchParams.set("callbackURL", callbackURL);
+  if (location.pathname === "/consent") signInUrl.searchParams.set("oauth_query", location.search.slice(1));
+  location.assign(signInUrl);
+  return false;
+}
+
+const authForm = document.querySelector("[data-auth]");
+if (authForm) {
+  authForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(authForm);
+    const signUp = authForm.dataset.auth === "sign-up";
+    const payload = Object.fromEntries(form.entries());
+    const query = new URL(location.href).searchParams;
+    const oauthQuery = query.get("oauth_query") ?? (query.has("client_id") ? location.search.slice(1) : "");
+    if (oauthQuery) payload.oauth_query = oauthQuery;
+    const endpoint = signUp ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email";
+    try {
+      const result = await request(endpoint, { method: "POST", body: JSON.stringify(payload) });
+      if (result.url) {
+        location.assign(result.url);
+        return;
+      }
+      const callbackURL = new URL(location.href).searchParams.get("callbackURL") ?? "/dashboard";
+      const next = new URL(callbackURL, location.origin);
+      location.assign(next.origin === location.origin ? next.href : "/dashboard");
+    } catch (error) {
+      showError(error);
+    }
+  });
+}
+
+const consentForm = document.querySelector("[data-consent]");
+if (consentForm) {
+  requireSession().catch(showError);
+  consentForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!(await requireSession())) return;
+    const decision = event.submitter?.value === "yes";
+    const oauthQuery = location.search.slice(1);
+    if (!oauthQuery) {
+      showError(new Error("Missing OAuth consent query."));
+      return;
+    }
+    try {
+      const result = await request("/api/auth/oauth2/consent", {
+        method: "POST",
+        body: JSON.stringify({ oauth_query: oauthQuery, accept: decision }),
+      });
+      if (result.url) location.assign(result.url);
+      else if (result.redirect) location.reload();
+      else status.textContent = decision ? "Access approved." : "Access denied.";
+    } catch (error) {
+      showError(error);
+    }
+  });
+}
+
+const deviceForm = document.querySelector("[data-device]");
+if (deviceForm) {
+  const codeField = deviceForm.elements.namedItem("user_code");
+  codeField.value = new URL(location.href).searchParams.get("user_code") ?? "";
+  const loadDevice = async () => {
+    if (!(await requireSession())) return;
+    const userCode = codeField.value.trim();
+    if (!userCode) throw new Error("Enter the code shown by your CLI.");
+    const query = new URLSearchParams({ user_code: userCode });
+    const data = await request(`/api/auth/device?${query}`);
+    if (data.status !== "pending") throw new Error(`This code is ${data.status}.`);
+    document.querySelector("[data-device-info]").textContent = `Code ${data.user_code}${data.client_id ? ` · Client ${data.client_id}` : ""}${data.scope ? ` · Permissions ${data.scope}` : ""}`;
+    document.querySelector("[data-device-details]").hidden = false;
+    document.querySelector("[data-approve]").dataset.userCode = userCode;
+  };
+  deviceForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      await loadDevice();
+      status.textContent = "Code verified. Review the request and approve it.";
+    } catch (error) {
+      showError(error);
+    }
+  });
+  if (codeField.value) deviceForm.requestSubmit();
+  document.querySelector("[data-approve]").addEventListener("click", async (event) => {
+    try {
+      await request("/api/auth/device/approve", {
+        method: "POST",
+        body: JSON.stringify({ userCode: event.currentTarget.dataset.userCode }),
+      });
+      status.textContent = "Device approved. You can return to your CLI.";
+      document.querySelector("[data-device-details]").hidden = true;
+    } catch (error) {
+      showError(error);
+    }
+  });
+}
+
+const devicesList = document.querySelector("[data-devices]");
+if (devicesList) {
+  request("/devices")
+    .then((devices) => {
+      devicesList.replaceChildren();
+      for (const device of devices) {
+        const item = document.createElement("li");
+        const createdAt = new Date(device.createdAt).toLocaleString();
+        item.textContent = `${device.name} · ${device.platform} · Added ${createdAt}`;
+        devicesList.append(item);
+      }
+      if (devices.length === 0) status.textContent = "No devices connected yet.";
+    })
+    .catch((error) => {
+      if (error.message === "unauthorized") location.assign("/sign-in?callbackURL=%2Fdashboard");
+      else showError(error);
+    });
+}
+
+document.querySelector("[data-sign-out]")?.addEventListener("click", async () => {
+  try {
+    await request("/api/auth/sign-out", { method: "POST", body: "{}" });
+    location.assign("/sign-in");
+  } catch (error) {
+    showError(error);
+  }
+});

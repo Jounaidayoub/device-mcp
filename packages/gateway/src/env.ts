@@ -5,4 +5,5 @@ export interface Env {
   BETTER_AUTH_SECRET: string;
   PUBLIC_GATEWAY_URL?: string;
   DEVICE_CHANNEL: DurableObjectNamespace<DeviceChannel>;
+  ASSETS: Fetcher;
 }
