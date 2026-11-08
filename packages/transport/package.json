@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./http-client": {
+      "types": "./dist/http-client.d.ts",
+      "default": "./dist/http-client.js"
     }
   },
   "scripts": {

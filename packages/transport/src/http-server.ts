@@ -33,9 +33,11 @@ export function createDeviceHttpApp(host: HostLike, token?: string) {
   const controllers = new Map<string, AbortController>();
 
   app.use("*", async (c, next) => {
-    const req = c.req.raw as unknown as {
-      headers: Record<string, string | string[] | undefined>;
-      url?: string;
+    const authorization = c.req.header("authorization") ?? "";
+    const url = c.req.url;
+    const req = {
+      headers: { authorization },
+      url,
     };
     if (!tokenMatches(req, token)) {
       return c.json({ error: "unauthorized" }, 401);

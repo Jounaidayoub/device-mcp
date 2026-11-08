@@ -36,7 +36,7 @@ export class HttpDeviceConnection implements DeviceConnection {
     this.token = options.token;
     this.deviceId = options.deviceId ?? "unknown";
     this.timeoutMs = options.timeoutMs ?? 30_000;
-    this.fetchFn = options.fetchFn ?? fetch;
+    this.fetchFn = options.fetchFn ?? ((...args: [string | Request | URL, RequestInit?]) => fetch(...args));
   }
 
   private headers(): Record<string, string> {

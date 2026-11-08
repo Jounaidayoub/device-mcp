@@ -27,7 +27,7 @@ if (options.help || options.command === "help") {
     const credential = await pairDevice({ token: options.token, gateway: options.gateway, pairingUrl: options.pairingUrl, name: options.name });
     const host = createDeviceHost({ id: credential.deviceId, name: credential.name, ownerId: credential.ownerId });
     console.log(`device-mcp running as ${credential.name} (${credential.deviceId}) mode=${options.mode}`);
-    if (options.mode === "http") await runHttpTransport(host, options.port);
+    if (options.mode === "http") await runHttpTransport(host, options.port, process.env.DEVICE_MCP_TOKEN);
     else await runWsTransport(host, credential.gatewayUrl, credential.credential);
   }
 } else {
@@ -38,7 +38,7 @@ if (options.help || options.command === "help") {
   } else {
     const host = createDeviceHost({ id: credential.deviceId, name: credential.name, ownerId: credential.ownerId });
     console.log(`device-mcp running as ${credential.name} (${credential.deviceId}) mode=${options.mode}`);
-    if (options.mode === "http") await runHttpTransport(host, options.port);
+    if (options.mode === "http") await runHttpTransport(host, options.port, process.env.DEVICE_MCP_TOKEN);
     else await runWsTransport(host, options.gateway !== "http://127.0.0.1:7331" ? options.gateway : credential.gatewayUrl, credential.credential);
   }
 }

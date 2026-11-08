@@ -24,11 +24,14 @@ Config: `packages/gateway/wrangler.jsonc`
   "main": "src/worker.ts",
   "compatibility_date": "2026-11-04",
   "compatibility_flags": ["nodejs_compat"],
+  "vars": { "AUTH_STUB": "1" },
+  "observability": { "enabled": true },
+  "upload_source_maps": true,
   "d1_databases": [
     {
       "binding": "DEVICE_DB",
       "database_name": "device-mcp",
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "633a80bf-c25d-4870-a5b5-194da91f7ae8"
     }
   ]
 }
@@ -110,4 +113,39 @@ All commands use `--protocol-era modern`. Stub runs use `x-sub: stub-user`. Real
 | `https://laptop.tail448eab.ts.net/mcp` (Funnel) | http | PASS, Pi descriptions | same as direct HTTP |
 | Ephemeral `http://127.0.0.1:<port>/mcp` in `pnpm verify` | http | PASS | `list_devices` + `write`/`read`/`bash` with real Pi host PASS, `USE_INSPECTOR=1` PASS |
 
+## Live remote proof — Workers gateway → real device host (2026-11-08)
+
+Real host `laptop` served Pi tools over HTTP, exposed via Tailscale Funnel, called by the deployed Worker:
+
+- Host: `scripts/host-http.ts`, `127.0.0.1:7399`, cwd synthetic `/tmp/opencode/device-mcp-live-*/hello.txt`, bearer token random (never logged, file `0600`, deleted after).
+- Funnel: `tailscale funnel --bg --yes 7399` → `https://laptop.tail448eab.ts.net/` on `:443` **public exposure, token-gated, turned off after test** (`tailscale funnel --https=443 off`, `:8443` handler untouched). Host `/info` without token → `401`, with token → `200`.
+- Worker: `DEVICES_JSON` secret (device entry `id=live-laptop, url=https://laptop.tail448eab.ts.net, ownerId=stub-user`) via `wrangler secret put`, `AUTH_STUB=1` var. Worker code gates `POST /mcp`: without `AUTH_STUB=1` → `401`; with `=1` requires `x-sub` header, else `401`. **Dev-only stub, not real auth — anyone can send any `x-sub`; `ownerId` filtering only limits which devices an arbitrary `x-sub` sees.**
+
+Inspector CLI against `https://device-mcp-gateway.jounaidayoub1.workers.dev/mcp` (`--protocol-era modern`, `x-sub: stub-user`):
+
+| Call | Result |
+|---|---|
+| `tools/list` | PASS, 5 tools |
+| `list_devices` | `live-laptop, linux, online:true` |
+| `write` `remote.txt` | `Successfully wrote to .../remote.txt`, verified on device disk |
+| `read` `remote.txt` | `written-from-worker-e2e-...` |
+| `bash` `cat remote.txt` | same content, `exit_code:0` |
+
+Cleanup after proof: funnel `:443` off, host process stopped (`127.0.0.1:7399` down), synthetic temp dir + token + `devices.json` deleted, `DEVICES_JSON` secret deleted, worker redeployed (falls back to seed fake, `GET /health` `{"ok":true,"runtime":"workers"}`, `/debug-device` `404` after removal).
+
+Gates: `pnpm check` PASS, `pnpm test` PASS (4 suites).
+
+Fixes shipped:
+- `packages/gateway/src/worker.ts`: `AUTH_STUB` gate, `DEVICES_JSON` registry via `HttpDeviceConnection`, cache key includes both envs.
+- `packages/transport/src/http-client.ts`: bound `fetch` so Workers global `fetch` does not throw `Illegal invocation` (was masking as `DeviceOffline`).
+- `packages/transport/src/http-server.ts`: token check reads `c.req.header("authorization")` (was reading `Headers` as plain record, always `401`).
+
+Better Auth on D1 (Workers): `better-auth@1.7.18` has D1 support via `@better-auth/kysely-adapter` `D1SqliteDialect` / passing the D1 binding directly, **but** `getMigrations()` on 1.7 issues `pragma_*` queries that D1 via Worker binding rejects (`SQLITE_AUTH`, better-auth issue #10551); schema must be created manually. Not wired in this run — see Deferred below.
+
 Worker fake devices prove the MCP shell in the Workers runtime. Real file writes happen on the device host via the same `DeviceConnection` Seam. `pnpm verify` proves the real Pi `write -> read -> bash` round-trip over direct HTTP with a real JWT.
+
+## Deferred
+
+- Better Auth D1 + MCP plugin on Workers (JWKS verification at edge); currently `AUTH_STUB=1` vars-gated dev token bypass only.
+- Persistent device registry / pairing flow (currently static `DEVICES_JSON` secret).
+- `edit` tool e2e over remote path (read/write/bash proven; edit shares same `HttpDeviceConnection` seam).

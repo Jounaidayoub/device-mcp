@@ -4,6 +4,9 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-11-04",
   "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "AUTH_STUB": "1"
+  },
   "observability": {
     "enabled": true
   },

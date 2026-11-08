@@ -185,6 +185,9 @@ importers:
       '@device-mcp/host':
         specifier: workspace:*
         version: link:../host
+      '@device-mcp/transport':
+        specifier: workspace:*
+        version: link:../transport
       qrcode-terminal:
         specifier: ^0.12.0
         version: 0.12.0
