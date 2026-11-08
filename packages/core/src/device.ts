@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { InvalidWireError } from "./errors.js";
-import { toolNameSchema } from "./tools.js";
+import { toolDefinitionSchema } from "./tools.js";
 import type { ToolCallInput, ToolCallResult } from "./call.js";
 
 export const deviceInfoSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   platform: z.string().min(1),
-  tools: z.array(toolNameSchema),
+  tools: z.array(toolDefinitionSchema),
 });
 export type DeviceInfo = z.infer<typeof deviceInfoSchema>;
 

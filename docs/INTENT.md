@@ -53,10 +53,13 @@ Subagents own one workstream or package. They may inspect implementation details
 
 ## Contracts
 
-- `DeviceInfo`: `{ id, name, platform, tools }`. No owner.
+- `ToolDefinition`: `{ name, description, inputSchema }`. Names are not hardcoded.
+- `DeviceInfo`: `{ id, name, platform, tools: ToolDefinition[] }`. No owner.
 - `ToolCallInput`: `{ id, name, arguments }`.
 - `ToolCallResult`: `{ content, structuredContent?, isError? }`.
 - `DeviceConnection`: `describe()` plus `call(input, signal?)`.
+- Core seam errors: device auth rejected, identity mismatch, offline, invalid wire, tool not found, tool execution.
+- Service errors such as not found, access denied, database, and MCP auth stay in the gateway application layer.
 - Wire messages: `hello`, `call`, `result`, `cancel`.
 - Host exposes `createDeviceHost` and `connectDevice`.
 - Gateway owns user auth, device records, owner checks, MCP, and routing.
