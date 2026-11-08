@@ -3,6 +3,14 @@
   "name": "device-mcp-gateway",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-04",
+  "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
-  "upload_source_maps": true
+  "upload_source_maps": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "device-mcp-gateway",
+      "database_id": "1b34f7a0-50e1-4ce9-bf25-4fdbd4d3e046"
+    }
+  ]
 }
