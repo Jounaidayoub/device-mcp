@@ -6,7 +6,7 @@ import {
 } from "better-auth/oauth2";
 import { errors as joseErrors } from "jose";
 import type { JWTPayload } from "jose";
-import type { createAuth } from "./auth";
+import type { createAuth } from "../auth";
 
 type Auth = ReturnType<typeof createAuth>;
 

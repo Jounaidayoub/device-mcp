@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { createAuth, publicGatewayUrl } from "./auth";
 import { createDb } from "./db";
 import { findDeviceByToken, registerDevice } from "./devices";
-import { createMcpFetch } from "./mcp";
+import { mcpRouter } from "./mcp";
 import { DeviceChannel } from "./deviceChannel";
 import type { Env } from "./env";
 
@@ -86,8 +86,6 @@ app.get("/device/ws", async (c) => {
   return stub.fetch(request);
 });
 
-app.all("/mcp", (c) =>
-  createMcpFetch(c.env, new URL(c.req.url).origin)(c.req.raw),
-);
+app.route("/", mcpRouter);
 
 export default app;

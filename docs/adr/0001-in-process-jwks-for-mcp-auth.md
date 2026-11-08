@@ -22,7 +22,7 @@ The status we observed was 404, not the 1042 or 522 that Cloudflare documents, s
 
 ## Decision
 
-Do not use `requireMcpAuth` for `/mcp` for now. Verify tokens in `packages/gateway/src/mcpAuth.ts` (`requireMcpAuthInProcess`, same shape as `requireMcpAuth`) with lower-level Better Auth functions:
+Do not use `requireMcpAuth` for `/mcp` for now. Verify tokens in `packages/gateway/src/mcp/auth.ts` (`requireMcpAuthInProcess`, same shape as `requireMcpAuth`) with lower-level Better Auth functions:
 
 - `verifyJwsAccessToken` from `better-auth/oauth2`, with `jwksFetch: async () => auth.api.getJwks()` and a module-level `jwksCacheKey` so keys are cached.
 - `createResourceServerChallenge` from `@better-auth/oauth-provider` for 401 and 403 challenges.
