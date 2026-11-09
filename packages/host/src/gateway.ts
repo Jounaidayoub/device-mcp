@@ -96,28 +96,35 @@ export function connectDevice(
     if (!isProtocolMessage(value)) {
       return;
     }
-    if (value.type === "call") {
-      const controller = new AbortController();
-      controllers.set(value.call.id, controller);
-      try {
-        const result = await host.execute(value.call, controller.signal);
-        send({ type: "result", id: value.call.id, result });
-      } catch (error) {
-        send({
-          type: "result",
-          id: value.call.id,
-          result: coreErrorToResult(
-            toCoreError(error, {
-              toolCallId: value.call.id,
-              toolName: value.call.name,
-            }),
-          ),
-        });
-      } finally {
-        controllers.delete(value.call.id);
+    switch (value.type) {
+      case "call": {
+        const controller = new AbortController();
+        controllers.set(value.call.id, controller);
+        try {
+          const result = await host.execute(value.call, controller.signal);
+          send({ type: "result", id: value.call.id, result });
+        } catch (error) {
+          send({
+            type: "result",
+            id: value.call.id,
+            result: coreErrorToResult(
+              toCoreError(error, {
+                toolCallId: value.call.id,
+                toolName: value.call.name,
+              }),
+            ),
+          });
+        } finally {
+          controllers.delete(value.call.id);
+        }
+        return;
       }
-    } else if (value.type === "cancel") {
-      controllers.get(value.id)?.abort();
+      case "cancel":
+        controllers.get(value.id)?.abort();
+        return;
+      case "hello":
+      case "result":
+        return;
     }
   }
 
