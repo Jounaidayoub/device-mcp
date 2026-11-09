@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { DeviceChannel } from "../src/deviceChannel.js";
 import {
   connectDeviceChannel,
   createUser,
@@ -170,29 +171,18 @@ describe("device channel", () => {
     const stub = env.DEVICE_CHANNEL.getByName(device.id);
     await waitForOnline(stub, true);
     const closed = waitForClose(client);
-    await runInDurableObject(
-      stub,
-      async (
-        instance: {
-          callTool: (input: {
-            id: string;
-            name: string;
-            arguments: Record<string, unknown>;
-          }) => Promise<unknown>;
-          testPending?: Promise<unknown>;
-        },
-      ) => {
-        const pending = instance.callTool({
-          id: crypto.randomUUID(),
-          name: "read",
-          arguments: { path: "note.txt" },
-        });
-        instance.testPending = pending.then(
+    await runInDurableObject(stub, async (instance: DeviceChannel) => {
+      const pending = instance.callTool({
+        id: crypto.randomUUID(),
+        name: "read",
+        arguments: { path: "note.txt" },
+      });
+      (instance as unknown as { testPending: Promise<unknown> }).testPending =
+        pending.then(
           () => "resolved",
           (error: Error) => error.message,
         );
-      },
-    );
+    });
     await new Promise((resolve) => setTimeout(resolve, 100));
     const response = await SELF.fetch(`${BASE}/devices/${device.id}`, {
       method: "DELETE",
@@ -201,8 +191,11 @@ describe("device channel", () => {
     expect(response.status).toBe(204);
     const message = await runInDurableObject(
       stub,
-      async (instance: { testPending?: Promise<unknown> }) =>
-        String(await instance.testPending),
+      async (instance: DeviceChannel) =>
+        String(
+          await (instance as unknown as { testPending?: Promise<unknown> })
+            .testPending,
+        ),
     );
     expect(message).toMatch(/Device offline/);
     const event = await closed;

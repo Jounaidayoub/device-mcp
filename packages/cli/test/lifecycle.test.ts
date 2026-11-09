@@ -248,9 +248,11 @@ describe("CLI lifecycle with a local Worker", () => {
   let worker: ChildProcess | null = null;
   let workerLogPath = "";
   let workerLogFd: number | null = null;
+  let persistDir = "";
   let baseUrl = "";
 
   before(async () => {
+    persistDir = fs.mkdtempSync(path.join(os.tmpdir(), "device-mcp-wrangler-"));
     const migrated = spawnSync(
       "pnpm",
       [
@@ -263,6 +265,8 @@ describe("CLI lifecycle with a local Worker", () => {
         "apply",
         "device-mcp-gateway",
         "--local",
+        "--persist-to",
+        persistDir,
       ],
       { cwd: repoRoot, timeout: 90000, encoding: "utf8" },
     );
@@ -284,6 +288,8 @@ describe("CLI lifecycle with a local Worker", () => {
         String(port),
         "--var",
         `BETTER_AUTH_SECRET=${gatewaySecret}`,
+        "--persist-to",
+        persistDir,
       ],
       { cwd: repoRoot, stdio: ["ignore", workerLogFd, workerLogFd] },
     );
@@ -325,6 +331,9 @@ describe("CLI lifecycle with a local Worker", () => {
       try {
         fs.closeSync(workerLogFd);
       } catch {}
+    }
+    if (persistDir) {
+      fs.rmSync(persistDir, { recursive: true, force: true });
     }
   });
 

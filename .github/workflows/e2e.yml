@@ -28,8 +28,9 @@ jobs:
       - run: pnpm build
       - if: inputs.target == 'local'
         run: |
-          pnpm --filter @device-mcp/gateway exec wrangler d1 migrations apply device-mcp-gateway --local
-          nohup pnpm --filter @device-mcp/gateway exec wrangler dev --local --port 8787 --var "BETTER_AUTH_SECRET=vitest-only-secret-32-characters-long!" > /tmp/wrangler.log 2>&1 &
+          mkdir -p /tmp/wrangler-state
+          pnpm --filter @device-mcp/gateway exec wrangler d1 migrations apply device-mcp-gateway --local --persist-to /tmp/wrangler-state
+          nohup pnpm --filter @device-mcp/gateway exec wrangler dev --local --port 8787 --var "BETTER_AUTH_SECRET=vitest-only-secret-32-characters-long!" --persist-to /tmp/wrangler-state > /tmp/wrangler.log 2>&1 &
           for i in $(seq 1 45); do
             if curl -s http://localhost:8787/health > /dev/null; then
               exit 0

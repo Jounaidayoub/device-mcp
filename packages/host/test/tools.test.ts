@@ -5,11 +5,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ToolExecutionError, ToolNotFoundError } from "@device-mcp/core";
+import type { ToolCallResult } from "@device-mcp/core";
 import { createDeviceHost } from "../dist/index.js";
 import type { DeviceHost } from "../dist/index.js";
 
-function resultText(result: { content: Array<{ text?: unknown }> }): string {
-  return String(result.content[0]?.text ?? "");
+function resultText(result: ToolCallResult): string {
+  const first = result.content[0];
+  return first?.type === "text" ? first.text : "";
 }
 
 describe("Pi tools in a real temp dir", () => {

@@ -1,5 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { DeviceChannel } from "../src/deviceChannel.js";
 
 const BASE = "http://localhost:8787";
 
@@ -163,13 +164,15 @@ export function waitForClose(
 }
 
 export async function waitForOnline(
-  stub: { describe(): Promise<unknown> },
+  stub: DurableObjectStub<DeviceChannel>,
   want: boolean,
 ): Promise<unknown> {
   const deadline = Date.now() + 3000;
   let last: unknown = null;
   while (Date.now() < deadline) {
-    last = await stub.describe();
+    last = await (
+      stub as unknown as { describe(): Promise<unknown> }
+    ).describe();
     if (last !== null === want) return last;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
