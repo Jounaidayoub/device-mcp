@@ -4,7 +4,7 @@ import type {
   ToolCallResult,
   ToolDefinition,
 } from "@device-mcp/core";
-import { listOwnerDevices } from "../devices";
+import { listActiveDevices } from "../devices";
 import type { Env } from "../env";
 
 interface ChannelStub {
@@ -65,7 +65,7 @@ export async function loadUserDevices(
   env: Env,
   userId: string,
 ): Promise<UserDevices> {
-  const rows = userId ? await listOwnerDevices(env, userId) : [];
+  const rows = userId ? await listActiveDevices(env, userId) : [];
   const channels = env.DEVICE_CHANNEL as unknown as ChannelNamespace;
   const devices: Device[] = await Promise.all(
     rows.map(async (row) => {

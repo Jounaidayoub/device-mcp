@@ -54,7 +54,8 @@ export class DeviceChannel extends DurableObject<Env> {
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected WebSocket", { status: 400 });
     }
-    for (const existing of this.ctx.getWebSockets()) existing.close(1000);
+    for (const existing of this.ctx.getWebSockets())
+      existing.close(4009, "replaced");
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
@@ -84,7 +85,7 @@ export class DeviceChannel extends DurableObject<Env> {
     }
     if (parsed.type === "hello") {
       if (!(await this.isCurrent(ws))) {
-        ws.close(1008, "stale connection");
+        ws.close(4009, "replaced");
         return;
       }
       if (parsed.info.id !== expected) {
@@ -147,5 +148,12 @@ export class DeviceChannel extends DurableObject<Env> {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "cancel", id }));
     }
+  }
+
+  async revoke(): Promise<void> {
+    this.failPending(new DeviceOfflineError(this.deviceId()));
+    for (const ws of this.ctx.getWebSockets()) ws.close(4001, "device revoked");
+    await this.ctx.storage.delete("deviceInfo");
+    await this.ctx.storage.delete("connectionId");
   }
 }

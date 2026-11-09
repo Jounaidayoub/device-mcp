@@ -59,3 +59,25 @@ export async function registerDevice(input: {
   }
   return { id, name, platform, token };
 }
+
+export async function revokeSelf(input: {
+  gatewayUrl: string;
+  deviceToken: string;
+}): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `${stripTrailingSlash(input.gatewayUrl)}/device/self`,
+      {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${input.deviceToken}` },
+      },
+    );
+    return (
+      response.status === 204 ||
+      response.status === 401 ||
+      response.status === 404
+    );
+  } catch {
+    return false;
+  }
+}
