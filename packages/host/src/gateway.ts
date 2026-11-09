@@ -152,10 +152,15 @@ export function connectDevice(
       const status = response.statusCode ?? 0;
       if (status === 401 || status === 403) {
         settle(new DeviceAuthRejectedError(deviceId));
+        ws.terminate();
         return;
       }
-      if (status === 408 || status === 429 || status >= 500) return;
+      if (status === 408 || status === 429 || status >= 500) {
+        ws.terminate();
+        return;
+      }
       settle(new Error(`device websocket rejected with status ${status}`));
+      ws.terminate();
     });
     ws.on("error", () => {});
     ws.on("close", (code, reason) => {

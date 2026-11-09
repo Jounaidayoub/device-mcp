@@ -1,0 +1,277 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { WebSocketServer, type WebSocket } from "ws";
+import { DeviceAuthRejectedError } from "@device-mcp/core";
+import { connectDevice } from "../dist/index.js";
+import type { DeviceHost } from "../dist/index.js";
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(
+  condition: () => boolean,
+  label: string,
+  timeoutMs = 5000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (condition()) return;
+    await sleep(40);
+  }
+  throw new Error(`timeout waiting for ${label}`);
+}
+
+interface Harness {
+  gatewayUrl: string;
+  connections: number;
+  hellos: unknown[];
+  fatals: Error[];
+  opens: number;
+  resultMessages: unknown[];
+  close: () => Promise<void>;
+}
+
+function stubHost(deviceId: string): DeviceHost {
+  return {
+    info: { id: deviceId, name: "host", platform: "linux", tools: [] },
+    async describe() {
+      return this.info;
+    },
+    async execute(input) {
+      return {
+        content: [{ type: "text", text: `ran ${input.name}` }],
+      };
+    },
+  };
+}
+
+async function startGateway(
+  onConnection: (ws: WebSocket, index: number) => void,
+  upgradeStatus?: (index: number) => number | null,
+): Promise<Harness> {
+  const server = createServer(
+    (_req: IncomingMessage, res: ServerResponse) => {
+      res.writeHead(400, { "content-type": "text/plain" });
+      res.end("expected websocket");
+    },
+  );
+  const wss = new WebSocketServer({ noServer: true });
+  let connections = 0;
+  const hellos: unknown[] = [];
+  const resultMessages: unknown[] = [];
+  server.on("upgrade", (req, socket, head) => {
+    connections += 1;
+    const status = upgradeStatus?.(connections) ?? null;
+    if (status !== null) {
+      socket.write(
+        `HTTP/1.1 ${status} Status\r\nConnection: close\r\n\r\n`,
+      );
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit("connection", ws, req);
+    });
+  });
+  wss.on("connection", (ws: WebSocket) => {
+    const index = connections;
+    ws.on("message", (data) => {
+      const text = data.toString();
+      const parsed: unknown = JSON.parse(text);
+      const type = (parsed as { type?: unknown }).type;
+      if (type === "hello") hellos.push(parsed);
+      if (type === "result") resultMessages.push(parsed);
+    });
+    onConnection(ws, index);
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const address = server.address();
+  const port =
+    typeof address === "object" && address !== null ? address.port : 0;
+  const deviceId = crypto.randomUUID();
+  const fatals: Error[] = [];
+  let opens = 0;
+  const handle = connectDevice({
+    gatewayUrl: `http://127.0.0.1:${port}`,
+    deviceId,
+    token: "device-token",
+    host: stubHost(deviceId),
+    onFatal: (error) => {
+      fatals.push(error);
+    },
+    onOpen: () => {
+      opens += 1;
+    },
+  });
+  const getOpens = () => opens;
+  return {
+    gatewayUrl: `http://127.0.0.1:${port}`,
+    get connections() {
+      return connections;
+    },
+    hellos,
+    fatals,
+    get opens() {
+      return getOpens();
+    },
+    resultMessages,
+    close: async () => {
+      handle.close();
+      for (const client of wss.clients) client.terminate();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe("connectDevice", () => {
+  it("handshake 401 is fatal auth without retry", async () => {
+    const gateway = await startGateway(() => {}, () => 401);
+    try {
+      await waitFor(() => gateway.fatals.length === 1, "fatal");
+      const error = gateway.fatals[0];
+      assert.ok(error instanceof DeviceAuthRejectedError);
+      await sleep(1400);
+      assert.equal(gateway.connections, 1);
+      assert.equal(gateway.fatals.length, 1);
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("handshake 403 is fatal auth without retry", async () => {
+    const gateway = await startGateway(() => {}, () => 403);
+    try {
+      await waitFor(() => gateway.fatals.length === 1, "fatal");
+      assert.ok(gateway.fatals[0] instanceof DeviceAuthRejectedError);
+      await sleep(1400);
+      assert.equal(gateway.connections, 1);
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("close 4001 is fatal auth without retry", async () => {
+    const gateway = await startGateway((ws) => {
+      ws.on("message", () => {
+        ws.close(4001, "device revoked");
+      });
+    });
+    try {
+      await waitFor(() => gateway.fatals.length === 1, "fatal");
+      assert.ok(gateway.fatals[0] instanceof DeviceAuthRejectedError);
+      await sleep(1400);
+      assert.equal(gateway.connections, 1);
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("close 4009 is fatal without retry", async () => {
+    const gateway = await startGateway((ws) => {
+      ws.on("message", () => {
+        ws.close(4009, "replaced");
+      });
+    });
+    try {
+      await waitFor(() => gateway.fatals.length === 1, "fatal");
+      assert.match(gateway.fatals[0]!.message, /4009/);
+      await sleep(1400);
+      assert.equal(gateway.connections, 1);
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("close 1008 is fatal without retry", async () => {
+    const gateway = await startGateway((ws) => {
+      ws.on("message", () => {
+        ws.close(1008, "invalid wire");
+      });
+    });
+    try {
+      await waitFor(() => gateway.fatals.length === 1, "fatal");
+      assert.match(gateway.fatals[0]!.message, /1008/);
+      await sleep(1400);
+      assert.equal(gateway.connections, 1);
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("close 1006 retries", async () => {
+    const gateway = await startGateway((ws, index) => {
+      if (index === 1) {
+        ws.on("message", () => {
+          ws.terminate();
+        });
+      }
+    });
+    try {
+      await waitFor(() => gateway.connections >= 2, "second connection");
+      await waitFor(() => gateway.hellos.length >= 2, "hellos");
+      assert.equal(gateway.fatals.length, 0);
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("handshake 500 retries then opens", async () => {
+    const gateway = await startGateway(
+      () => {},
+      (index) => (index === 1 ? 500 : null),
+    );
+    try {
+      await waitFor(() => gateway.opens >= 1, "open");
+      assert.ok(gateway.connections >= 2);
+      assert.equal(gateway.fatals.length, 0);
+      await waitFor(() => gateway.hellos.length >= 1, "hello");
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("onOpen fires after hello and call returns result", async () => {
+    const callId = crypto.randomUUID();
+    const gateway = await startGateway((ws) => {
+      let sent = false;
+      ws.on("message", (data) => {
+        const parsed = JSON.parse(data.toString()) as { type?: unknown };
+        if (parsed.type === "hello" && !sent) {
+          sent = true;
+          ws.send(
+            JSON.stringify({
+              type: "call",
+              call: { id: callId, name: "bash", arguments: { command: "echo" } },
+            }),
+          );
+        }
+      });
+    });
+    try {
+      await waitFor(() => gateway.opens >= 1, "open");
+      await waitFor(() => gateway.hellos.length === 1, "hello");
+      const hello = gateway.hellos[0] as {
+        info?: { id?: unknown; name?: unknown };
+      };
+      assert.equal(typeof hello.info?.id, "string");
+      assert.equal(typeof hello.info?.name, "string");
+      await waitFor(() => gateway.resultMessages.length === 1, "result");
+      const result = gateway.resultMessages[0] as {
+        id?: unknown;
+        result?: { content?: Array<{ text?: unknown }>; isError?: unknown };
+      };
+      assert.equal(result.id, callId);
+      assert.match(
+        String(result.result?.content?.[0]?.text ?? ""),
+        /ran bash/,
+      );
+      assert.notEqual(result.result?.isError, true);
+    } finally {
+      await gateway.close();
+    }
+  });
+});
