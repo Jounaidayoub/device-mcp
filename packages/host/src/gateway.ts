@@ -1,6 +1,8 @@
 import WebSocket from "ws";
 import {
   coreErrorToResult,
+  DeviceAuthRejectedError,
+  DeviceIdentityMismatchError,
   isProtocolMessage,
   toCoreError,
 } from "@device-mcp/core";
@@ -11,6 +13,8 @@ export interface ConnectDeviceOptions {
   deviceId: string;
   token: string;
   host: DeviceHost;
+  onFatal?: (error: Error) => void;
+  onOpen?: () => void;
 }
 
 export interface DeviceConnectionHandle {
@@ -28,12 +32,21 @@ function toDeviceWsUrl(gatewayUrl: string): string {
   return url.toString();
 }
 
+function closeDetail(code: number, reason: Buffer): string {
+  const text = reason.toString();
+  return text ? `${code}: ${text}` : `${code}`;
+}
+
 export function connectDevice(
   options: ConnectDeviceOptions,
 ): DeviceConnectionHandle {
-  const { host, token } = options;
+  const { host, token, deviceId, onFatal, onOpen } = options;
+  if (host.info.id !== deviceId) {
+    throw new DeviceIdentityMismatchError(deviceId, host.info.id);
+  }
   const url = toDeviceWsUrl(options.gatewayUrl);
   let closed = false;
+  let fatal = false;
   let socket: WebSocket | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
@@ -43,6 +56,34 @@ export function connectDevice(
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify(message));
     }
+  }
+
+  function abortCalls(): void {
+    for (const controller of controllers.values()) {
+      controller.abort();
+    }
+    controllers.clear();
+  }
+
+  function settle(error: Error): void {
+    if (fatal || closed) return;
+    fatal = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    abortCalls();
+    onFatal?.(error);
+  }
+
+  function scheduleReconnect(): void {
+    if (closed || fatal) return;
+    const delay = Math.min(baseDelayMs * 2 ** attempt, maxDelayMs);
+    attempt += 1;
+    timer = setTimeout(() => {
+      timer = null;
+      connect();
+    }, delay);
   }
 
   async function handleMessage(raw: string): Promise<void> {
@@ -55,55 +96,83 @@ export function connectDevice(
     if (!isProtocolMessage(value)) {
       return;
     }
-    if (value.type === "call") {
-      const controller = new AbortController();
-      controllers.set(value.call.id, controller);
-      try {
-        const result = await host.execute(value.call, controller.signal);
-        send({ type: "result", id: value.call.id, result });
-      } catch (error) {
-        send({
-          type: "result",
-          id: value.call.id,
-          result: coreErrorToResult(
-            toCoreError(error, {
-              toolCallId: value.call.id,
-              toolName: value.call.name,
-            }),
-          ),
-        });
-      } finally {
-        controllers.delete(value.call.id);
+    switch (value.type) {
+      case "call": {
+        const controller = new AbortController();
+        controllers.set(value.call.id, controller);
+        try {
+          const result = await host.execute(value.call, controller.signal);
+          send({ type: "result", id: value.call.id, result });
+        } catch (error) {
+          send({
+            type: "result",
+            id: value.call.id,
+            result: coreErrorToResult(
+              toCoreError(error, {
+                toolCallId: value.call.id,
+                toolName: value.call.name,
+              }),
+            ),
+          });
+        } finally {
+          controllers.delete(value.call.id);
+        }
+        return;
       }
-    } else if (value.type === "cancel") {
-      controllers.get(value.id)?.abort();
+      case "cancel":
+        controllers.get(value.id)?.abort();
+        return;
+      case "hello":
+      case "result":
+        return;
     }
   }
 
   function connect(): void {
-    socket = new WebSocket(url, {
+    if (closed || fatal) return;
+    const ws = new WebSocket(url, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    socket.on("open", () => {
-      attempt = 0;
-      send({ type: "hello", info: host.info });
-    });
-    socket.on("message", (data: WebSocket.RawData) => {
-      void handleMessage(data.toString());
-    });
-    socket.on("error", () => {});
-    socket.on("close", () => {
-      socket = null;
-      for (const controller of controllers.values()) {
-        controller.abort();
-      }
-      controllers.clear();
-      if (closed) {
+    socket = ws;
+    ws.on("open", () => {
+      if (closed || fatal) {
+        ws.close();
         return;
       }
-      const delay = Math.min(baseDelayMs * 2 ** attempt, maxDelayMs);
-      attempt += 1;
-      timer = setTimeout(connect, delay);
+      attempt = 0;
+      send({ type: "hello", info: host.info });
+      onOpen?.();
+    });
+    ws.on("message", (data: WebSocket.RawData) => {
+      void handleMessage(data.toString());
+    });
+    ws.on("unexpected-response", (request, response) => {
+      response.resume();
+      request.destroy();
+      const status = response.statusCode ?? 0;
+      if (status === 401 || status === 403) {
+        settle(new DeviceAuthRejectedError(deviceId));
+        return;
+      }
+      if (status === 408 || status === 429 || status >= 500) return;
+      settle(new Error(`device websocket rejected with status ${status}`));
+    });
+    ws.on("error", () => {});
+    ws.on("close", (code, reason) => {
+      if (socket === ws) socket = null;
+      abortCalls();
+      if (closed || fatal) return;
+      if (code === 4001) {
+        settle(new DeviceAuthRejectedError(deviceId));
+        return;
+      }
+      if (code === 4009 || code === 1008) {
+        settle(
+          new Error(`device connection closed (${closeDetail(code, reason)})`),
+        );
+        return;
+      }
+      scheduleReconnect();
     });
   }
 
@@ -116,10 +185,7 @@ export function connectDevice(
         clearTimeout(timer);
         timer = null;
       }
-      for (const controller of controllers.values()) {
-        controller.abort();
-      }
-      controllers.clear();
+      abortCalls();
       if (socket) {
         socket.close();
         socket = null;

@@ -119,21 +119,37 @@ if (deviceForm) {
 
 const devicesList = document.querySelector("[data-devices]");
 if (devicesList) {
-  request("/devices")
-    .then((devices) => {
-      devicesList.replaceChildren();
-      for (const device of devices) {
-        const item = document.createElement("li");
-        const createdAt = new Date(device.createdAt).toLocaleString();
-        item.textContent = `${device.name} · ${device.platform} · Added ${createdAt}`;
-        devicesList.append(item);
-      }
-      if (devices.length === 0) status.textContent = "No devices connected yet.";
-    })
-    .catch((error) => {
-      if (error.message === "unauthorized") location.assign("/sign-in?callbackURL=%2Fdashboard");
-      else showError(error);
-    });
+  const loadDevices = async () => {
+    const devices = await request("/devices");
+    devicesList.replaceChildren();
+    for (const device of devices) {
+      const item = document.createElement("li");
+      const createdAt = new Date(device.createdAt).toLocaleString();
+      const label = document.createElement("span");
+      label.textContent = `${device.name} · ${device.platform} · ${device.online ? "Online" : "Offline"} · Added ${createdAt}`;
+      const revoke = document.createElement("button");
+      revoke.type = "button";
+      revoke.className = "secondary";
+      revoke.textContent = "Revoke";
+      revoke.addEventListener("click", async () => {
+        revoke.disabled = true;
+        try {
+          await request(`/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" });
+          await loadDevices();
+        } catch (error) {
+          revoke.disabled = false;
+          showError(error);
+        }
+      });
+      item.append(label, " ", revoke);
+      devicesList.append(item);
+    }
+    status.textContent = devices.length === 0 ? "No devices connected yet." : "";
+  };
+  loadDevices().catch((error) => {
+    if (error.message === "unauthorized") location.assign("/sign-in?callbackURL=%2Fdashboard");
+    else showError(error);
+  });
 }
 
 document.querySelector("[data-sign-out]")?.addEventListener("click", async () => {

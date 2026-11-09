@@ -54,7 +54,8 @@ export class DeviceChannel extends DurableObject<Env> {
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected WebSocket", { status: 400 });
     }
-    for (const existing of this.ctx.getWebSockets()) existing.close(1000);
+    for (const existing of this.ctx.getWebSockets())
+      existing.close(4009, "replaced");
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
@@ -82,36 +83,39 @@ export class DeviceChannel extends DurableObject<Env> {
       ws.close(1008, error instanceof Error ? error.message : "invalid wire");
       return;
     }
-    if (parsed.type === "hello") {
-      if (!(await this.isCurrent(ws))) {
-        ws.close(1008, "stale connection");
+    switch (parsed.type) {
+      case "hello": {
+        if (!(await this.isCurrent(ws))) {
+          ws.close(4009, "replaced");
+          return;
+        }
+        if (parsed.info.id !== expected) {
+          ws.close(
+            1008,
+            new DeviceIdentityMismatchError(expected, parsed.info.id).message,
+          );
+          return;
+        }
+        await this.ctx.storage.put("deviceInfo", parsed.info);
         return;
       }
-      if (parsed.info.id !== expected) {
+      case "result": {
+        const pending = this.pending.get(parsed.id);
+        if (pending) {
+          this.pending.delete(parsed.id);
+          pending.resolve(parsed.result);
+        }
+        return;
+      }
+      case "cancel":
+        return;
+      case "call":
         ws.close(
           1008,
-          new DeviceIdentityMismatchError(expected, parsed.info.id).message,
+          new InvalidWireError(`unexpected ${parsed.type} from device`).message,
         );
         return;
-      }
-      await this.ctx.storage.put("deviceInfo", parsed.info);
-      return;
     }
-    if (parsed.type === "result") {
-      const pending = this.pending.get(parsed.id);
-      if (pending) {
-        this.pending.delete(parsed.id);
-        pending.resolve(parsed.result);
-      }
-      return;
-    }
-    if (parsed.type === "cancel") {
-      return;
-    }
-    ws.close(
-      1008,
-      new InvalidWireError(`unexpected ${parsed.type} from device`).message,
-    );
   }
 
   async webSocketClose(ws: WebSocket) {
@@ -147,5 +151,12 @@ export class DeviceChannel extends DurableObject<Env> {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "cancel", id }));
     }
+  }
+
+  async revoke(): Promise<void> {
+    this.failPending(new DeviceOfflineError(this.deviceId()));
+    for (const ws of this.ctx.getWebSockets()) ws.close(4001, "device revoked");
+    await this.ctx.storage.delete("deviceInfo");
+    await this.ctx.storage.delete("connectionId");
   }
 }

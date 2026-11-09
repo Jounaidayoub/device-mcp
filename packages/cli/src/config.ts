@@ -4,7 +4,6 @@ import { dirname, join } from "node:path";
 
 export interface StoredCredential {
   gatewayUrl: string;
-  sessionToken?: string;
   deviceId?: string;
   deviceToken?: string;
   deviceName?: string;
@@ -60,6 +59,13 @@ export async function readCredential(): Promise<StoredCredential | null> {
   if (typeof parsed !== "object" || parsed === null) {
     return null;
   }
+  const record = parsed as Record<string, unknown>;
+  if ("sessionToken" in record) {
+    const { sessionToken, ...rest } = record;
+    void sessionToken;
+    await writeCredential(rest as unknown as StoredCredential);
+    return rest as unknown as StoredCredential;
+  }
   return parsed as StoredCredential;
 }
 
@@ -85,6 +91,16 @@ export async function saveCredential(
     ...partial,
   };
   return writeCredential(merged);
+}
+
+export async function clearDeviceCredential(): Promise<void> {
+  const existing = await readCredential();
+  if (!existing) return;
+  await writeCredential({
+    gatewayUrl: existing.gatewayUrl,
+    ...(existing.deviceName ? { deviceName: existing.deviceName } : {}),
+    ...(existing.platform ? { platform: existing.platform } : {}),
+  });
 }
 
 export function sleep(ms: number): Promise<void> {
