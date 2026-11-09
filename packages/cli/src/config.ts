@@ -2,6 +2,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+export const defaultGatewayUrl =
+  "https://device-mcp-gateway.jounaidayoub1.workers.dev";
+
 export interface StoredCredential {
   gatewayUrl: string;
   deviceId?: string;
@@ -27,11 +30,7 @@ export function resolveGatewayUrl(explicit?: string): string {
   if (value) {
     return value;
   }
-  const envValue = gatewayUrlFromEnv();
-  if (!envValue) {
-    throw new Error("GATEWAY_URL is not set");
-  }
-  return envValue;
+  return gatewayUrlFromEnv() ?? defaultGatewayUrl;
 }
 
 export function credentialPath(): string {
