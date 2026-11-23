@@ -1,0 +1,45 @@
+name: E2E
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target environment
+        required: true
+        default: local
+        type: choice
+        options:
+          - local
+          - prod
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - if: inputs.target == 'local'
+        run: |
+          mkdir -p /tmp/wrangler-state
+          pnpm --filter @device-mcp/gateway exec wrangler d1 migrations apply device-mcp-gateway --local --persist-to /tmp/wrangler-state
+          nohup pnpm --filter @device-mcp/gateway exec wrangler dev --local --port 8787 --var "BETTER_AUTH_SECRET=vitest-only-secret-32-characters-long!" --persist-to /tmp/wrangler-state > /tmp/wrangler.log 2>&1 &
+          for i in $(seq 1 45); do
+            if curl -s http://localhost:8787/health > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/wrangler.log
+          exit 1
+      - run: pnpm e2e --target ${{ inputs.target }} --create-user --clean --home /tmp/device-mcp-e2e --json
+        env:
+          DEVICE_MCP_TEST_EMAIL: ${{ secrets.DEVICE_MCP_TEST_EMAIL }}
+          DEVICE_MCP_TEST_PASSWORD: ${{ secrets.DEVICE_MCP_TEST_PASSWORD }}

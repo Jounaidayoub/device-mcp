@@ -3,6 +3,8 @@ import { toolCallInputSchema, toolCallResultSchema } from "./call.js";
 import { deviceInfoSchema } from "./device.js";
 import { InvalidWireError } from "./errors.js";
 
+export const DEVICE_REPLACED_CLOSE_CODE = 4000;
+
 export const helloMessageSchema = z.object({
   type: z.literal("hello"),
   info: deviceInfoSchema,

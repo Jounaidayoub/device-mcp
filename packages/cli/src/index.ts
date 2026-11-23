@@ -21,6 +21,26 @@ async function deviceCodeAuth(gatewayUrl: string, clientId: string): Promise<str
   return pollForSessionToken({ gatewayUrl, deviceCode: code.deviceCode, clientId, intervalSeconds: code.interval, expiresInSeconds: code.expiresIn });
 }
 
+async function closeHost(
+  host: { close?: () => Promise<void> | void },
+  timeoutMs = 3000,
+): Promise<void> {
+  if (!host.close) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.resolve(host.close()),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } catch {
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function run(gatewayUrl: string, name?: string): Promise<void> {
   let cred = await readCredential();
   if (!cred?.deviceToken || cred.gatewayUrl !== gatewayUrl) {
@@ -52,12 +72,14 @@ async function run(gatewayUrl: string, name?: string): Promise<void> {
   const interrupted = new Promise<"interrupted">((resolve) => {
     process.once("SIGINT", () => resolve("interrupted"));
     process.once("SIGTERM", () => resolve("interrupted"));
+    process.once("SIGHUP", () => resolve("interrupted"));
   });
   const outcome = await Promise.race([
     fatal.then((error) => ({ type: "fatal" as const, error })),
     interrupted.then(() => ({ type: "signal" as const })),
   ]);
   handle.close();
+  await closeHost(host);
   if (outcome.type !== "fatal") return;
   if (outcome.error instanceof DeviceAuthRejectedError) {
     await clearDeviceCredential();

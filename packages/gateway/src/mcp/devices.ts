@@ -54,6 +54,10 @@ export function resolveDevice(
   if (byId) return byId;
   const byName = devices.filter((device) => device.name === identifier);
   if (byName.length === 1) return byName[0]!;
+  if (byName.length > 1) {
+    const online = byName.filter((device) => device.online);
+    if (online.length === 1) return online[0]!;
+  }
   throw new DeviceUnavailableError(
     byName.length > 1
       ? "Device name is ambiguous. Use the id from list_devices."
@@ -91,17 +95,29 @@ export async function loadUserDevices(
               `Device ${name} does not provide ${toolName}.`,
             );
           }
+          if (signal.aborted) {
+            throw new DeviceUnavailableError("Tool call aborted.");
+          }
           const callId = crypto.randomUUID();
-          const cancel = () => void stub.cancelCall(callId).catch(() => {});
-          signal.addEventListener("abort", cancel, { once: true });
+          let onAbort: (() => void) | undefined;
+          const aborted = new Promise<never>((_, reject) => {
+            onAbort = () => {
+              void stub.cancelCall(callId).catch(() => {});
+              reject(new DeviceUnavailableError("Tool call aborted."));
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+          });
           try {
-            return await stub.callTool({
-              id: callId,
-              name: toolName,
-              arguments: args,
-            });
+            return await Promise.race([
+              stub.callTool({
+                id: callId,
+                name: toolName,
+                arguments: args,
+              }),
+              aborted,
+            ]);
           } finally {
-            signal.removeEventListener("abort", cancel);
+            if (onAbort) signal.removeEventListener("abort", onAbort);
           }
         },
       };
