@@ -24,6 +24,7 @@ export interface DeviceHost {
   readonly info: DeviceInfo;
   describe(): Promise<DeviceInfo>;
   execute(input: ToolCallInput, signal?: AbortSignal): Promise<ToolCallResult>;
+  close?(): Promise<void> | void;
 }
 
 function toToolCallResult(result: AgentToolResult): ToolCallResult {
@@ -79,5 +80,6 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
         throw new ToolExecutionError(input.id, input.name, error);
       }
     },
+    async close(): Promise<void> {},
   };
 }
