@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { hostname } from "node:os";
 import { DeviceAuthRejectedError } from "@device-mcp/core";
-import { createDeviceHost, connectDevice } from "@device-mcp/host";
+import { createDeviceHost, connectDevice, startMcpServers } from "@device-mcp/host";
 import { pollForSessionToken, requestDeviceCode, signOut } from "./auth.js";
-import { clearDeviceCredential, credentialPath, readCredential, resolveGatewayUrl, saveCredential } from "./config.js";
+import { clearDeviceCredential, credentialPath, readCredential, readMcpServers, resolveGatewayUrl, saveCredential } from "./config.js";
 import { registerDevice, revokeSelf } from "./register.js";
 
 const DEFAULT_CLIENT_ID = "device-mcp-cli";
@@ -58,7 +58,11 @@ async function run(gatewayUrl: string, name?: string): Promise<void> {
   const deviceToken = cred?.deviceToken;
   const deviceName = cred?.deviceName ?? hostname();
   if (!deviceId || !deviceToken) throw new Error("no device credential");
-  const host = createDeviceHost({ id: deviceId, name: deviceName });
+  const mcp = await startMcpServers(await readMcpServers(), {
+    onError: (name, error) => console.error(`mcp server ${name} skipped: ${error instanceof Error ? error.message : String(error)}`),
+  });
+  for (const executor of mcp) console.log(`mcp ${executor.name}: ${executor.tools.length} tools`);
+  const host = createDeviceHost({ id: deviceId, name: deviceName, mcp });
   let resolveFatal: (error: Error) => void = () => {};
   const fatal = new Promise<Error>((resolve) => { resolveFatal = resolve; });
   const handle = connectDevice({

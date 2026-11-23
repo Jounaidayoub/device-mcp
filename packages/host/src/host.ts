@@ -13,11 +13,13 @@ import type {
   ToolCallResult,
   ToolDefinition,
 } from "@device-mcp/core";
+import type { McpExecutor } from "./mcp.js";
 
 export interface DeviceHostOptions {
   id: string;
   name: string;
   cwd?: string;
+  mcp?: McpExecutor[];
 }
 
 export interface DeviceHost {
@@ -54,6 +56,16 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
     description: tool.description,
     inputSchema: tool.parameters as JsonObject,
   }));
+  const mcpByName = new Map<string, McpExecutor>();
+  for (const executor of options.mcp ?? []) {
+    for (const definition of executor.tools) {
+      if (byName.has(definition.name) || mcpByName.has(definition.name)) {
+        continue;
+      }
+      mcpByName.set(definition.name, executor);
+      definitions.push(definition);
+    }
+  }
   const info: DeviceInfo = {
     id: options.id,
     name: options.name,
@@ -69,6 +81,14 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       input: ToolCallInput,
       signal?: AbortSignal,
     ): Promise<ToolCallResult> {
+      const proxied = mcpByName.get(input.name);
+      if (proxied) {
+        try {
+          return await proxied.execute(input.name, input.arguments, signal);
+        } catch (error) {
+          throw new ToolExecutionError(input.id, input.name, error);
+        }
+      }
       const tool = byName.get(input.name);
       if (!tool) {
         throw new ToolNotFoundError(input.name);
@@ -80,6 +100,10 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
         throw new ToolExecutionError(input.id, input.name, error);
       }
     },
-    async close(): Promise<void> {},
+    async close(): Promise<void> {
+      await Promise.all(
+        (options.mcp ?? []).map((executor) => executor.close().catch(() => {})),
+      );
+    },
   };
 }
