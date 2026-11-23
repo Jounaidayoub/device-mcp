@@ -60,8 +60,8 @@ export function resolveDevice(
   }
   throw new DeviceUnavailableError(
     byName.length > 1
-      ? "Device name is ambiguous. Use the id from list_devices."
-      : "Device not found. Call list_devices and use a device id.",
+      ? "Device name is ambiguous. Use the id from devices()."
+      : "Device not found. Call devices() and use a device id.",
   );
 }
 
