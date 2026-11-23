@@ -81,6 +81,22 @@ export async function requestDeviceCode(input: {
   };
 }
 
+export async function signOut(input: {
+  gatewayUrl: string;
+  sessionToken: string;
+}): Promise<void> {
+  try {
+    await fetch(`${authBaseUrl(input.gatewayUrl)}/sign-out`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${input.sessionToken}`,
+      },
+      body: "{}",
+    });
+  } catch {}
+}
+
 export async function pollForSessionToken(input: {
   gatewayUrl: string;
   deviceCode: string;

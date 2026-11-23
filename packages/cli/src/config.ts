@@ -2,9 +2,11 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+export const defaultGatewayUrl =
+  "https://device-mcp-gateway.jounaidayoub1.workers.dev";
+
 export interface StoredCredential {
   gatewayUrl: string;
-  sessionToken?: string;
   deviceId?: string;
   deviceToken?: string;
   deviceName?: string;
@@ -28,11 +30,7 @@ export function resolveGatewayUrl(explicit?: string): string {
   if (value) {
     return value;
   }
-  const envValue = gatewayUrlFromEnv();
-  if (!envValue) {
-    throw new Error("GATEWAY_URL is not set");
-  }
-  return envValue;
+  return gatewayUrlFromEnv() ?? defaultGatewayUrl;
 }
 
 export function credentialPath(): string {
@@ -60,6 +58,13 @@ export async function readCredential(): Promise<StoredCredential | null> {
   if (typeof parsed !== "object" || parsed === null) {
     return null;
   }
+  const record = parsed as Record<string, unknown>;
+  if ("sessionToken" in record) {
+    const { sessionToken, ...rest } = record;
+    void sessionToken;
+    await writeCredential(rest as unknown as StoredCredential);
+    return rest as unknown as StoredCredential;
+  }
   return parsed as StoredCredential;
 }
 
@@ -85,6 +90,16 @@ export async function saveCredential(
     ...partial,
   };
   return writeCredential(merged);
+}
+
+export async function clearDeviceCredential(): Promise<void> {
+  const existing = await readCredential();
+  if (!existing) return;
+  await writeCredential({
+    gatewayUrl: existing.gatewayUrl,
+    ...(existing.deviceName ? { deviceName: existing.deviceName } : {}),
+    ...(existing.platform ? { platform: existing.platform } : {}),
+  });
 }
 
 export function sleep(ms: number): Promise<void> {

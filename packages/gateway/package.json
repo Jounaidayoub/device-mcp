@@ -7,10 +7,16 @@
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit",
     "check": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test",
+    "check:tests": "tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run --no-isolate --max-workers=1",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy --minify",
-    "cf-typegen": "wrangler types --env-interface CloudflareBindings"
+    "cf-typegen": "wrangler types --env-interface CloudflareBindings",
+    "db:generate": "drizzle-kit generate",
+    "db:list:local": "wrangler d1 migrations list device-mcp-gateway --local",
+    "db:list:remote": "wrangler d1 migrations list device-mcp-gateway --remote",
+    "db:apply:local": "wrangler d1 migrations apply device-mcp-gateway --local",
+    "db:apply:remote": "wrangler d1 migrations apply device-mcp-gateway --remote"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.7.18",
@@ -25,8 +31,10 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.6.0",
     "@types/node": "^26.6.6",
     "drizzle-kit": "^0.31.11",
+    "vitest": "^4.1.12",
     "wrangler": "^4.158.0"
   }
 }

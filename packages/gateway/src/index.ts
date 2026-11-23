@@ -5,6 +5,7 @@ import { findDeviceByToken, registerDevice } from "./devices";
 import { mcpRouter } from "./mcp";
 import { DeviceChannel } from "./deviceChannel";
 import type { Env } from "./env";
+import { deviceRoutes } from "./routes/devices";
 import { testUi } from "./testUi";
 
 export { DeviceChannel };
@@ -14,6 +15,7 @@ const app = new Hono<{ Bindings: Env }>();
 app.get("/", (c) => c.redirect("/dashboard"));
 app.get("/health", (c) => c.json({ ok: true }));
 
+app.route("/", deviceRoutes);
 app.route("/", testUi);
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => {
