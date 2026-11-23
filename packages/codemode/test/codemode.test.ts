@@ -448,4 +448,52 @@ describe("@device-mcp/codemode", () => {
     assert.equal(outText.length < 300, true);
     assert.equal(outText.includes("truncated"), true);
   });
+
+  it("isolates captured images across concurrent execute() runs", async () => {
+    const imgA = "QUFBQQ==";
+    const imgB = "QkJCQg==";
+    const tool = createCodeModeTool([
+      {
+        name: "cam",
+        tools: [
+          makeCallable("snap", "Take delayed snapshot", async (args) => {
+            const label = String(args.label ?? "");
+            await new Promise((resolve) =>
+              setTimeout(resolve, label === "a" ? 25 : 5),
+            );
+            return {
+              content: [
+                { type: "text", text: `shot:${label}` },
+                {
+                  type: "image",
+                  data: label === "a" ? imgA : imgB,
+                  mimeType: "image/png",
+                },
+              ],
+            };
+          }),
+        ],
+      },
+    ]);
+
+    const [resA, resB] = await Promise.all([
+      tool.execute(`return await tools.cam.snap({ label: "a" });`),
+      tool.execute(`return await tools.cam.snap({ label: "b" });`),
+    ]);
+
+    assert.equal(resA.isError, undefined);
+    assert.equal(resB.isError, undefined);
+    assert.equal(resA.content.length, 2);
+    assert.equal(resB.content.length, 2);
+    assert.deepEqual(resA.content[1], {
+      type: "image",
+      data: imgA,
+      mimeType: "image/png",
+    });
+    assert.deepEqual(resB.content[1], {
+      type: "image",
+      data: imgB,
+      mimeType: "image/png",
+    });
+  });
 });

@@ -44,7 +44,7 @@ The `codemode` tool description is rendered with a ~2,000-token inline budget:
 - Includes explicit plain-JS-only, no-code-fence, no-JSON-wrapper, boundary (`import`/`fetch`/`fs`/`setTimeout` unavailable), exact-path/bracket preservation, explicit `return`, and `Promise.allSettled` concurrency rules.
 - Lists every namespace with tool counts and fills the remaining budget round-robin with compact 1-line signatures rendered by `@opencode/codemode` (always including `pinned` tools first).
 - When the inline catalog is **complete**, states `"The catalog is complete. Do not guess tool names."` and omits `search(...)` from the description.
-- When **partial**, includes `searchSignature` and warns that each result's `path` is a call expression to write as code (never `tools[path]`).
+- When **partial**, includes `SEARCH_SIGNATURE` and warns that each result's `path` is a call expression to write as code (never `tools[path]`).
 
 ## Repository layout
 

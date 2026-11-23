@@ -31,15 +31,19 @@ function assignDeviceNamespaces(
   onlineDevices: readonly Device[],
 ): Map<string, string> {
   const nameCounts = new Map<string, number>();
+  const onlineIds = new Set<string>();
   for (const dev of onlineDevices) {
     nameCounts.set(dev.name, (nameCounts.get(dev.name) ?? 0) + 1);
+    onlineIds.add(dev.id);
   }
   const map = new Map<string, string>();
   for (const dev of onlineDevices) {
     const canUseName =
       dev.name.length > 0 &&
+      !dev.name.includes(".") &&
       !RESERVED_ROOT_NAMES.has(dev.name) &&
-      (nameCounts.get(dev.name) ?? 0) === 1;
+      (nameCounts.get(dev.name) ?? 0) === 1 &&
+      (!onlineIds.has(dev.name) || dev.name === dev.id);
     map.set(dev.id, canUseName ? dev.name : dev.id);
   }
   return map;

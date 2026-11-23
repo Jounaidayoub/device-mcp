@@ -217,6 +217,9 @@ function formatResult(
   if (result.logs && result.logs.length > 0) {
     lines.push(`Logs:\n${result.logs.join("\n")}`);
   }
+  if (result.truncated) {
+    lines.push("[output truncated]");
+  }
   return {
     content: [{ type: "text", text: lines.join("\n") }],
     isError: true,

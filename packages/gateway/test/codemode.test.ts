@@ -120,6 +120,67 @@ describe("codemode gateway MCP integration", () => {
     });
   });
 
+  it("falls back to device id for dotted names, duplicate names, and name-vs-id collisions", async () => {
+    const makeDev = (id: string, name: string): Device => ({
+      id,
+      name,
+      platform: "linux",
+      online: true,
+      tools: [makeTool("ping", "Ping device")],
+      async call() {
+        return { content: [{ type: "text", text: `pong:${id}` }] };
+      },
+    });
+
+    const devices = makeUserDevices([
+      makeDev("id-dot-1", "macbook.local"),
+      makeDev("id-dot-2", "a..b"),
+      makeDev("dup-1", "shared"),
+      makeDev("dup-2", "shared"),
+      makeDev("id-collider", "dup-1"),
+    ]);
+
+    const callResp = await mcpJsonRpc(devices, "tools/call", {
+      name: "codemode",
+      arguments: {
+        code: `
+          const { devices } = await tools.list_devices();
+          const p1 = await tools["id-dot-1"].ping();
+          const p2 = await tools["id-dot-2"].ping();
+          const d1 = await tools["dup-1"].ping();
+          const d2 = await tools["dup-2"].ping();
+          const col = await tools["id-collider"].ping();
+          return {
+            namespaces: Object.fromEntries(devices.map((d) => [d.id, d.namespace])),
+            results: [p1, p2, d1, d2, col],
+          };
+        `,
+      },
+    });
+
+    const result = callResp.result as {
+      content: Array<{ type: "text"; text: string }>;
+      isError?: boolean;
+    };
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      namespaces: {
+        "id-dot-1": "id-dot-1",
+        "id-dot-2": "id-dot-2",
+        "dup-1": "dup-1",
+        "dup-2": "dup-2",
+        "id-collider": "id-collider",
+      },
+      results: [
+        "pong:id-dot-1",
+        "pong:id-dot-2",
+        "pong:dup-1",
+        "pong:dup-2",
+        "pong:id-collider",
+      ],
+    });
+  });
+
   it("routes /mcp tools/list and tools/call through sandbox and live Durable Object channels", async () => {
     const user = await createUser("codemode-e2e");
     const regA = await registerDevice(user.sessionToken, "e2e-alpha", "linux");
