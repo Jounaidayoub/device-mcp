@@ -136,6 +136,109 @@ function runMcpjam(args: string[], cwd: string): unknown {
   return JSON.parse(result.stdout);
 }
 
+async function waitForProcessExit(
+  proc: ChildProcess,
+  timeoutMs: number,
+): Promise<number | null> {
+  if (proc.exitCode !== null) return proc.exitCode;
+  return new Promise<number | null>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      proc.removeListener("exit", onExit);
+      reject(new Error(`Timed out waiting for process ${proc.pid ?? "unknown"} to exit`));
+    }, timeoutMs);
+    function onExit(code: number | null) {
+      clearTimeout(timer);
+      resolve(code);
+    }
+    proc.once("exit", onExit);
+  });
+}
+
+async function stopProcess(proc: ChildProcess, timeoutMs = 5000): Promise<number | null> {
+  if (proc.exitCode !== null) return proc.exitCode;
+  proc.kill("SIGTERM");
+  try {
+    return await waitForProcessExit(proc, timeoutMs);
+  } catch {
+    if (proc.exitCode === null) proc.kill("SIGKILL");
+    return proc.exitCode;
+  }
+}
+
+function listToolsViaMcpjam(authArgs: string[], cwd: string): string[] {
+  const listed = runMcpjam(["tools", "list", ...authArgs], cwd) as {
+    tools?: Array<{ name: string }>;
+  };
+  return (listed.tools ?? []).map((t) => t.name).sort();
+}
+
+function listDevicesViaMcpjam(
+  authArgs: string[],
+  cwd: string,
+): Array<{ id: string; online: boolean }> {
+  const call = runMcpjam(
+    [
+      "tools",
+      "call",
+      ...authArgs,
+      "--tool-name",
+      "list_devices",
+      "--tool-args",
+      "{}",
+      "--expect-success",
+      "--validate-response",
+    ],
+    cwd,
+  ) as { content?: Array<{ type: string; text: string }> };
+  const text = call.content?.find((b) => b.type === "text")?.text ?? "";
+  return JSON.parse(text) as Array<{ id: string; online: boolean }>;
+}
+
+function callReadHostnameViaMcpjam(
+  authArgs: string[],
+  cwd: string,
+  deviceId: string,
+): string {
+  const call = runMcpjam(
+    [
+      "tools",
+      "call",
+      ...authArgs,
+      "--tool-name",
+      "read",
+      "--tool-args",
+      JSON.stringify({ path: "/etc/hostname", device: deviceId }),
+      "--expect-success",
+      "--validate-response",
+    ],
+    cwd,
+  ) as { content?: Array<{ type: string; text: string }> };
+  return (call.content?.find((b) => b.type === "text")?.text ?? "").trim();
+}
+
+function callBashViaMcpjam(
+  authArgs: string[],
+  cwd: string,
+  deviceId: string,
+  command: string,
+): string {
+  const call = runMcpjam(
+    [
+      "tools",
+      "call",
+      ...authArgs,
+      "--tool-name",
+      "bash",
+      "--tool-args",
+      JSON.stringify({ command, device: deviceId }),
+      "--expect-success",
+      "--validate-response",
+    ],
+    cwd,
+  ) as { content?: Array<{ type: string; text: string }> };
+  return (call.content?.find((b) => b.type === "text")?.text ?? "").trim();
+}
+
 async function waitForCliOutput(
   proc: ChildProcess,
   logPath: string,
@@ -240,9 +343,25 @@ Options:
     }
   }
 
-  let cliProc: ChildProcess | null = null;
-  let logFd: number | null = null;
+  const spawnedProcs: ChildProcess[] = [];
+  const openLogFds: number[] = [];
   let registeredDeviceId: string | undefined;
+
+  function spawnHost(logPath: string): ChildProcess {
+    const fd = fs.openSync(logPath, "w", 0o600);
+    openLogFds.push(fd);
+    const proc = spawn(process.execPath, [cliDist, "run", "--name", deviceName], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GATEWAY_URL: baseUrl,
+        XDG_CONFIG_HOME: configHome,
+      },
+      stdio: ["ignore", fd, fd],
+    });
+    spawnedProcs.push(proc);
+    return proc;
+  }
 
   try {
     let sessionToken = "";
@@ -327,17 +446,8 @@ Options:
       logStep("reused saved OAuth client");
     }
 
-    const cliLog = path.join(hostHome, "cli.log");
-    logFd = fs.openSync(cliLog, "w", 0o600);
-    cliProc = spawn(process.execPath, [cliDist, "run", "--name", deviceName], {
-      cwd: repoRoot,
-      env: {
-        ...process.env,
-        GATEWAY_URL: baseUrl,
-        XDG_CONFIG_HOME: configHome,
-      },
-      stdio: ["ignore", logFd, logFd],
-    });
+    const cliLog = path.join(hostHome, "cli-1.log");
+    const cliProc = spawnHost(cliLog);
 
     const match = await waitForCliOutput(
       cliProc,
@@ -483,98 +593,138 @@ Options:
     logStep("OAuth PKCE; refreshed MCP credentials", clientPath);
 
     const authArgs = ["--url", `${baseUrl}/mcp`, "--credentials-file", clientPath];
+    const expectedOnlineTools = ["bash", "edit", "list_devices", "read", "write"];
+    const expectedHostname = fs.readFileSync("/etc/hostname", "utf8").trim();
+
     const probe = runMcpjam(["server", "probe", ...authArgs], repoRoot) as Record<string, unknown>;
     requireCondition(probe.status === "ready", "MCPJam probe was not ready");
     logStep("MCPJam initialize/probe");
 
-    const listed = runMcpjam(["tools", "list", ...authArgs], repoRoot) as {
-      tools?: Array<{ name: string }>;
-    };
-    const toolNames = (listed.tools ?? []).map((t) => t.name).sort();
+    const toolNames = listToolsViaMcpjam(authArgs, repoRoot);
     requireCondition(
-      JSON.stringify(toolNames) === JSON.stringify(["bash", "edit", "list_devices", "read", "write"]),
+      JSON.stringify(toolNames) === JSON.stringify(expectedOnlineTools),
       `unexpected online tools: ${toolNames.join(", ")}`,
     );
     logStep("online tools/list", toolNames.join(", "));
 
-    const listDevicesCall = runMcpjam(
-      [
-        "tools",
-        "call",
-        ...authArgs,
-        "--tool-name",
-        "list_devices",
-        "--tool-args",
-        "{}",
-        "--expect-success",
-        "--validate-response",
-      ],
-      repoRoot,
-    ) as { content?: Array<{ type: string; text: string }> };
-    const listText = listDevicesCall.content?.find((b) => b.type === "text")?.text ?? "";
-    const devices = JSON.parse(listText) as Array<{ id: string; online: boolean }>;
+    const devices = listDevicesViaMcpjam(authArgs, repoRoot);
     requireCondition(
       devices.some((d) => d.id === deviceId && d.online),
       "device was not online",
     );
     logStep("list_devices reports online");
 
-    const readCall = runMcpjam(
-      [
-        "tools",
-        "call",
-        ...authArgs,
-        "--tool-name",
-        "read",
-        "--tool-args",
-        JSON.stringify({ path: "/etc/hostname", device: deviceId }),
-        "--expect-success",
-        "--validate-response",
-      ],
-      repoRoot,
-    ) as { content?: Array<{ type: string; text: string }> };
-    const readText = (readCall.content?.find((b) => b.type === "text")?.text ?? "").trim();
-    const expectedHostname = fs.readFileSync("/etc/hostname", "utf8").trim();
+    const readText = callReadHostnameViaMcpjam(authArgs, repoRoot, deviceId!);
     requireCondition(readText === expectedHostname, "real host read did not match");
     logStep("read /etc/hostname", readText);
 
-    cliProc.kill("SIGTERM");
-    await new Promise<void>((resolve) => {
-      cliProc!.once("exit", () => resolve());
-      setTimeout(resolve, 5000);
-    });
-    cliProc = null;
+    const initialMarker = `e2e-initial-${crypto.randomBytes(4).toString("hex")}`;
+    const initialBash = callBashViaMcpjam(authArgs, repoRoot, deviceId!, `printf %s ${initialMarker}`);
+    requireCondition(initialBash.includes(initialMarker), `bash output mismatch: ${initialBash}`);
+    logStep("bash execution on initial host", initialMarker);
 
-    const listDevicesAfter = runMcpjam(
-      [
-        "tools",
-        "call",
-        ...authArgs,
-        "--tool-name",
-        "list_devices",
-        "--tool-args",
-        "{}",
-        "--expect-success",
-        "--validate-response",
-      ],
-      repoRoot,
-    ) as { content?: Array<{ type: string; text: string }> };
-    const listAfterText = listDevicesAfter.content?.find((b) => b.type === "text")?.text ?? "";
-    const devicesAfter = JSON.parse(listAfterText) as Array<{ id: string; online: boolean }>;
+    const cliLog2 = path.join(hostHome, "cli-2.log");
+    const cliProc2 = spawnHost(cliLog2);
+    await waitForCliOutput(cliProc2, cliLog2, new RegExp(`connected as ${deviceId}`), 20000);
+
+    const firstHostExitCode = await waitForProcessExit(cliProc, 10000);
+    const firstHostLog = fs.readFileSync(cliLog, "utf8");
+    requireCondition(
+      firstHostExitCode === 1,
+      `expected replaced host exit code 1, got ${String(firstHostExitCode)}`,
+    );
+    requireCondition(
+      firstHostLog.includes("4000"),
+      `replaced host log missing 4000 close code: ${firstHostLog.slice(-600)}`,
+    );
+    requireCondition(
+      cliProc2.exitCode === null,
+      `replacement host exited unexpectedly with code ${String(cliProc2.exitCode)}`,
+    );
+    logStep("competing host replacement (4000)", "first host stopped cleanly; second host active");
+
+    const devicesAfterReplace = listDevicesViaMcpjam(authArgs, repoRoot);
+    requireCondition(
+      devicesAfterReplace.some((d) => d.id === deviceId && d.online),
+      "device was not online after host replacement",
+    );
+    const replacedMarker = `e2e-replaced-${crypto.randomBytes(4).toString("hex")}`;
+    const replacedBash = callBashViaMcpjam(authArgs, repoRoot, deviceId!, `printf %s ${replacedMarker}`);
+    requireCondition(
+      replacedBash.includes(replacedMarker),
+      `bash output after replacement mismatch: ${replacedBash}`,
+    );
+    const readAfterReplace = callReadHostnameViaMcpjam(authArgs, repoRoot, deviceId!);
+    requireCondition(
+      readAfterReplace === expectedHostname,
+      "read after host replacement did not match",
+    );
+    logStep("tool execution after host replacement", replacedMarker);
+
+    const secondHostExitCode = await stopProcess(cliProc2, 5000);
+    requireCondition(
+      secondHostExitCode === 0,
+      `expected clean SIGTERM exit code 0 for second host, got ${String(secondHostExitCode)}`,
+    );
+
+    const devicesOffline = listDevicesViaMcpjam(authArgs, repoRoot);
+    requireCondition(
+      devicesOffline.some((d) => d.id === deviceId && !d.online),
+      "device did not go offline after SIGTERM",
+    );
+    const toolNamesOffline = listToolsViaMcpjam(authArgs, repoRoot);
+    requireCondition(
+      JSON.stringify(toolNamesOffline) === JSON.stringify(["list_devices"]),
+      `offline tools/list did not shrink: ${toolNamesOffline.join(", ")}`,
+    );
+    logStep("clean disconnect", "device offline; only list_devices remains");
+
+    const cliLog3 = path.join(hostHome, "cli-3.log");
+    const cliProc3 = spawnHost(cliLog3);
+    await waitForCliOutput(cliProc3, cliLog3, new RegExp(`connected as ${deviceId}`), 20000);
+    await sleep(250);
+
+    const devicesReconnected = listDevicesViaMcpjam(authArgs, repoRoot);
+    requireCondition(
+      devicesReconnected.some((d) => d.id === deviceId && d.online),
+      "device did not report online after reconnect",
+    );
+    const toolNamesReconnected = listToolsViaMcpjam(authArgs, repoRoot);
+    requireCondition(
+      JSON.stringify(toolNamesReconnected) === JSON.stringify(expectedOnlineTools),
+      `reconnected tools/list mismatch: ${toolNamesReconnected.join(", ")}`,
+    );
+    const reconnectedMarker = `e2e-reconnected-${crypto.randomBytes(4).toString("hex")}`;
+    const reconnectedBash = callBashViaMcpjam(authArgs, repoRoot, deviceId!, `printf %s ${reconnectedMarker}`);
+    requireCondition(
+      reconnectedBash.includes(reconnectedMarker),
+      `bash output after reconnect mismatch: ${reconnectedBash}`,
+    );
+    const readAfterReconnect = callReadHostnameViaMcpjam(authArgs, repoRoot, deviceId!);
+    requireCondition(
+      readAfterReconnect === expectedHostname,
+      "read after reconnect did not match",
+    );
+    logStep("clean reconnect recovery", reconnectedMarker);
+
+    const thirdHostExitCode = await stopProcess(cliProc3, 5000);
+    requireCondition(
+      thirdHostExitCode === 0,
+      `expected clean SIGTERM exit code 0 for third host, got ${String(thirdHostExitCode)}`,
+    );
+
+    const devicesAfter = listDevicesViaMcpjam(authArgs, repoRoot);
     requireCondition(
       devicesAfter.some((d) => d.id === deviceId && !d.online),
-      "device did not go offline",
+      "device did not go offline on final shutdown",
     );
 
-    const listedAfter = runMcpjam(["tools", "list", ...authArgs], repoRoot) as {
-      tools?: Array<{ name: string }>;
-    };
-    const toolNamesAfter = (listedAfter.tools ?? []).map((t) => t.name).sort();
+    const toolNamesAfter = listToolsViaMcpjam(authArgs, repoRoot);
     requireCondition(
       JSON.stringify(toolNamesAfter) === JSON.stringify(["list_devices"]),
-      "offline tools/list did not shrink",
+      "offline tools/list did not shrink on final shutdown",
     );
-    logStep("shutdown: device offline; only list_devices remains");
+    logStep("final shutdown: device offline; only list_devices remains");
 
     const durationMs = Date.now() - startTime;
     if (isJson) {
@@ -591,8 +741,10 @@ Options:
       console.log(`Saved test state retained at ${home}; remove that directory to discard credentials.`);
     }
   } catch (error) {
-    if (cliProc && cliProc.exitCode === null) {
-      cliProc.kill("SIGKILL");
+    for (const proc of spawnedProcs) {
+      if (proc.exitCode === null) {
+        proc.kill("SIGKILL");
+      }
     }
     const durationMs = Date.now() - startTime;
     const errorMsg = error instanceof Error ? error.message : String(error);
@@ -612,9 +764,9 @@ Options:
     }
     process.exit(1);
   } finally {
-    if (logFd !== null) {
+    for (const fd of openLogFds) {
       try {
-        fs.closeSync(logFd);
+        fs.closeSync(fd);
       } catch {}
     }
   }
