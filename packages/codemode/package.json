@@ -1,0 +1,26 @@
+{
+  "name": "@device-mcp/codemode",
+  "version": "0.0.0",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "check:tests": "tsc -p tsconfig.test.json --noEmit",
+    "test": "node --test"
+  },
+  "packageManager": "pnpm@12.18.0",
+  "type": "module",
+  "private": true,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@device-mcp/core": "workspace:*",
+    "@opencode/codemode": "^2.3.2",
+    "effect": "4.1.0"
+  }
+}

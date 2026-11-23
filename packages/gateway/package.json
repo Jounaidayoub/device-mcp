@@ -22,13 +22,13 @@
     "@better-auth/drizzle-adapter": "^1.7.18",
     "@better-auth/mcp": "^1.7.18",
     "@better-auth/oauth-provider": "^1.7.18",
+    "@device-mcp/codemode": "workspace:*",
     "@device-mcp/core": "workspace:*",
     "@modelcontextprotocol/server": "^2.4.0",
     "better-auth": "^1.7.18",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.17",
     "jose": "^6.2.15",
-    "psychoscript": "^0.2.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

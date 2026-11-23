@@ -3,5 +3,10 @@
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["packages/core/src/**/*.ts", "packages/host/src/**/*.ts", "packages/cli/src/**/*.ts"]
+  "include": [
+    "packages/core/src/**/*.ts",
+    "packages/codemode/src/**/*.ts",
+    "packages/host/src/**/*.ts",
+    "packages/cli/src/**/*.ts"
+  ]
 }
