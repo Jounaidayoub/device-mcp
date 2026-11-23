@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import type { DeviceChannel } from "../src/deviceChannel.js";
+import { DEVICE_REPLACED_CLOSE_CODE } from "@device-mcp/core";
+import {
+  selectActiveSocket,
+  type DeviceChannel,
+} from "../src/deviceChannel.js";
+import {
+  DeviceUnavailableError,
+  resolveDevice,
+  type Device,
+} from "../src/mcp/devices.js";
 import {
   connectDeviceChannel,
   createUser,
@@ -139,7 +148,7 @@ describe("device channel", () => {
     ).toBe(false);
   });
 
-  it("replaces the old socket with 4009", async () => {
+  it("replaces the old socket with 4000 and fails pending calls", async () => {
     const user = await createUser("replace");
     const device = await registerDevice(user.sessionToken);
     const hello = {
@@ -151,12 +160,147 @@ describe("device channel", () => {
     const first = await connectDeviceChannel(device.id, hello);
     const stub = env.DEVICE_CHANNEL.getByName(device.id);
     await waitForOnline(stub, true);
+    await runInDurableObject(stub, async (instance: DeviceChannel) => {
+      const pending = instance.callTool({
+        id: crypto.randomUUID(),
+        name: "read",
+        arguments: { path: "note.txt" },
+      });
+      (instance as unknown as { testPending: Promise<unknown> }).testPending =
+        pending.then(
+          () => "resolved",
+          (error: Error) => error.message,
+        );
+    });
     const closed = waitForClose(first);
     const second = await connectDeviceChannel(device.id, hello);
     const event = await closed;
-    expect(event.code).toBe(4009);
+    expect(event.code).toBe(DEVICE_REPLACED_CLOSE_CODE);
+    const message = await runInDurableObject(
+      stub,
+      async (instance: DeviceChannel) =>
+        String(
+          await (instance as unknown as { testPending?: Promise<unknown> })
+            .testPending,
+        ),
+    );
+    expect(message).toMatch(/Device offline/);
     await waitForOnline(stub, true);
     second.close();
+  });
+
+  it("cancelCall sends cancel and settles pending call locally", async () => {
+    const user = await createUser("cancel");
+    const device = await registerDevice(user.sessionToken);
+    const client = await connectDeviceChannel(device.id, {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [],
+    });
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    await waitForOnline(stub, true);
+    const received: string[] = [];
+    client.addEventListener("message", (event) => {
+      received.push(String(event.data));
+    });
+    const callId = crypto.randomUUID();
+    await runInDurableObject(stub, async (instance: DeviceChannel) => {
+      const pending = instance.callTool({
+        id: callId,
+        name: "bash",
+        arguments: { command: "sleep 60" },
+      });
+      (instance as unknown as { testPending: Promise<unknown> }).testPending =
+        pending.then(
+          () => "resolved",
+          (error: Error) => error.message,
+        );
+      await instance.cancelCall(callId);
+    });
+    const message = await runInDurableObject(
+      stub,
+      async (instance: DeviceChannel) =>
+        String(
+          await (instance as unknown as { testPending?: Promise<unknown> })
+            .testPending,
+        ),
+    );
+    expect(message).toMatch(/cancelled/i);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      received.some((raw) => {
+        const parsed = JSON.parse(raw) as { type?: string; id?: string };
+        return parsed.type === "cancel" && parsed.id === callId;
+      }),
+    ).toBe(true);
+    client.close();
+  });
+
+  it("callTool timeout rejects hung calls", async () => {
+    const user = await createUser("timeout");
+    const device = await registerDevice(user.sessionToken);
+    const client = await connectDeviceChannel(device.id, {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [],
+    });
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    await waitForOnline(stub, true);
+    const message = await runInDurableObject(
+      stub,
+      async (instance: DeviceChannel) => {
+        try {
+          await instance.callTool(
+            {
+              id: crypto.randomUUID(),
+              name: "bash",
+              arguments: { command: "sleep 60" },
+            },
+            50,
+          );
+          return "resolved";
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+      },
+    );
+    expect(message).toMatch(/timed out/);
+    client.close();
+  });
+
+  it("excludes CLOSING and stale sockets when selecting the active socket", () => {
+    const now = 100_000;
+    const closing = {
+      readyState: WebSocket.CLOSING,
+      deserializeAttachment: () => ({
+        deviceId: "d1",
+        connectionId: "c2",
+        acceptedAt: now - 100,
+      }),
+    };
+    const stale = {
+      readyState: WebSocket.OPEN,
+      deserializeAttachment: () => ({
+        deviceId: "d1",
+        connectionId: "c1",
+        acceptedAt: now - 80_000,
+      }),
+    };
+    expect(selectActiveSocket([closing, stale], () => null, now)).toBeUndefined();
+
+    const fresh = {
+      readyState: WebSocket.OPEN,
+      deserializeAttachment: () => ({
+        deviceId: "d1",
+        connectionId: "c3",
+        acceptedAt: now - 1_000,
+      }),
+    };
+    expect(
+      selectActiveSocket([stale, fresh, closing], () => null, now),
+    ).toBe(fresh);
   });
 
   it("fails pending calls with 4001 on revoke", async () => {
@@ -200,5 +344,40 @@ describe("device channel", () => {
     expect(message).toMatch(/Device offline/);
     const event = await closed;
     expect(event.code).toBe(4001);
+  });
+});
+
+describe("resolveDevice", () => {
+  function makeDevice(id: string, name: string, online: boolean): Device {
+    return {
+      id,
+      name,
+      platform: "linux",
+      online,
+      tools: [],
+      async call() {
+        return { content: [] };
+      },
+    };
+  }
+
+  it("prefers the unique online device when display names collide", () => {
+    const offline = makeDevice("d1", "laptop", false);
+    const online = makeDevice("d2", "laptop", true);
+    expect(resolveDevice([offline, online], "laptop")).toBe(online);
+  });
+
+  it("errors as ambiguous when multiple matching devices are online or all are offline", () => {
+    const onlineA = makeDevice("d1", "laptop", true);
+    const onlineB = makeDevice("d2", "laptop", true);
+    expect(() => resolveDevice([onlineA, onlineB], "laptop")).toThrow(
+      DeviceUnavailableError,
+    );
+
+    const offlineA = makeDevice("d3", "laptop", false);
+    const offlineB = makeDevice("d4", "laptop", false);
+    expect(() => resolveDevice([offlineA, offlineB], "laptop")).toThrow(
+      DeviceUnavailableError,
+    );
   });
 });

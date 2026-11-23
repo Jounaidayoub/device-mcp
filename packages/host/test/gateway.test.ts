@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
-import { DeviceAuthRejectedError } from "@device-mcp/core";
+import {
+  DEVICE_REPLACED_CLOSE_CODE,
+  DeviceAuthRejectedError,
+} from "@device-mcp/core";
 import { connectDevice } from "../dist/index.js";
-import type { DeviceHost } from "../dist/index.js";
+import type { ConnectDeviceOptions, DeviceHost } from "../dist/index.js";
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -50,6 +53,9 @@ function stubHost(deviceId: string): DeviceHost {
 async function startGateway(
   onConnection: (ws: WebSocket, index: number) => void,
   upgradeStatus?: (index: number) => number | null,
+  extraOptions?: Partial<
+    Pick<ConnectDeviceOptions, "pingIntervalMs" | "pongTimeoutMs">
+  >,
 ): Promise<Harness> {
   const server = createServer(
     (_req: IncomingMessage, res: ServerResponse) => {
@@ -79,6 +85,7 @@ async function startGateway(
     const index = connections;
     ws.on("message", (data) => {
       const text = data.toString();
+      if (text === "ping") return;
       const parsed: unknown = JSON.parse(text);
       const type = (parsed as { type?: unknown }).type;
       if (type === "hello") hellos.push(parsed);
@@ -106,6 +113,7 @@ async function startGateway(
     onOpen: () => {
       opens += 1;
     },
+    ...extraOptions,
   });
   const getOpens = () => opens;
   return {
@@ -165,6 +173,50 @@ describe("connectDevice", () => {
       assert.ok(gateway.fatals[0] instanceof DeviceAuthRejectedError);
       await sleep(1400);
       assert.equal(gateway.connections, 1);
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("close 4000 (replaced) stops reconnecting without retry", async () => {
+    const gateway = await startGateway((ws) => {
+      ws.on("message", () => {
+        ws.close(DEVICE_REPLACED_CLOSE_CODE, "replaced");
+      });
+    });
+    try {
+      await waitFor(() => gateway.fatals.length === 1, "fatal");
+      assert.match(gateway.fatals[0]!.message, /4000/);
+      await sleep(1400);
+      assert.equal(gateway.connections, 1);
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("unresponsive half-open socket triggers ping/pong timeout and reconnects", async () => {
+    let pings = 0;
+    const gateway = await startGateway(
+      (ws, index) => {
+        ws.on("message", (data) => {
+          if (data.toString() === "ping") {
+            pings += 1;
+            if (index >= 2) {
+              ws.send("pong");
+            }
+          }
+        });
+      },
+      undefined,
+      { pingIntervalMs: 60, pongTimeoutMs: 80 },
+    );
+    try {
+      await waitFor(() => gateway.connections >= 2, "reconnect after pong timeout");
+      await waitFor(() => gateway.hellos.length >= 2, "second hello");
+      await sleep(220);
+      assert.equal(gateway.connections, 2);
+      assert.ok(pings >= 2);
+      assert.equal(gateway.fatals.length, 0);
     } finally {
       await gateway.close();
     }
