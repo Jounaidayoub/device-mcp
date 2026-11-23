@@ -82,6 +82,7 @@ export function summarizeCatalog(
     {
       namespace: string;
       segments: readonly string[];
+      nestedKey: string | undefined;
       tool: ToolDefinition;
       owners: Device[];
     }
@@ -89,15 +90,23 @@ export function summarizeCatalog(
 
   for (const dev of onlineDevices) {
     for (const info of analyzeDeviceTools(dev.tools)) {
+      const nestedKey = info.nestedSegments
+        ? info.nestedSegments.join("\0")
+        : undefined;
       const existing = byTool.get(info.tool.name);
       if (existing) {
+        if (existing.nestedKey !== nestedKey) {
+          existing.nestedKey = undefined;
+          existing.segments = [info.tool.name];
+        }
         if (!existing.owners.some((owner) => owner.id === dev.id)) {
           existing.owners.push(dev);
         }
       } else {
         byTool.set(info.tool.name, {
           namespace: info.namespace,
-          segments: info.segments,
+          segments: info.nestedSegments ?? [info.tool.name],
+          nestedKey,
           tool: info.tool,
           owners: [dev],
         });

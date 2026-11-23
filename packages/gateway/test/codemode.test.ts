@@ -454,6 +454,233 @@ describe("codemode MCP surface", () => {
     expect(partialDesc).toContain("shown)");
     expect(partialDesc).toContain("Examples:");
   });
+
+  it("handles namespace collisions, Object.prototype keys, and cross-device nested/flat mismatch", async () => {
+    const devA: Device = {
+      id: "id-a",
+      name: "alpha",
+      platform: "linux",
+      online: true,
+      tools: [
+        makeTool("foo", "Top-level foo"),
+        makeTool("foo.bar", "Nested collision with foo"),
+        makeTool("a.b", "Prefix collision leaf"),
+        makeTool("a.b.c", "Prefix collision child"),
+        makeTool("proto_toString", "Prototype key toString"),
+        makeTool("proto_constructor", "Prototype key constructor"),
+        makeTool("browse_tabs", "List tabs"),
+        makeTool("browse_status", "Status"),
+      ],
+      async call(name): Promise<ToolCallResult> {
+        return { content: [{ type: "text", text: `a:${name}` }] };
+      },
+    };
+    const devB: Device = {
+      id: "id-b",
+      name: "beta",
+      platform: "linux",
+      online: true,
+      tools: [makeTool("browse_tabs", "List tabs")],
+      async call(name): Promise<ToolCallResult> {
+        return { content: [{ type: "text", text: `b:${name}` }] };
+      },
+    };
+
+    const userDevices = makeUserDevices([devA, devB]);
+    const desc = renderCodeModeDescription(userDevices);
+    expect(desc).toContain('device("alpha")["foo.bar"]');
+    expect(desc).not.toContain('device("alpha").foo.bar');
+    expect(desc).toContain('device("alpha")["a.b"]');
+    expect(desc).toContain('device("alpha")["a.b.c"]');
+    expect(desc).not.toContain('device("alpha").a.b(');
+    expect(desc).toContain('device("<idOrName>").browse_tabs');
+    expect(desc).not.toContain('device("<idOrName>").browse.tabs');
+
+    const [codemode] = buildTools(userDevices);
+    const result = await codemode!.handler(
+      {
+        code: `
+          const searched = search("browse_tabs");
+          const a = device("alpha");
+          const b = device("beta");
+          return {
+            expr: searched.items[0].expression,
+            foo: await a.foo(),
+            fooBar: await a["foo.bar"](),
+            ab: await a["a.b"](),
+            abc: await a["a.b.c"](),
+            protoToString: await a.proto.toString(),
+            protoCtor: await a.proto.constructor(),
+            tabsA: await a.browse_tabs(),
+            tabsB: await b.browse_tabs(),
+          };
+        `,
+      },
+      new AbortController().signal,
+    );
+
+    expect(result.isError).toBeUndefined();
+    const parsed = JSON.parse(
+      (result.content[0] as { type: "text"; text: string }).text,
+    ) as Record<string, string>;
+    expect(parsed).toEqual({
+      expr: 'device("<idOrName>").browse_tabs',
+      foo: "a:foo",
+      fooBar: "a:foo.bar",
+      ab: "a:a.b",
+      abc: "a:a.b.c",
+      protoToString: "a:proto_toString",
+      protoCtor: "a:proto_constructor",
+      tabsA: "a:browse_tabs",
+      tabsB: "b:browse_tabs",
+    });
+  });
+
+  it("enforces sandbox global isolation, timeoutMs, invalid limits, and maxOutputBytes", async () => {
+    const dev: Device = {
+      id: "id-iso",
+      name: "iso",
+      platform: "linux",
+      online: true,
+      tools: [makeTool("slow", "Slow tool")],
+      async call(_name, _args, signal): Promise<ToolCallResult> {
+        return new Promise<ToolCallResult>((resolve, reject) => {
+          const timer = setTimeout(
+            () => resolve({ content: [{ type: "text", text: "done" }] }),
+            500,
+          );
+          signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(new Error("aborted"));
+            },
+            { once: true },
+          );
+        });
+      },
+    };
+    const userDevices = makeUserDevices([dev]);
+
+    const [isoTool] = buildTools(userDevices);
+    const isoResult = await isoTool!.handler(
+      {
+        code: `
+          let functionBlocked = false;
+          try {
+            Function("return 1")();
+          } catch {
+            functionBlocked = true;
+          }
+          let newFunctionBlocked = false;
+          try {
+            new Function("return 1")();
+          } catch {
+            newFunctionBlocked = true;
+          }
+          return {
+            hasFetch: typeof fetch !== "undefined",
+            hasProcess: typeof process !== "undefined",
+            hasGlobalThis: typeof globalThis !== "undefined",
+            hasEval: typeof eval !== "undefined",
+            functionBlocked,
+            newFunctionBlocked,
+          };
+        `,
+      },
+      new AbortController().signal,
+    );
+    expect(isoResult.isError).toBeUndefined();
+    const isoParsed = JSON.parse(
+      (isoResult.content[0] as { type: "text"; text: string }).text,
+    ) as Record<string, boolean>;
+    expect(isoParsed).toEqual({
+      hasFetch: false,
+      hasProcess: false,
+      hasGlobalThis: false,
+      hasEval: false,
+      functionBlocked: true,
+      newFunctionBlocked: true,
+    });
+
+    const [timeoutTool] = buildTools(userDevices, {
+      limits: { timeoutMs: 30 },
+    });
+    const timeoutResult = await timeoutTool!.handler(
+      { code: `return await device("iso").slow();` },
+      new AbortController().signal,
+    );
+    expect(timeoutResult.isError).toBe(true);
+    expect((timeoutResult.content[0] as { type: "text"; text: string }).text).toMatch(
+      /TimeoutExceeded|timed out/i,
+    );
+
+    const [invalidLimitTool] = buildTools(userDevices, {
+      limits: { timeoutMs: 0 },
+    });
+    const invalidLimitResult = await invalidLimitTool!.handler(
+      { code: `return 1;` },
+      new AbortController().signal,
+    );
+    expect(invalidLimitResult.isError).toBe(true);
+    expect(
+      (invalidLimitResult.content[0] as { type: "text"; text: string }).text,
+    ).toContain("ExecutionFailure");
+
+    const [outputLimitedTool] = buildTools(userDevices, {
+      limits: { maxOutputBytes: 64 },
+    });
+    const outputResult = await outputLimitedTool!.handler(
+      { code: `return "x".repeat(500);` },
+      new AbortController().signal,
+    );
+    expect(outputResult.isError).toBeUndefined();
+    const outText = (outputResult.content[0] as { type: "text"; text: string }).text;
+    expect(outText.length).toBeLessThan(300);
+    expect(outText).toContain("truncated");
+  });
+
+  it("supports multi-underscore and hyphenated tool names", async () => {
+    const dev: Device = {
+      id: "id-names",
+      name: "box",
+      platform: "linux",
+      online: true,
+      tools: [
+        makeTool("chrome_devtools_take_screenshot", "Capture devtools screenshot"),
+        makeTool("chrome_devtools_click", "Click element"),
+        makeTool("my-tool", "Hyphenated custom tool"),
+      ],
+      async call(name): Promise<ToolCallResult> {
+        return { content: [{ type: "text", text: `called:${name}` }] };
+      },
+    };
+    const [codemode] = buildTools(makeUserDevices([dev]));
+    const result = await codemode!.handler(
+      {
+        code: `
+          const d = device("box");
+          const found = search("my-tool");
+          return {
+            foundExpr: found.items[0].expression,
+            nested: await d.chrome.devtools_take_screenshot(),
+            direct: await d.chrome_devtools_click(),
+            hyphen: await d["my-tool"](),
+          };
+        `,
+      },
+      new AbortController().signal,
+    );
+    expect(result.isError).toBeUndefined();
+    expect(
+      JSON.parse((result.content[0] as { type: "text"; text: string }).text),
+    ).toEqual({
+      foundExpr: 'device("box")["my-tool"]',
+      nested: "called:chrome_devtools_take_screenshot",
+      direct: "called:chrome_devtools_click",
+      hyphen: "called:my-tool",
+    });
+  });
 });
 
 describe("codemode end-to-end over MCP and DeviceChannel", () => {

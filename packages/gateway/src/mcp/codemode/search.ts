@@ -118,6 +118,8 @@ function buildIndex(
     string,
     {
       info: ToolPathInfo;
+      segments: readonly string[];
+      nestedKey: string | undefined;
       devices: ToolDeviceOwner[];
     }
   >();
@@ -130,14 +132,23 @@ function buildIndex(
       online: dev.online,
     };
     for (const info of analyzed) {
+      const nestedKey = info.nestedSegments
+        ? info.nestedSegments.join("\0")
+        : undefined;
       const existing = grouped.get(info.tool.name);
       if (existing) {
+        if (existing.nestedKey !== nestedKey) {
+          existing.nestedKey = undefined;
+          existing.segments = [info.tool.name];
+        }
         if (!existing.devices.some((item) => item.id === dev.id)) {
           existing.devices.push(owner);
         }
       } else {
         grouped.set(info.tool.name, {
           info,
+          segments: info.nestedSegments ?? [info.tool.name],
+          nestedKey,
           devices: [owner],
         });
       }
@@ -146,10 +157,10 @@ function buildIndex(
 
   return Array.from(grouped.values())
     .sort((left, right) => compareText(left.info.tool.name, right.info.tool.name))
-    .map(({ info, devices: owners }) => ({
+    .map(({ info, segments, devices: owners }) => ({
       name: info.tool.name,
       namespace: info.namespace,
-      segments: info.segments,
+      segments,
       tool: info.tool,
       devices: owners,
       nameWords: tokenize(info.tool.name),
@@ -172,7 +183,7 @@ function rankEntries(
   const exact = entries.filter(
     (entry) =>
       entry.name.toLowerCase() === trimmed ||
-      `${entry.namespace}.${entry.segments.at(-1) ?? ""}`.toLowerCase() === trimmed,
+      entry.segments.join(".").toLowerCase() === trimmed,
   );
   if (exact.length > 0) {
     return exact;

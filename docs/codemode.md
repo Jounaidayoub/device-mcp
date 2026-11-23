@@ -24,12 +24,13 @@ Every `codemode` execution receives three host globals:
 
 When a device tool returns `{ type: "image", data, mimeType }` content blocks (for example browser screenshots), the runtime captures those image blocks out-of-band and attaches them directly to the MCP `ToolCallResult.content` array. The JS script receives lightweight metadata (`{ type: "image", mimeType, captured: true, index }` or `{ text, images }`) so base64 payloads are not dumped into text output.
 
-### Safety and execution limits
+### Safety, execution limits, and known limitations
 
-- `timeoutMs`: wall-clock execution timeout (default `30_000` ms).
+- `timeoutMs`: wall-clock execution timeout (default `30_000` ms). Invalid limit values (such as `timeoutMs: 0`) are caught at sandbox initialization and returned as structured error results rather than uncaught exceptions.
 - `maxToolCalls`: maximum device tool invocations per script run (default `25`).
 - `maxOutputBytes`: maximum retained output/log bytes (default `65_536` bytes).
 - `AbortSignal`: outer HTTP request aborts and sandbox-level call aborts are combined and forwarded to `Device.call(...)`, triggering `cancelCall` on the underlying `DeviceChannel`.
+- **Known limitation on Cloudflare Workers (`workerd`)**: `psychoscript@0.2.1` enforces `timeoutMs` via wall-clock checks and does not expose an independent bytecode step/instruction limit. Because Cloudflare `workerd` freezes `Date.now()` / `performance.now()` between I/O operations as a Spectre mitigation, a pure synchronous infinite loop with no awaited I/O will not advance the wall clock and is instead bounded by the Cloudflare Worker CPU time limit. Async waits and tool-call loops advance the clock normally and are interrupted by `timeoutMs` and `AbortSignal`.
 
 ### Budgeted tool description
 

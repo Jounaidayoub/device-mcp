@@ -21,6 +21,10 @@ function splitExplicitNamespace(name: string): string[] | undefined {
   return undefined;
 }
 
+function pathKey(segments: readonly string[]): string {
+  return segments.join("\0");
+}
+
 export function analyzeDeviceTools(
   tools: readonly ToolDefinition[],
 ): ToolPathInfo[] {
@@ -36,14 +40,13 @@ export function analyzeDeviceTools(
     }
   }
 
-  return tools.map((tool) => {
+  const candidates = tools.map((tool) => {
     const explicit = splitExplicitNamespace(tool.name);
     if (explicit) {
       return {
         tool,
         namespace: explicit[0]!,
-        segments: explicit,
-        nestedSegments: exactNames.has(explicit[0]!) ? undefined : explicit,
+        candidate: explicit,
       };
     }
 
@@ -52,12 +55,10 @@ export function analyzeDeviceTools(
       const prefix = tool.name.slice(0, idx);
       const rest = tool.name.slice(idx + 1);
       if ((underscoreCounts.get(prefix) ?? 0) >= 2 && rest.length > 0) {
-        const nested = [prefix, rest];
         return {
           tool,
           namespace: prefix,
-          segments: exactNames.has(prefix) ? [tool.name] : nested,
-          nestedSegments: exactNames.has(prefix) ? undefined : nested,
+          candidate: [prefix, rest],
         };
       }
     }
@@ -65,7 +66,68 @@ export function analyzeDeviceTools(
     return {
       tool,
       namespace: CORE_NAMESPACE,
-      segments: [tool.name],
+      candidate: undefined,
+    };
+  });
+
+  const fullPathCounts = new Map<string, number>();
+  const prefixPaths = new Set<string>();
+
+  for (const entry of candidates) {
+    if (!entry.candidate) continue;
+    if (
+      exactNames.has(entry.candidate[0]!) ||
+      entry.candidate.includes("__proto__")
+    ) {
+      continue;
+    }
+    const key = pathKey(entry.candidate);
+    fullPathCounts.set(key, (fullPathCounts.get(key) ?? 0) + 1);
+    for (let i = 1; i < entry.candidate.length; i++) {
+      prefixPaths.add(pathKey(entry.candidate.slice(0, i)));
+    }
+  }
+
+  return candidates.map(({ tool, namespace, candidate }) => {
+    if (!candidate) {
+      return {
+        tool,
+        namespace,
+        segments: [tool.name],
+      };
+    }
+
+    const key = pathKey(candidate);
+    const hasTopCollision =
+      exactNames.has(candidate[0]!) || candidate.includes("__proto__");
+    const hasDuplicatePath = (fullPathCounts.get(key) ?? 0) > 1;
+    const isPrefixOfAnother = prefixPaths.has(key);
+    let hasPrefixCollision = false;
+    for (let i = 1; i < candidate.length; i++) {
+      if (fullPathCounts.has(pathKey(candidate.slice(0, i)))) {
+        hasPrefixCollision = true;
+        break;
+      }
+    }
+
+    if (
+      hasTopCollision ||
+      hasDuplicatePath ||
+      isPrefixOfAnother ||
+      hasPrefixCollision
+    ) {
+      return {
+        tool,
+        namespace,
+        segments: [tool.name],
+      };
+    }
+
+    return {
+      tool,
+      namespace,
+      segments: candidate,
+      nestedSegments: candidate,
     };
   });
 }

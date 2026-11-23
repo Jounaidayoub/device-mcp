@@ -150,7 +150,7 @@ function buildDeviceProxy(
   state: { count: number },
   capturedImages: ImageContent[],
 ): Record<string, unknown> {
-  const proxy: Record<string, unknown> = {};
+  const proxy = Object.create(null) as Record<string, unknown>;
   const analyzed = analyzeDeviceTools(target.tools);
 
   const makeToolFn = (toolName: string) =>
@@ -199,30 +199,42 @@ function buildDeviceProxy(
     if (!entry.nestedSegments || entry.nestedSegments.length < 2) continue;
     const fn = fnByName.get(entry.tool.name);
     if (!fn) continue;
-    let cursor = proxy;
+    let cursor: Record<string, unknown> | undefined = proxy;
     for (let i = 0; i < entry.nestedSegments.length - 1; i++) {
       const seg = entry.nestedSegments[i]!;
-      const current = cursor[seg];
+      const current: unknown = Object.hasOwn(cursor, seg)
+        ? cursor[seg]
+        : undefined;
       if (current === undefined) {
-        const next: Record<string, unknown> = {};
+        const next = Object.create(null) as Record<string, unknown>;
         cursor[seg] = next;
         cursor = next;
       } else if (isPlainObject(current)) {
         cursor = current;
       } else {
-        cursor = undefined as unknown as Record<string, unknown>;
+        cursor = undefined;
         break;
       }
     }
     if (cursor) {
       const leaf = entry.nestedSegments[entry.nestedSegments.length - 1]!;
-      if (!(leaf in cursor)) {
+      if (!Object.hasOwn(cursor, leaf)) {
         cursor[leaf] = fn;
       }
     }
   }
 
   return proxy;
+}
+
+function serializeValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  try {
+    const serialized = JSON.stringify(value);
+    return serialized === undefined ? String(value) : serialized;
+  } catch {
+    return String(value);
+  }
 }
 
 function formatSuccessText(
@@ -235,7 +247,7 @@ function formatSuccessText(
     parts.push(`Logs:\n${logs.join("\n")}`);
   }
   if (value !== undefined) {
-    parts.push(typeof value === "string" ? value : JSON.stringify(value));
+    parts.push(serializeValue(value));
   }
   if (truncated) {
     parts.push("[output truncated]");
@@ -330,7 +342,9 @@ export async function executeCodeMode(
   }
 
   const location = formatLocation(result.error.location);
-  const header = `${result.error.kind}${location ? ` (${location})` : ""}: ${result.error.message}`;
+  const includeLocation =
+    location.length > 0 && !result.error.message.includes(location);
+  const header = `${result.error.kind}${includeLocation ? ` (${location})` : ""}: ${result.error.message}`;
   const lines = [header];
   if (result.error.suggestions && result.error.suggestions.length > 0) {
     lines.push(`Suggestions: ${result.error.suggestions.join(" ")}`);

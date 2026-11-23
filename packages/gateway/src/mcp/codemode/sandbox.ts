@@ -46,18 +46,18 @@ function isAbortError(error: unknown): boolean {
 export function createPsychoscriptSandbox(): CodeSandbox {
   return {
     async execute(code, globals, options) {
-      const runtime = Runtime.make({
-        globals: () => globals,
-        limits: {
-          timeoutMs: options?.limits?.timeoutMs,
-          maxOutputBytes: options?.limits?.maxOutputBytes,
-        },
-        translate: {
-          functions: "drop",
-          promises: "await",
-        },
-      });
       try {
+        const runtime = Runtime.make({
+          globals: () => globals,
+          limits: {
+            timeoutMs: options?.limits?.timeoutMs,
+            maxOutputBytes: options?.limits?.maxOutputBytes,
+          },
+          translate: {
+            functions: "drop",
+            promises: "await",
+          },
+        });
         const result = await runtime.execute(code, {
           signal: options?.signal,
         });
