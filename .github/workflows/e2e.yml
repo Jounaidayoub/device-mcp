@@ -12,9 +12,14 @@ on:
           - local
           - prod
 
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.target }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -27,19 +32,24 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - if: inputs.target == 'local'
+        name: Start local gateway with D1 migrations
         run: |
           mkdir -p /tmp/wrangler-state
           pnpm --filter @device-mcp/gateway exec wrangler d1 migrations apply device-mcp-gateway --local --persist-to /tmp/wrangler-state
           nohup pnpm --filter @device-mcp/gateway exec wrangler dev --local --port 8787 --var "BETTER_AUTH_SECRET=vitest-only-secret-32-characters-long!" --persist-to /tmp/wrangler-state > /tmp/wrangler.log 2>&1 &
           for i in $(seq 1 45); do
-            if curl -s http://localhost:8787/health > /dev/null; then
+            if curl -sf http://localhost:8787/health > /dev/null; then
               exit 0
             fi
             sleep 1
           done
           cat /tmp/wrangler.log
           exit 1
-      - run: pnpm e2e --target ${{ inputs.target }} --create-user --clean --home /tmp/device-mcp-e2e --json
+      - name: Run E2E suite
+        run: pnpm e2e --target ${{ inputs.target }} --create-user --clean --home /tmp/device-mcp-e2e --json
         env:
           DEVICE_MCP_TEST_EMAIL: ${{ secrets.DEVICE_MCP_TEST_EMAIL }}
           DEVICE_MCP_TEST_PASSWORD: ${{ secrets.DEVICE_MCP_TEST_PASSWORD }}
+      - name: Dump wrangler logs on failure
+        if: failure() && inputs.target == 'local'
+        run: cat /tmp/wrangler.log || true

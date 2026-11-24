@@ -5,10 +5,16 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check-build-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -23,3 +29,78 @@ jobs:
       - run: pnpm check
       - run: pnpm check:tests
       - run: pnpm test
+
+  local-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Start local gateway with D1 migrations
+        run: |
+          mkdir -p /tmp/wrangler-state
+          pnpm --filter @device-mcp/gateway exec wrangler d1 migrations apply device-mcp-gateway --local --persist-to /tmp/wrangler-state
+          nohup pnpm --filter @device-mcp/gateway exec wrangler dev --local --port 8787 --var "BETTER_AUTH_SECRET=vitest-only-secret-32-characters-long!" --persist-to /tmp/wrangler-state > /tmp/wrangler.log 2>&1 &
+          for i in $(seq 1 45); do
+            if curl -sf http://localhost:8787/health > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/wrangler.log
+          exit 1
+      - name: Run local E2E suite
+        run: pnpm e2e --target local --create-user --clean --home /tmp/device-mcp-e2e --json
+      - name: Dump wrangler logs on failure
+        if: failure()
+        run: cat /tmp/wrangler.log || true
+
+  deploy:
+    needs: [check-build-test, local-e2e]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check Cloudflare deploy secrets
+        id: cf-secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::Skipping gateway deploy: CLOUDFLARE_API_TOKEN and/or CLOUDFLARE_ACCOUNT_ID repository secrets are not set."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.cf-secrets.outputs.configured == 'true'
+      - uses: pnpm/action-setup@v4
+        if: steps.cf-secrets.outputs.configured == 'true'
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@v4
+        if: steps.cf-secrets.outputs.configured == 'true'
+        with:
+          node-version: "26"
+          cache: pnpm
+      - name: Install dependencies
+        if: steps.cf-secrets.outputs.configured == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Build workspace
+        if: steps.cf-secrets.outputs.configured == 'true'
+        run: pnpm build
+      - name: Deploy gateway to Cloudflare Workers
+        if: steps.cf-secrets.outputs.configured == 'true'
+        run: pnpm --filter @device-mcp/gateway run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
