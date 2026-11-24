@@ -496,4 +496,123 @@ describe("@device-mcp/codemode", () => {
       mimeType: "image/png",
     });
   });
+
+  it("compacts multi-line JSDoc signatures in inline catalog while keeping search() verbose and sorts pinned tools first", async () => {
+    const entries: ToolEntry[] = [
+      {
+        name: "box",
+        description: "Test host",
+        tools: [
+          makeCallable(
+            "browse_execute",
+            "Run browser automation script",
+            async () => ({ content: [{ type: "text", text: "ok" }] }),
+            {
+              properties: {
+                code: {
+                  type: "string",
+                  description:
+                    "Multi-line JSDoc description\nLine two with details\nLine three with more details",
+                },
+                timeoutMs: {
+                  type: "integer",
+                  minimum: 0,
+                  description: "Optional timeout in milliseconds",
+                },
+              },
+              required: ["code"],
+            },
+          ),
+          makeCallable(
+            "write",
+            "Write a file",
+            async () => ({ content: [{ type: "text", text: "ok" }] }),
+            {
+              pinned: true,
+              properties: {
+                path: { type: "string", description: "Target path" },
+              },
+              required: ["path"],
+            },
+          ),
+          makeCallable(
+            "read",
+            "Read a file",
+            async () => ({ content: [{ type: "text", text: "ok" }] }),
+            {
+              pinned: true,
+              properties: {
+                path: { type: "string", description: "Source path" },
+              },
+              required: ["path"],
+            },
+          ),
+          makeCallable(
+            "edit",
+            "Edit a file",
+            async () => ({ content: [{ type: "text", text: "ok" }] }),
+            {
+              pinned: true,
+              properties: {
+                path: { type: "string", description: "File path" },
+              },
+              required: ["path"],
+            },
+          ),
+          makeCallable(
+            "bash",
+            "Run shell command",
+            async () => ({ content: [{ type: "text", text: "ok" }] }),
+            {
+              pinned: true,
+              properties: {
+                command: { type: "string", description: "Shell command" },
+              },
+              required: ["command"],
+            },
+          ),
+        ],
+      },
+    ];
+
+    const summary = summarizeCatalog(entries);
+    const ns = summary.namespaces[0];
+    assert.ok(ns);
+    assert.deepEqual(ns.tools, [
+      "box.bash",
+      "box.edit",
+      "box.read",
+      "box.write",
+      "box.browse_execute",
+    ]);
+    assert.deepEqual(
+      ns.entries.map((entry) => entry.path),
+      ["box.bash", "box.edit", "box.read", "box.write", "box.browse_execute"],
+    );
+    for (const entry of ns.entries) {
+      assert.equal(entry.line.includes("\n"), false);
+      assert.equal(entry.line.includes("Multi-line JSDoc description"), false);
+    }
+
+    const browseLine = ns.entries.find(
+      (entry) => entry.path === "box.browse_execute",
+    )?.line;
+    assert.ok(browseLine);
+    assert.equal(
+      browseLine.includes(
+        "tools.box.browse_execute({ code: string, timeoutMs?: number }): Promise<unknown>",
+      ),
+      true,
+    );
+
+    const tool = createCodeModeTool(entries);
+    const searchRes = await tool.execute(`return search("browse_execute");`);
+    assert.equal(searchRes.isError, undefined);
+    const parsed = JSON.parse(
+      (searchRes.content[0] as { type: "text"; text: string }).text,
+    ) as { items: Array<{ path: string; signature: string }> };
+    const fullSignature = parsed.items[0]?.signature ?? "";
+    assert.equal(fullSignature.includes("Multi-line JSDoc description"), true);
+    assert.equal(fullSignature.includes("\n"), true);
+  });
 });

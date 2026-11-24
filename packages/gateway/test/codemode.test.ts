@@ -350,4 +350,71 @@ describe("codemode gateway MCP integration", () => {
       wsB.close();
     }
   });
+
+  it("pins bash, read, edit, and write ahead of other tools and compacts multi-line JSDoc in tools/list", async () => {
+    const dev: Device = {
+      id: "dev-1",
+      name: "workstation",
+      platform: "linux",
+      online: true,
+      tools: [
+        makeTool(
+          "alpha_tool",
+          "Alphabetically first non-pinned tool",
+          {
+            query: {
+              type: "string",
+              description: "Verbose alpha description\nSecond line of JSDoc",
+            },
+          },
+          ["query"],
+        ),
+        makeTool(
+          "browse_execute",
+          "Run browser script",
+          {
+            code: {
+              type: "string",
+              description: "Verbose browser description\nMore JSDoc lines",
+            },
+          },
+          ["code"],
+        ),
+        makeTool("write", "Write file", { path: { type: "string" } }, ["path"]),
+        makeTool("read", "Read file", { path: { type: "string" } }, ["path"]),
+        makeTool("edit", "Edit file", { path: { type: "string" } }, ["path"]),
+        makeTool("bash", "Run bash", { command: { type: "string" } }, [
+          "command",
+        ]),
+      ],
+      async call() {
+        return { content: [{ type: "text", text: "ok" }] };
+      },
+    };
+
+    const response = await mcpJsonRpc(makeUserDevices([dev]), "tools/list");
+    const description = (
+      response.result as { tools: Array<{ name: string; description: string }> }
+    ).tools[0]!.description;
+
+    const bashIdx = description.indexOf("tools.workstation.bash(");
+    const editIdx = description.indexOf("tools.workstation.edit(");
+    const readIdx = description.indexOf("tools.workstation.read(");
+    const writeIdx = description.indexOf("tools.workstation.write(");
+    const alphaIdx = description.indexOf("tools.workstation.alpha_tool(");
+    const browseIdx = description.indexOf("tools.workstation.browse_execute(");
+
+    expect(bashIdx).toBeGreaterThan(-1);
+    expect(editIdx).toBeGreaterThan(bashIdx);
+    expect(readIdx).toBeGreaterThan(editIdx);
+    expect(writeIdx).toBeGreaterThan(readIdx);
+    expect(alphaIdx).toBeGreaterThan(writeIdx);
+    expect(browseIdx).toBeGreaterThan(alphaIdx);
+
+    expect(description).not.toContain("Verbose alpha description");
+    expect(description).not.toContain("Verbose browser description");
+    expect(description).toContain(
+      "tools.workstation.browse_execute({ code: string }): Promise<unknown>",
+    );
+  });
 });

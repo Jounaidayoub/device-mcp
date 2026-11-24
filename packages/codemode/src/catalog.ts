@@ -26,6 +26,7 @@ export interface CatalogOptions {
 const CHARACTERS_PER_TOKEN = 4;
 const INLINE_BUDGET = 2_000;
 const DESCRIPTION_LIMIT = 200;
+const JSDOC_BLOCK = new RegExp("/\\*\\*[\\s\\S]*?\\*\\/", "g");
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -58,12 +59,23 @@ function compactDescription(description: string): string {
   return `${line.slice(0, DESCRIPTION_LIMIT - 3)}...`;
 }
 
+function compactSignature(signature: string): string {
+  return signature
+    .replace(JSDOC_BLOCK, "")
+    .replace(/\s+/g, " ")
+    .replace(/,(\s*[}\]])/g, "$1")
+    .replace(/\{\s+\}/g, "{}")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
+    .trim();
+}
+
 function formatListing(desc: CodeMode.ToolDescription): CatalogListing {
   const text = compactDescription(desc.description);
   const suffix = text.length === 0 ? "" : ` - ${text}`;
   return {
     path: desc.path,
-    line: `  - ${desc.signature}${suffix}`,
+    line: `  - ${compactSignature(desc.signature)}${suffix}`,
   };
 }
 
@@ -109,9 +121,12 @@ export function summarizeCatalogFromRuntime(
   const namespaces = Array.from(grouped.entries())
     .sort(([left], [right]) => compareText(left, right))
     .map(([name, items]) => {
-      const sorted = [...items].sort((left, right) =>
-        compareText(left.path, right.path),
-      );
+      const sorted = [...items].sort((left, right) => {
+        const leftPinned = pinned.has(left.path) ? 0 : 1;
+        const rightPinned = pinned.has(right.path) ? 0 : 1;
+        if (leftPinned !== rightPinned) return leftPinned - rightPinned;
+        return compareText(left.path, right.path);
+      });
       const description = namespaceDescriptions.get(name);
       return {
         name,
