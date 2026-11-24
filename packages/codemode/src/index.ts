@@ -54,6 +54,13 @@ export {
 
 type ImageContent = Extract<ToolCallContent, { type: "image" }>;
 
+type CapturedImageRef = {
+  type: "image";
+  mimeType: string;
+  captured: true;
+  index: number;
+};
+
 type OpenCodeTools = {
   [name: string]: Tool.Tool | Namespace.Namespace | OpenCodeTools;
 };
@@ -81,6 +88,46 @@ function extractText(result: ToolCallResult): string {
     .join("\n");
 }
 
+function sanitizeStructuredContent(
+  value: unknown,
+  capturedByData: ReadonlyMap<string, CapturedImageRef>,
+): unknown {
+  if (typeof value === "string") {
+    const matched = capturedByData.get(value);
+    return matched ? { ...matched } : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) =>
+      sanitizeStructuredContent(item, capturedByData),
+    );
+  }
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (record.type === "image" && typeof record.data === "string") {
+      const matched = capturedByData.get(record.data);
+      if (matched) {
+        const out: Record<string, unknown> = {};
+        for (const [key, entry] of Object.entries(record)) {
+          if (key === "data") continue;
+          out[key] = sanitizeStructuredContent(entry, capturedByData);
+        }
+        out.type = "image";
+        out.mimeType =
+          typeof out.mimeType === "string" ? out.mimeType : matched.mimeType;
+        out.captured = true;
+        out.index = matched.index;
+        return out;
+      }
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(record)) {
+      out[key] = sanitizeStructuredContent(entry, capturedByData);
+    }
+    return out;
+  }
+  return value;
+}
+
 function normalizeToolResult(
   result: ToolCallResult,
   capturedImages: ImageContent[] | undefined,
@@ -89,28 +136,30 @@ function normalizeToolResult(
     throw toolError(extractText(result) || "Tool execution failed.");
   }
 
-  const imageRefs: Array<{
-    type: "image";
-    mimeType: string;
-    captured: true;
-    index: number;
-  }> = [];
+  const imageRefs: CapturedImageRef[] = [];
+  const capturedByData = new Map<string, CapturedImageRef>();
 
   for (const block of result.content) {
     if (block.type === "image") {
       const index = capturedImages ? capturedImages.length : imageRefs.length;
       capturedImages?.push(block);
-      imageRefs.push({
+      const ref: CapturedImageRef = {
         type: "image",
         mimeType: block.mimeType,
         captured: true,
         index,
-      });
+      };
+      imageRefs.push(ref);
+      if (block.data.length > 0 && !capturedByData.has(block.data)) {
+        capturedByData.set(block.data, ref);
+      }
     }
   }
 
   if (result.structuredContent !== undefined) {
-    return result.structuredContent;
+    return imageRefs.length > 0 && capturedByData.size > 0
+      ? sanitizeStructuredContent(result.structuredContent, capturedByData)
+      : result.structuredContent;
   }
 
   const text = extractText(result);

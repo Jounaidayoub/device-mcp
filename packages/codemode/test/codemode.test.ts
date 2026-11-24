@@ -615,4 +615,108 @@ describe("@device-mcp/codemode", () => {
     assert.equal(fullSignature.includes("Multi-line JSDoc description"), true);
     assert.equal(fullSignature.includes("\n"), true);
   });
+
+  it("strips captured image base64 from structuredContent without mutating original or truncating output", async () => {
+    const largeBase64 = "A".repeat(100_000);
+    const structuredContent = {
+      type: "image",
+      data: largeBase64,
+      mimeType: "image/png",
+      note: "100x100",
+    };
+    const nestedStructuredContent = {
+      meta: { label: "nested" },
+      raw: largeBase64,
+      items: [
+        {
+          type: "image",
+          data: largeBase64,
+          mimeType: "image/png",
+          note: "nested-note",
+        },
+      ],
+    };
+
+    const tool = createCodeModeTool([
+      {
+        name: "fs",
+        tools: [
+          makeCallable("read", "Read a file", async () => ({
+            content: [
+              { type: "text", text: "Read image file [image/png]" },
+              { type: "image", data: largeBase64, mimeType: "image/png" },
+            ],
+            structuredContent,
+          })),
+          makeCallable("read_nested", "Read nested image payload", async () => ({
+            content: [
+              { type: "text", text: "Read nested image" },
+              { type: "image", data: largeBase64, mimeType: "image/png" },
+            ],
+            structuredContent: nestedStructuredContent,
+          })),
+        ],
+      },
+    ]);
+
+    const result = await tool.execute(`return await tools.fs.read();`);
+    assert.equal(result.isError, undefined);
+    assert.equal(result.content.length, 2);
+
+    const textBlock = result.content[0] as { type: "text"; text: string };
+    const imageBlock = result.content[1] as {
+      type: "image";
+      data: string;
+      mimeType: string;
+    };
+
+    assert.equal(textBlock.type, "text");
+    assert.equal(textBlock.text.includes("[output truncated]"), false);
+    assert.equal(textBlock.text.includes(largeBase64), false);
+
+    const parsed = JSON.parse(textBlock.text) as Record<string, unknown>;
+    assert.deepEqual(parsed, {
+      type: "image",
+      mimeType: "image/png",
+      note: "100x100",
+      captured: true,
+      index: 0,
+    });
+    assert.deepEqual(imageBlock, {
+      type: "image",
+      data: largeBase64,
+      mimeType: "image/png",
+    });
+    assert.equal(structuredContent.data, largeBase64);
+
+    const nestedResult = await tool.execute(
+      `return await tools.fs.read_nested();`,
+    );
+    assert.equal(nestedResult.isError, undefined);
+    assert.equal(nestedResult.content.length, 2);
+    const nestedText = (
+      nestedResult.content[0] as { type: "text"; text: string }
+    ).text;
+    assert.equal(nestedText.includes(largeBase64), false);
+    assert.deepEqual(JSON.parse(nestedText), {
+      meta: { label: "nested" },
+      raw: {
+        type: "image",
+        mimeType: "image/png",
+        captured: true,
+        index: 0,
+      },
+      items: [
+        {
+          type: "image",
+          mimeType: "image/png",
+          note: "nested-note",
+          captured: true,
+          index: 0,
+        },
+      ],
+    });
+    assert.equal(nestedStructuredContent.raw, largeBase64);
+    assert.equal(nestedStructuredContent.items[0]?.data, largeBase64);
+  });
 });
