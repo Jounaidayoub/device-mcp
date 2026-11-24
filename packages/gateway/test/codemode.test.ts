@@ -1,0 +1,353 @@
+import { describe, expect, it } from "vitest";
+import { env } from "cloudflare:workers";
+import type { JsonObject, ToolDefinition } from "@device-mcp/core";
+import {
+  buildTools,
+  loadUserDevices,
+  resolveDevice,
+  serveMcp,
+  type Device,
+  type UserDevices,
+} from "../src/mcp/index.js";
+import {
+  connectDeviceChannel,
+  createUser,
+  getDeviceRow,
+  registerDevice,
+  waitForOnline,
+} from "./helpers.js";
+
+const BASE = "http://localhost:8787";
+
+function makeTool(
+  name: string,
+  description: string,
+  properties: Record<string, JsonObject> = {},
+  required: string[] = [],
+): ToolDefinition {
+  return {
+    name,
+    description,
+    inputSchema: {
+      type: "object",
+      properties,
+      ...(required.length > 0 ? { required } : {}),
+    },
+  };
+}
+
+function makeUserDevices(devices: Device[]): UserDevices {
+  return {
+    list: () => devices,
+    resolve: (idOrName: string) => resolveDevice(devices, idOrName),
+  };
+}
+
+async function mcpJsonRpc(
+  devices: UserDevices,
+  method: string,
+  params: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  const request = new Request(`${BASE}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params,
+    }),
+  });
+  const response = await serveMcp(buildTools(devices), request, {
+    token: "test-token",
+    clientId: "test-client",
+    scopes: [],
+  });
+  expect(response.status).toBe(200);
+  return (await response.json()) as Record<string, unknown>;
+}
+
+describe("codemode gateway MCP integration", () => {
+  it("always exposes only the codemode tool even when zero devices are online", async () => {
+    const offlineDevice: Device = {
+      id: "dev-offline",
+      name: "offline-box",
+      platform: "linux",
+      online: false,
+      tools: [],
+      async call() {
+        return { content: [] };
+      },
+    };
+    const emptyResponse = await mcpJsonRpc(makeUserDevices([]), "tools/list");
+    const emptyTools = (
+      emptyResponse.result as {
+        tools: Array<{ name: string; description: string }>;
+      }
+    ).tools;
+    expect(emptyTools.map((t) => t.name)).toEqual(["codemode"]);
+    expect(emptyTools[0]?.description).toContain("tools.list_devices");
+
+    const offlineCall = await mcpJsonRpc(
+      makeUserDevices([offlineDevice]),
+      "tools/call",
+      {
+        name: "codemode",
+        arguments: {
+          code: `return await tools.list_devices();`,
+        },
+      },
+    );
+    const result = offlineCall.result as {
+      content: Array<{ type: "text"; text: string }>;
+      isError?: boolean;
+    };
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      devices: [
+        {
+          id: "dev-offline",
+          name: "offline-box",
+          platform: "linux",
+          online: false,
+          namespace: null,
+          toolCount: 0,
+        },
+      ],
+    });
+  });
+
+  it("falls back to device id for dotted names, duplicate names, and name-vs-id collisions", async () => {
+    const makeDev = (id: string, name: string): Device => ({
+      id,
+      name,
+      platform: "linux",
+      online: true,
+      tools: [makeTool("ping", "Ping device")],
+      async call() {
+        return { content: [{ type: "text", text: `pong:${id}` }] };
+      },
+    });
+
+    const devices = makeUserDevices([
+      makeDev("id-dot-1", "macbook.local"),
+      makeDev("id-dot-2", "a..b"),
+      makeDev("dup-1", "shared"),
+      makeDev("dup-2", "shared"),
+      makeDev("id-collider", "dup-1"),
+    ]);
+
+    const callResp = await mcpJsonRpc(devices, "tools/call", {
+      name: "codemode",
+      arguments: {
+        code: `
+          const { devices } = await tools.list_devices();
+          const p1 = await tools["id-dot-1"].ping();
+          const p2 = await tools["id-dot-2"].ping();
+          const d1 = await tools["dup-1"].ping();
+          const d2 = await tools["dup-2"].ping();
+          const col = await tools["id-collider"].ping();
+          return {
+            namespaces: Object.fromEntries(devices.map((d) => [d.id, d.namespace])),
+            results: [p1, p2, d1, d2, col],
+          };
+        `,
+      },
+    });
+
+    const result = callResp.result as {
+      content: Array<{ type: "text"; text: string }>;
+      isError?: boolean;
+    };
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      namespaces: {
+        "id-dot-1": "id-dot-1",
+        "id-dot-2": "id-dot-2",
+        "dup-1": "dup-1",
+        "dup-2": "dup-2",
+        "id-collider": "id-collider",
+      },
+      results: [
+        "pong:id-dot-1",
+        "pong:id-dot-2",
+        "pong:dup-1",
+        "pong:dup-2",
+        "pong:id-collider",
+      ],
+    });
+  });
+
+  it("routes /mcp tools/list and tools/call through sandbox and live Durable Object channels", async () => {
+    const user = await createUser("codemode-e2e");
+    const regA = await registerDevice(user.sessionToken, "e2e-alpha", "linux");
+    const regB = await registerDevice(user.sessionToken, "e2e-beta", "linux");
+    const rowA = await getDeviceRow(regA.id);
+    const userId = rowA.owner_id;
+
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const writtenOnB: Array<{ path: string; content: string }> = [];
+
+    const wsA = await connectDeviceChannel(regA.id, {
+      id: regA.id,
+      name: regA.name,
+      platform: regA.platform,
+      tools: [
+        makeTool("bash", "Execute bash command", { command: { type: "string" } }, [
+          "command",
+        ]),
+        makeTool("browse_screenshot", "Capture browser screenshot"),
+        makeTool("browse_tabs", "List browser tabs"),
+      ],
+    });
+    wsA.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data)) as {
+        type: string;
+        call?: { id: string; name: string; arguments: JsonObject };
+      };
+      if (msg.type !== "call" || !msg.call) return;
+      if (msg.call.name === "bash") {
+        wsA.send(
+          JSON.stringify({
+            type: "result",
+            id: msg.call.id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: `ran:${String(msg.call.arguments?.command ?? "")}`,
+                },
+              ],
+            },
+          }),
+        );
+      } else if (msg.call.name === "browse_screenshot") {
+        wsA.send(
+          JSON.stringify({
+            type: "result",
+            id: msg.call.id,
+            result: {
+              content: [
+                { type: "text", text: "screenshot-ok" },
+                { type: "image", data: pngBase64, mimeType: "image/png" },
+              ],
+            },
+          }),
+        );
+      }
+    });
+
+    const wsB = await connectDeviceChannel(regB.id, {
+      id: regB.id,
+      name: regB.name,
+      platform: regB.platform,
+      tools: [
+        makeTool(
+          "write",
+          "Write file",
+          { path: { type: "string" }, content: { type: "string" } },
+          ["path", "content"],
+        ),
+      ],
+    });
+    wsB.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data)) as {
+        type: string;
+        call?: { id: string; name: string; arguments: JsonObject };
+      };
+      if (msg.type !== "call" || !msg.call) return;
+      if (msg.call.name === "write") {
+        writtenOnB.push({
+          path: String(msg.call.arguments?.path ?? ""),
+          content: String(msg.call.arguments?.content ?? ""),
+        });
+        wsB.send(
+          JSON.stringify({
+            type: "result",
+            id: msg.call.id,
+            result: {
+              content: [{ type: "text", text: "saved-on-beta" }],
+            },
+          }),
+        );
+      }
+    });
+
+    try {
+      await waitForOnline(env.DEVICE_CHANNEL.getByName(regA.id), true);
+      await waitForOnline(env.DEVICE_CHANNEL.getByName(regB.id), true);
+
+      const loaded = await loadUserDevices(env, userId);
+
+      const listResp = await mcpJsonRpc(loaded, "tools/list");
+      const listedTools = (
+        listResp.result as {
+          tools: Array<{ name: string; description: string }>;
+        }
+      ).tools;
+      expect(listedTools.map((t) => t.name)).toEqual(["codemode"]);
+      expect(listedTools[0]?.description).toContain('tools["e2e-alpha"].bash');
+      expect(listedTools[0]?.description).toContain('tools["e2e-beta"].write');
+
+      const callResp = await mcpJsonRpc(loaded, "tools/call", {
+        name: "codemode",
+        arguments: {
+          code: `
+            const { devices } = await tools.list_devices();
+            const found = search({ query: "screenshot", namespace: "e2e-alpha" });
+            const out = await tools["e2e-alpha"].bash({ command: "hostname" });
+            const shot = await tools["e2e-alpha"].browse_screenshot();
+            const ack = await tools["e2e-beta"].write({
+              path: "/tmp/e2e.txt",
+              content: out.toUpperCase(),
+            });
+            return {
+              onlineCount: devices.filter((d) => d.online).length,
+              foundPath: found.items[0].path,
+              ack,
+              shotText: shot.text,
+            };
+          `,
+        },
+      });
+
+      const toolResult = callResp.result as {
+        content: Array<
+          | { type: "text"; text: string }
+          | { type: "image"; data: string; mimeType: string }
+        >;
+        isError?: boolean;
+      };
+      expect(toolResult.isError).toBeUndefined();
+      expect(toolResult.content).toHaveLength(2);
+      const textBlock = toolResult.content[0] as { type: "text"; text: string };
+      const imageBlock = toolResult.content[1] as {
+        type: "image";
+        data: string;
+        mimeType: string;
+      };
+      expect(textBlock.text).not.toContain(pngBase64);
+      expect(JSON.parse(textBlock.text)).toEqual({
+        onlineCount: 2,
+        foundPath: 'tools["e2e-alpha"].browse_screenshot',
+        ack: "saved-on-beta",
+        shotText: "screenshot-ok",
+      });
+      expect(imageBlock).toEqual({
+        type: "image",
+        data: pngBase64,
+        mimeType: "image/png",
+      });
+      expect(writtenOnB).toEqual([
+        { path: "/tmp/e2e.txt", content: "RAN:HOSTNAME" },
+      ]);
+    } finally {
+      wsA.close();
+      wsB.close();
+    }
+  });
+});

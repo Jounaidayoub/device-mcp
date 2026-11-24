@@ -1,11 +1,13 @@
 import { z } from "zod";
-import { isCoreError } from "@device-mcp/core";
-import type {
-  JsonObject,
-  ToolCallResult,
-  ToolDefinition,
-} from "@device-mcp/core";
-import type { UserDevices } from "./devices";
+import {
+  createCodeModeTool,
+  type CallableTool,
+  type CodeModeOptions,
+  type ToolEntry,
+  type ToolNamespace,
+} from "@device-mcp/codemode";
+import type { JsonObject, ToolCallResult } from "@device-mcp/core";
+import type { Device, UserDevices } from "./devices";
 
 export interface ToolSpec {
   name: string;
@@ -14,88 +16,110 @@ export interface ToolSpec {
   handler(args: JsonObject, signal: AbortSignal): Promise<ToolCallResult>;
 }
 
-const deviceProperty = {
-  type: "string",
-  minLength: 1,
-  description:
-    "The id returned by list_devices for the target device. A unique exact display name is also accepted, but the id is preferred.",
-};
+const RESERVED_ROOT_NAMES = new Set(["list_devices", "search"]);
 
-function withDevice(schema: Record<string, unknown>) {
-  const properties = (schema.properties ?? {}) as Record<string, unknown>;
-  const required = Array.isArray(schema.required)
-    ? (schema.required as string[])
-    : [];
-  return {
-    ...schema,
-    type: "object",
-    properties: { ...properties, device: deviceProperty },
-    required: [...new Set([...required, "device"])],
-  };
+const codeModeInputSchema = z.object({
+  code: z
+    .string()
+    .min(1)
+    .describe(
+      "Plain JavaScript program to execute in the confined Code Mode runtime.",
+    ),
+});
+
+function assignDeviceNamespaces(
+  onlineDevices: readonly Device[],
+): Map<string, string> {
+  const nameCounts = new Map<string, number>();
+  const onlineIds = new Set<string>();
+  for (const dev of onlineDevices) {
+    nameCounts.set(dev.name, (nameCounts.get(dev.name) ?? 0) + 1);
+    onlineIds.add(dev.id);
+  }
+  const map = new Map<string, string>();
+  for (const dev of onlineDevices) {
+    const canUseName =
+      dev.name.length > 0 &&
+      !dev.name.includes(".") &&
+      !RESERVED_ROOT_NAMES.has(dev.name) &&
+      (nameCounts.get(dev.name) ?? 0) === 1 &&
+      (!onlineIds.has(dev.name) || dev.name === dev.id);
+    map.set(dev.id, canUseName ? dev.name : dev.id);
+  }
+  return map;
 }
 
-function failure(error: unknown): ToolCallResult {
-  const message =
-    isCoreError(error) || error instanceof Error
-      ? error.message
-      : String(error);
-  return { content: [{ type: "text", text: message }], isError: true };
-}
+function adaptDevicesToEntries(devices: UserDevices): ToolEntry[] {
+  const all = devices.list();
+  const online = all.filter((dev) => dev.online);
+  const namespaceById = assignDeviceNamespaces(online);
 
-export function buildTools(devices: UserDevices): ToolSpec[] {
-  const listDevices: ToolSpec = {
+  const listDevicesTool: CallableTool = {
     name: "list_devices",
     description:
-      "List devices this account can access. Each result includes an id, a display name, the platform, and online status. To use read, bash, edit, or write, choose an online device and pass its id as the device argument.",
-    inputSchema: z.object({ device: z.string().optional() }),
-    async handler(args) {
+      "List all registered devices for this account with id, name, platform, online status, toolCount, and tools namespace key.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device: {
+          type: "string",
+          description: "Optional device id or exact name filter.",
+        },
+      },
+    },
+    pinned: true,
+    async execute(args) {
       const filter = typeof args.device === "string" ? args.device : undefined;
-      const items = devices
-        .list()
-        .filter((item) => !filter || item.id === filter || item.name === filter)
-        .map((item) => ({
-          id: item.id,
-          name: item.name,
-          platform: item.platform,
-          online: item.online,
+      const items = all
+        .filter((dev) => !filter || dev.id === filter || dev.name === filter)
+        .map((dev) => ({
+          id: dev.id,
+          name: dev.name,
+          platform: dev.platform,
+          online: dev.online,
+          namespace: namespaceById.get(dev.id) ?? null,
+          toolCount: dev.tools.length,
         }));
-      return { content: [{ type: "text", text: JSON.stringify(items) }] };
+      return {
+        content: [{ type: "text", text: JSON.stringify(items) }],
+        structuredContent: { devices: items },
+      };
     },
   };
 
-  const toolsByName = new Map<string, ToolDefinition>();
-  for (const device of devices.list()) {
-    for (const tool of device.tools) {
-      if (!toolsByName.has(tool.name)) {
-        toolsByName.set(tool.name, tool);
-      }
-    }
-  }
+  const deviceNamespaces: ToolNamespace[] = online.map((dev) => ({
+    name: namespaceById.get(dev.id) ?? dev.id,
+    description: `${dev.platform}, online, id: ${dev.id}`,
+    tools: dev.tools.map(
+      (tool): CallableTool => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        execute(args, signal) {
+          return dev.call(tool.name, args, signal);
+        },
+      }),
+    ),
+  }));
 
-  const deviceTools = Array.from(toolsByName.values()).map(
-    (tool): ToolSpec => ({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: z.fromJSONSchema(
-        withDevice(tool.inputSchema as Record<string, unknown>) as Parameters<
-          typeof z.fromJSONSchema
-        >[0],
-      ),
+  return [listDevicesTool, ...deviceNamespaces];
+}
+
+export function buildTools(
+  devices: UserDevices,
+  options: CodeModeOptions = {},
+): ToolSpec[] {
+  const entries = adaptDevicesToEntries(devices);
+  const tool = createCodeModeTool(entries, options);
+  return [
+    {
+      name: tool.definition.name,
+      description: tool.definition.description,
+      inputSchema: codeModeInputSchema,
       async handler(args, signal) {
-        const { device, ...rest } = args;
-        try {
-          const target = devices.resolve(String(device));
-          return await target.call(
-            tool.name,
-            rest as JsonObject,
-            signal,
-          );
-        } catch (error) {
-          return failure(error);
-        }
+        const code = typeof args.code === "string" ? args.code : "";
+        return tool.execute(code, signal);
       },
-    }),
-  );
-
-  return [listDevices, ...deviceTools];
+    },
+  ];
 }
