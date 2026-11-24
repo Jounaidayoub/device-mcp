@@ -17,6 +17,7 @@ export interface ToolSpec {
 }
 
 const RESERVED_ROOT_NAMES = new Set(["list_devices", "search"]);
+const PINNED_DEVICE_TOOLS = new Set(["bash", "read", "edit", "write"]);
 
 const codeModeInputSchema = z.object({
   code: z
@@ -95,6 +96,7 @@ function adaptDevicesToEntries(devices: UserDevices): ToolEntry[] {
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
+        ...(PINNED_DEVICE_TOOLS.has(tool.name) ? { pinned: true } : {}),
         execute(args, signal) {
           return dev.call(tool.name, args, signal);
         },
