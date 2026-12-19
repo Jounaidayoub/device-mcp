@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { hostname } from "node:os";
 import { DeviceAuthRejectedError } from "@device-mcp/core";
-import { createDeviceHost, connectDevice, startMcpServers } from "@device-mcp/host";
+import { createDeviceHost, connectDevice, startMcpSupervisor } from "@device-mcp/host";
 import { pollForSessionToken, requestDeviceCode, signOut } from "./auth.js";
-import { clearDeviceCredential, credentialPath, readCredential, readMcpServers, resolveGatewayUrl, saveCredential } from "./config.js";
+import { clearDeviceCredential, credentialPath, mcpConfigPath, readCredential, readMcpServers, resolveGatewayUrl, saveCredential } from "./config.js";
 import { registerDevice, revokeSelf } from "./register.js";
 
 const DEFAULT_CLIENT_ID = "device-mcp-cli";
@@ -58,11 +58,28 @@ async function run(gatewayUrl: string, name?: string): Promise<void> {
   const deviceToken = cred?.deviceToken;
   const deviceName = cred?.deviceName ?? hostname();
   if (!deviceId || !deviceToken) throw new Error("no device credential");
-  const mcp = await startMcpServers(await readMcpServers(), {
+  const supervisor = await startMcpSupervisor({
+    readConfig: readMcpServers,
+    configPath: mcpConfigPath(),
     onError: (name, error) => console.error(`mcp server ${name} skipped: ${error instanceof Error ? error.message : String(error)}`),
+    onConfigError: (error) => console.error(`mcp config error: ${error instanceof Error ? error.message : String(error)}`),
+    onReload: (result) => {
+      const changes = [
+        result.added.length > 0 ? `added ${result.added.join(",")}` : "",
+        result.removed.length > 0 ? `removed ${result.removed.join(",")}` : "",
+        result.changed.length > 0 ? `changed ${result.changed.join(",")}` : "",
+        result.failed.length > 0 ? `failed ${result.failed.join(",")}` : "",
+      ].filter(Boolean).join("; ");
+      console.log(`mcp reload: ${result.active.length} servers, ${result.toolCount} tools${changes ? ` (${changes})` : ""}`);
+    },
   });
-  for (const executor of mcp) console.log(`mcp ${executor.name}: ${executor.tools.length} tools`);
-  const host = createDeviceHost({ id: deviceId, name: deviceName, mcp });
+  for (const executor of supervisor.executors()) console.log(`mcp ${executor.name}: ${executor.tools.length} tools`);
+  const host = createDeviceHost({
+    id: deviceId,
+    name: deviceName,
+    mcpCatalog: supervisor,
+    onToolCollision: (toolName, serverName) => console.error(`mcp tool ${toolName} from ${serverName} skipped: name already in use`),
+  });
   let resolveFatal: (error: Error) => void = () => {};
   const fatal = new Promise<Error>((resolve) => { resolveFatal = resolve; });
   const handle = connectDevice({
@@ -73,15 +90,21 @@ async function run(gatewayUrl: string, name?: string): Promise<void> {
     onFatal: (error) => resolveFatal(error),
     onOpen: () => console.log(`connected as ${deviceId}, ctrl-c to exit`),
   });
+  const reloadOnHup = () => {
+    void supervisor.reload().catch((error) => {
+      console.error(`mcp reload failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  };
+  process.on("SIGHUP", reloadOnHup);
   const interrupted = new Promise<"interrupted">((resolve) => {
     process.once("SIGINT", () => resolve("interrupted"));
     process.once("SIGTERM", () => resolve("interrupted"));
-    process.once("SIGHUP", () => resolve("interrupted"));
   });
   const outcome = await Promise.race([
     fatal.then((error) => ({ type: "fatal" as const, error })),
     interrupted.then(() => ({ type: "signal" as const })),
   ]);
+  process.off("SIGHUP", reloadOnHup);
   handle.close();
   await closeHost(host);
   if (outcome.type !== "fatal") return;

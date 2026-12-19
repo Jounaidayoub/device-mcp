@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { DEVICE_REPLACED_CLOSE_CODE } from "@device-mcp/core";
+import type { DeviceInfo, ToolDefinition } from "@device-mcp/core";
 import {
   selectActiveSocket,
   type DeviceChannel,
@@ -24,6 +25,31 @@ import {
 } from "./helpers.js";
 
 const BASE = "http://localhost:8787";
+
+function makeTool(name: string, description = `tool ${name}`): ToolDefinition {
+  return {
+    name,
+    description,
+    inputSchema: { type: "object", properties: {} },
+  };
+}
+
+async function waitForInfo(
+  deviceId: string,
+  accept: (info: DeviceInfo | null) => boolean,
+): Promise<DeviceInfo | null> {
+  const deadline = Date.now() + 3000;
+  let last: DeviceInfo | null = null;
+  while (Date.now() < deadline) {
+    const stub = env.DEVICE_CHANNEL.getByName(deviceId) as unknown as {
+      describe(): Promise<DeviceInfo | null>;
+    };
+    last = await stub.describe();
+    if (accept(last)) return last;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+  throw new Error(`device info not updated: ${JSON.stringify(last)}`);
+}
 
 describe("device registration and lookup", () => {
   it("stores token hash and active row", async () => {
@@ -301,6 +327,202 @@ describe("device channel", () => {
     expect(
       selectActiveSocket([stale, fresh, closing], () => null, now),
     ).toBe(fresh);
+  });
+
+  it("accepts tools snapshots from the active socket, ignores stale revisions, and leaves pending calls intact", async () => {
+    const user = await createUser("tools-update");
+    const device = await registerDevice(user.sessionToken, "tools-host", "linux");
+    const client = await connectDeviceChannel(device.id, {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [makeTool("ping")],
+    });
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    await waitForOnline(stub, true);
+    const receivedCalls: Array<{ id: string; name: string }> = [];
+    client.addEventListener("message", (event) => {
+      const message = JSON.parse(String(event.data)) as {
+        type?: string;
+        call?: { id: string; name: string };
+      };
+      if (message.type === "call" && message.call) {
+        receivedCalls.push(message.call);
+      }
+    });
+    const callId = crypto.randomUUID();
+    await runInDurableObject(stub, async (instance: DeviceChannel) => {
+      const pending = instance.callTool({
+        id: callId,
+        name: "ping",
+        arguments: {},
+      });
+      (instance as unknown as { testPending: Promise<unknown> }).testPending =
+        pending.then(
+          (result) => result.content[0]?.type === "text" ? result.content[0].text : "",
+          (error: Error) => error.message,
+        );
+    });
+    const deadline = Date.now() + 2000;
+    while (receivedCalls.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(receivedCalls[0]?.id).toBe(callId);
+
+    client.send(
+      JSON.stringify({
+        type: "tools",
+        tools: [makeTool("pong", "new tool")],
+        revision: 1,
+      }),
+    );
+    const updated = await waitForInfo(
+      device.id,
+      (info) => info?.tools.some((tool) => tool.name === "pong") === true,
+    );
+    expect(updated).toEqual({
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [makeTool("pong", "new tool")],
+    });
+
+    client.send(
+      JSON.stringify({
+        type: "tools",
+        tools: [makeTool("stale")],
+        revision: 1,
+      }),
+    );
+    client.send(
+      JSON.stringify({
+        type: "tools",
+        tools: [makeTool("older")],
+        revision: 0,
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const afterStale = await waitForInfo(device.id, () => true);
+    expect(afterStale?.tools.map((tool) => tool.name)).toEqual(["pong"]);
+
+    client.send(
+      JSON.stringify({ type: "result", id: callId, result: { content: [{ type: "text", text: "still-done" }] } }),
+    );
+    const pendingResult = await runInDurableObject(
+      stub,
+      async (instance: DeviceChannel) =>
+        String(
+          await (instance as unknown as { testPending?: Promise<unknown> })
+            .testPending,
+        ),
+    );
+    expect(pendingResult).toBe("still-done");
+
+    client.send(
+      JSON.stringify({
+        type: "tools",
+        tools: [makeTool("next"), makeTool("pong")],
+        revision: 2,
+      }),
+    );
+    const next = await waitForInfo(
+      device.id,
+      (info) =>
+        info?.tools.some((tool) => tool.name === "next") === true,
+    );
+    expect(next?.tools.map((tool) => tool.name)).toEqual(["next", "pong"]);
+    client.close();
+  });
+
+  it("rejects tools updates from non-active sockets and before hello", async () => {
+    const user = await createUser("tools-identity");
+    const active = await registerDevice(user.sessionToken, "active-host");
+    const client = await connectDeviceChannel(active.id, {
+      id: active.id,
+      name: active.name,
+      platform: active.platform,
+      tools: [makeTool("ping")],
+    });
+    const stub = env.DEVICE_CHANNEL.getByName(active.id);
+    await waitForOnline(stub, true);
+    const fakeCloses: Array<{ code: number; reason: string }> = [];
+    await runInDurableObject(stub, async (instance: DeviceChannel) => {
+      const fake = {
+        deserializeAttachment: () => ({
+          deviceId: active.id,
+          connectionId: "fake",
+          acceptedAt: 0,
+        }),
+        close: (code: number, reason?: string) => {
+          fakeCloses.push({ code, reason: reason ?? "" });
+        },
+      };
+      await instance.webSocketMessage(
+        fake as unknown as WebSocket,
+        JSON.stringify({
+          type: "tools",
+          tools: [makeTool("forged")],
+          revision: 1,
+        }),
+      );
+    });
+    expect(fakeCloses[0]?.code).toBe(DEVICE_REPLACED_CLOSE_CODE);
+    const info = await (
+      stub as unknown as { describe(): Promise<DeviceInfo | null> }
+    ).describe();
+    expect(info?.tools.map((tool) => tool.name)).toEqual(["ping"]);
+    client.close();
+
+    const fresh = await registerDevice(user.sessionToken, "no-hello");
+    const freshStub = env.DEVICE_CHANNEL.getByName(fresh.id);
+    const response = await freshStub.fetch(
+      new Request(`${BASE}/device/ws`, {
+        headers: { Upgrade: "websocket" },
+      }),
+    );
+    const raw = response.webSocket;
+    expect(raw).not.toBeNull();
+    (raw as unknown as { accept(): void }).accept();
+    const closed = waitForClose(raw as WebSocket);
+    (raw as WebSocket).send(
+      JSON.stringify({
+        type: "tools",
+        tools: [makeTool("early")],
+        revision: 1,
+      }),
+    );
+    const event = await closed;
+    expect(event.code).toBe(1008);
+    expect(
+      await (
+        freshStub as unknown as {
+          describe(): Promise<DeviceInfo | null>;
+        }
+      ).describe(),
+    ).toBeNull();
+  });
+
+  it("closes the active socket on malformed tools snapshots", async () => {
+    const user = await createUser("tools-invalid");
+    const device = await registerDevice(user.sessionToken, "invalid-tools");
+    const client = await connectDeviceChannel(device.id, {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [makeTool("ping")],
+    });
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    await waitForOnline(stub, true);
+    const closed = waitForClose(client);
+    client.send(
+      JSON.stringify({
+        type: "tools",
+        tools: [makeTool("bad")],
+        revision: -1,
+      }),
+    );
+    const event = await closed;
+    expect(event.code).toBe(1008);
   });
 
   it("fails pending calls with 4001 on revoke", async () => {

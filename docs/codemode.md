@@ -46,6 +46,16 @@ The `codemode` tool description is rendered with a ~2,000-token inline budget:
 - When the inline catalog is **complete**, states `"The catalog is complete. Do not guess tool names."` and omits `search(...)` from the description.
 - When **partial**, includes `SEARCH_SIGNATURE` and warns that each result's `path` is a call expression to write as code (never `tools[path]`).
 
+### Hot-reloaded device catalogs and ephemeral notices
+
+- The host discovers local MCP servers and sends `{ type: "tools", tools, revision }` snapshots to the gateway when its tool catalog changes. The device Durable Object stores the updated tools and revision atomically while preserving device `id`, `name`, and `platform`; stale revisions are ignored.
+- Every `/mcp` request loads fresh device tools from Durable Object storage, so `tools/list`, `list_devices`, `search(...)`, and tool calls see the updated catalog on the next request without a D1 migration or stateful MCP session.
+- When an online device's tools change, the next `codemode` result appends a short ephemeral text block such as `Catalog updated: device "<name>" tools changed. Call list_devices() to check device namespace and toolCount, then use search(...) inside codemode (e.g. search({ namespace: "<ns>" })) to find current tool names.`
+- Notices are acknowledged after being surfaced, capped to three devices per result with a short remainder line, and stored per device Durable Object so they never cross device owners.
+- `list_devices()` still returns only device metadata (`id`, `name`, `platform`, `online`, `namespace`, `toolCount`); it does not list MCP tool names. Agents discover added or renamed tools through `search(...)` inside `codemode`.
+- If the updated device catalog includes a tool named `mcp_instructions`, the notice also points to `mcp_instructions({})` for local MCP guides.
+- The gateway remains stateless legacy Streamable HTTP and does not send MCP protocol `notifications/tools/list_changed`.
+
 ## Repository layout
 
 - `packages/codemode/src/types.ts` — generic `CallableTool`, `ToolNamespace`, `ToolEntry`, `CodeModeOptions`, and `CodeModeTool` contracts.
@@ -59,7 +69,7 @@ The `codemode` tool description is rendered with a ~2,000-token inline budget:
 
 ## Future / not built
 
-- Runtime MCP `notifications/tools/list_changed` delta updates when devices connect, disconnect, or change tool catalogs mid-session.
+- Runtime MCP `notifications/tools/list_changed` protocol delivery to already-connected MCP clients when devices connect, disconnect, or change tool catalogs mid-session (catalog updates and ephemeral `codemode` notices are current behavior; MCP protocol notifications are not built).
 - Durable/resumable long-running script suspension (`program.suspend` / `resume`) across requests.
 - Host-side or per-tool approval hooks and policy gates inside `codemode`.
 

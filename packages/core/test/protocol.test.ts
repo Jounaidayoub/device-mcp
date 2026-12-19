@@ -41,6 +41,23 @@ describe("protocol round-trip", () => {
     assert.equal(isProtocolMessage(message), true);
   });
 
+  it("round-trips tools snapshot", () => {
+    const message = {
+      type: "tools",
+      tools: [
+        {
+          name: "server_read",
+          description: "read through a local mcp server",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+      revision: 3,
+    };
+    const parsed = parseProtocolMessage(JSON.parse(JSON.stringify(message)));
+    assert.deepEqual(parsed, message);
+    assert.equal(isProtocolMessage(message), true);
+  });
+
   it("round-trips call", () => {
     const message = {
       type: "call",
@@ -121,6 +138,44 @@ describe("invalid wire", () => {
           type: "result",
           id: "00000000-0000-4000-8000-000000000003",
           result: { content: [{ type: "video", text: "x" }] },
+        }),
+      InvalidWireError,
+    );
+  });
+
+  it("rejects tools with invalid revision or tool definitions", () => {
+    assert.throws(
+      () =>
+        parseProtocolMessage({
+          type: "tools",
+          tools: [],
+          revision: -1,
+        }),
+      InvalidWireError,
+    );
+    assert.throws(
+      () =>
+        parseProtocolMessage({
+          type: "tools",
+          tools: [],
+          revision: 1.5,
+        }),
+      InvalidWireError,
+    );
+    assert.throws(
+      () =>
+        parseProtocolMessage({
+          type: "tools",
+          tools: [{ name: "", description: "bad", inputSchema: {} }],
+          revision: 1,
+        }),
+      InvalidWireError,
+    );
+    assert.throws(
+      () =>
+        parseProtocolMessage({
+          type: "tools",
+          tools: [],
         }),
       InvalidWireError,
     );

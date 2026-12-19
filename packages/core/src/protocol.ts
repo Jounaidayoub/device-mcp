@@ -2,6 +2,7 @@ import { z } from "zod";
 import { toolCallInputSchema, toolCallResultSchema } from "./call.js";
 import { deviceInfoSchema } from "./device.js";
 import { InvalidWireError } from "./errors.js";
+import { toolDefinitionSchema } from "./tools.js";
 
 export const DEVICE_REPLACED_CLOSE_CODE = 4000;
 
@@ -22,9 +23,15 @@ export const cancelMessageSchema = z.object({
   type: z.literal("cancel"),
   id: z.string().min(1),
 });
+export const toolsMessageSchema = z.object({
+  type: z.literal("tools"),
+  tools: z.array(toolDefinitionSchema),
+  revision: z.number().int().min(0),
+});
 
 export const protocolMessageSchema = z.discriminatedUnion("type", [
   helloMessageSchema,
+  toolsMessageSchema,
   callMessageSchema,
   resultMessageSchema,
   cancelMessageSchema,
@@ -32,6 +39,7 @@ export const protocolMessageSchema = z.discriminatedUnion("type", [
 export type ProtocolMessage = z.infer<typeof protocolMessageSchema>;
 
 export type HelloMessage = z.infer<typeof helloMessageSchema>;
+export type ToolsMessage = z.infer<typeof toolsMessageSchema>;
 export type CallMessage = z.infer<typeof callMessageSchema>;
 export type ResultMessage = z.infer<typeof resultMessageSchema>;
 export type CancelMessage = z.infer<typeof cancelMessageSchema>;

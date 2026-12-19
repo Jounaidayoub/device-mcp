@@ -18,6 +18,8 @@ export interface ToolSpec {
 
 const RESERVED_ROOT_NAMES = new Set(["list_devices", "search"]);
 const PINNED_DEVICE_TOOLS = new Set(["bash", "read", "edit", "write"]);
+const MAX_NOTICE_DEVICES = 3;
+const MAX_NOTICE_FIELD_LENGTH = 48;
 
 const codeModeInputSchema = z.object({
   code: z
@@ -50,10 +52,42 @@ function assignDeviceNamespaces(
   return map;
 }
 
-function adaptDevicesToEntries(devices: UserDevices): ToolEntry[] {
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function truncateField(value: string): string {
+  const compact = value.replace(/\s+/g, " ").trim();
+  if (compact.length <= MAX_NOTICE_FIELD_LENGTH) return compact;
+  return `${compact.slice(0, MAX_NOTICE_FIELD_LENGTH - 3)}...`;
+}
+
+function quotedField(value: string): string {
+  return JSON.stringify(truncateField(value));
+}
+
+function formatCatalogNotice(
+  changes: readonly { readonly device: Device; readonly namespace: string }[],
+  totalPending: number,
+): string {
+  const lines = changes.map(({ device, namespace }) => {
+    const hasInstructions = device.tools.some(
+      (tool) => tool.name === "mcp_instructions",
+    );
+    return `Catalog updated: device ${quotedField(device.name)} tools changed. Call list_devices() to check device namespace and toolCount, then use search(...) inside codemode (e.g. search({ namespace: ${quotedField(namespace)} })) to find current tool names.${hasInstructions ? " For local MCP guides, call mcp_instructions({})." : ""}`;
+  });
+  if (totalPending > changes.length) {
+    lines.push(`Catalog updated: ${totalPending - changes.length} more device(s) changed. Call list_devices() to check device namespace and toolCount, then use search(...) inside codemode to find current tool names.`);
+  }
+  return lines.join("\n");
+}
+
+function adaptDevicesToEntries(
+  devices: UserDevices,
+  namespaceById: ReadonlyMap<string, string>,
+): ToolEntry[] {
   const all = devices.list();
   const online = all.filter((dev) => dev.online);
-  const namespaceById = assignDeviceNamespaces(online);
 
   const listDevicesTool: CallableTool = {
     name: "list_devices",
@@ -111,7 +145,9 @@ export function buildTools(
   devices: UserDevices,
   options: CodeModeOptions = {},
 ): ToolSpec[] {
-  const entries = adaptDevicesToEntries(devices);
+  const online = devices.list().filter((dev) => dev.online);
+  const namespaceById = assignDeviceNamespaces(online);
+  const entries = adaptDevicesToEntries(devices, namespaceById);
   const tool = createCodeModeTool(entries, options);
   return [
     {
@@ -120,7 +156,35 @@ export function buildTools(
       inputSchema: codeModeInputSchema,
       async handler(args, signal) {
         const code = typeof args.code === "string" ? args.code : "";
-        return tool.execute(code, signal);
+        const pendingChanges = devices
+          .list()
+          .filter(
+            (
+              dev,
+            ): dev is Device & {
+              catalogChange: NonNullable<Device["catalogChange"]>;
+            } => dev.online && dev.catalogChange !== undefined,
+          )
+          .map((device) => ({
+            device,
+            namespace: namespaceById.get(device.id) ?? device.id,
+          }))
+          .sort((left, right) => {
+            const byName = compareText(left.device.name, right.device.name);
+            if (byName !== 0) return byName;
+            return compareText(left.device.id, right.device.id);
+          });
+        const selected = pendingChanges.slice(0, MAX_NOTICE_DEVICES);
+        const result = await tool.execute(code, signal);
+        if (selected.length === 0) return result;
+        const notice = formatCatalogNotice(selected, pendingChanges.length);
+        await Promise.allSettled(
+          selected.map(({ device }) => device.catalogChange.acknowledge()),
+        );
+        return {
+          ...result,
+          content: [...result.content, { type: "text", text: notice }],
+        };
       },
     },
   ];

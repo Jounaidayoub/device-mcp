@@ -60,8 +60,8 @@ Subagents own one workstream or package. They may inspect implementation details
 - `DeviceConnection`: `describe()` plus `call(input, signal?)`.
 - Core seam errors: device auth rejected, identity mismatch, offline, invalid wire, tool not found, tool execution.
 - Service errors such as not found, access denied, database, and MCP auth stay in the gateway application layer.
-- Wire messages: `hello`, `call`, `result`, `cancel`.
-- Host exposes `createDeviceHost` and `connectDevice`.
+- Wire messages: `hello`, `tools`, `call`, `result`, `cancel`. `tools` carries `{ tools, revision }` and replaces the connected device's tool snapshot with a monotonic revision.
+- Host exposes `createDeviceHost`, `startMcpSupervisor`, and `connectDevice`.
 - Gateway owns user auth, device records, owner checks, MCP, and routing.
 - Device token is separate from user session and scoped to the device WebSocket.
 

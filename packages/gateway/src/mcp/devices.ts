@@ -9,6 +9,8 @@ import type { Env } from "../env";
 
 interface ChannelStub {
   describe(): Promise<DeviceInfo | null>;
+  pendingCatalogChange(): Promise<{ revision: number } | null>;
+  acknowledgeCatalogChange(revision: number): Promise<void>;
   callTool(input: {
     id: string;
     name: string;
@@ -34,6 +36,10 @@ export interface Device {
   readonly platform: string;
   readonly online: boolean;
   readonly tools: readonly ToolDefinition[];
+  readonly catalogChange?: {
+    readonly revision: number;
+    acknowledge(): Promise<void>;
+  };
   call(
     name: string,
     args: JsonObject,
@@ -74,18 +80,31 @@ export async function loadUserDevices(
   const devices: Device[] = await Promise.all(
     rows.map(async (row) => {
       const stub = channels.getByName(row.id);
-      const info = await stub.describe().catch(() => null);
+      const [info, change] = await Promise.all([
+        stub.describe().catch(() => null),
+        stub.pendingCatalogChange().catch(() => null),
+      ]);
       const id = row.id;
       const name = info?.name ?? row.name;
       const platform = info?.platform ?? row.platform;
       const online = info !== null;
       const tools = info?.tools ?? [];
+      const catalogChange =
+        info !== null && change !== null
+          ? {
+              revision: change.revision,
+              acknowledge: async () => {
+                await stub.acknowledgeCatalogChange(change.revision);
+              },
+            }
+          : undefined;
       return {
         id,
         name,
         platform,
         online,
         tools,
+        ...(catalogChange ? { catalogChange } : {}),
         async call(toolName, args, signal) {
           if (!info) {
             throw new DeviceUnavailableError(`Device ${name} is offline.`);

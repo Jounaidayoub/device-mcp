@@ -7,6 +7,7 @@ import {
   isProtocolMessage,
   toCoreError,
 } from "@device-mcp/core";
+import type { DeviceInfo } from "@device-mcp/core";
 import type { DeviceHost } from "./host.js";
 
 export interface ConnectDeviceOptions {
@@ -59,6 +60,8 @@ export function connectDevice(
   let pingTimer: ReturnType<typeof setInterval> | null = null;
   let pongTimer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
+  let helloSent = false;
+  let revision = 0;
   const controllers = new Map<string, AbortController>();
 
   function clearHeartbeat(): void {
@@ -78,6 +81,29 @@ export function connectDevice(
     }
   }
 
+  function sendTools(info: DeviceInfo): void {
+    if (!socket || socket.readyState !== WebSocket.OPEN || !helloSent) return;
+    revision += 1;
+    try {
+      socket.send(
+        JSON.stringify({ type: "tools", tools: info.tools, revision }),
+      );
+    } catch {
+      socket.terminate();
+    }
+  }
+
+  let unsubscribeHost: (() => void) | null = host.subscribe((info) => {
+    sendTools(info);
+  });
+
+  function releaseHost(): void {
+    if (unsubscribeHost) {
+      unsubscribeHost();
+      unsubscribeHost = null;
+    }
+  }
+
   function abortCalls(): void {
     for (const controller of controllers.values()) {
       controller.abort();
@@ -94,6 +120,7 @@ export function connectDevice(
       timer = null;
     }
     abortCalls();
+    releaseHost();
     onFatal?.(error);
   }
 
@@ -146,6 +173,7 @@ export function connectDevice(
         return;
       case "hello":
       case "result":
+      case "tools":
         return;
     }
   }
@@ -162,6 +190,7 @@ export function connectDevice(
         return;
       }
       attempt = 0;
+      helloSent = true;
       send({ type: "hello", info: host.info });
       clearHeartbeat();
       pingTimer = setInterval(() => {
@@ -208,6 +237,7 @@ export function connectDevice(
     ws.on("close", (code, reason) => {
       if (socket === ws) {
         socket = null;
+        helloSent = false;
         clearHeartbeat();
       }
       abortCalls();
@@ -235,6 +265,7 @@ export function connectDevice(
   return {
     close(): void {
       closed = true;
+      releaseHost();
       clearHeartbeat();
       if (timer !== null) {
         clearTimeout(timer);

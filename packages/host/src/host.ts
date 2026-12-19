@@ -16,23 +16,34 @@ import type {
   ToolCallResult,
   ToolDefinition,
 } from "@device-mcp/core";
-import type { McpExecutor } from "./mcp.js";
+import type { McpCatalog, McpExecutor } from "./mcp.js";
+import { stableStringify } from "./stableJson.js";
 
 export interface DeviceHostOptions {
   id: string;
   name: string;
   cwd?: string;
   mcp?: McpExecutor[];
+  mcpCatalog?: McpCatalog;
   maxInlineOutputBytes?: number;
+  onToolCollision?(toolName: string, serverName: string): void;
 }
 
 export const DEFAULT_MAX_INLINE_OUTPUT_BYTES = 65_536;
 
+export type DeviceHostListener = (info: DeviceInfo) => void;
+
 export interface DeviceHost {
   readonly info: DeviceInfo;
   describe(): Promise<DeviceInfo>;
+  subscribe(listener: DeviceHostListener): () => void;
   execute(input: ToolCallInput, signal?: AbortSignal): Promise<ToolCallResult>;
   close?(): Promise<void> | void;
+}
+
+interface HostSnapshot {
+  readonly info: DeviceInfo;
+  readonly mcpByName: Map<string, McpExecutor>;
 }
 
 function toToolCallResult(result: AgentToolResult): ToolCallResult {
@@ -87,42 +98,95 @@ function spillLargeTextResult(
   };
 }
 
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
   const cwd = options.cwd ?? process.cwd();
   const maxInlineOutputBytes = options.maxInlineOutputBytes ?? DEFAULT_MAX_INLINE_OUTPUT_BYTES;
   const tools = createCodingTools(cwd);
   const byName = new Map(tools.map((tool) => [tool.name, tool] as const));
-  const definitions: ToolDefinition[] = tools.map((tool) => ({
+  const builtinDefinitions: ToolDefinition[] = tools.map((tool) => ({
     name: tool.name,
     description: tool.description,
     inputSchema: tool.parameters as JsonObject,
   }));
-  const mcpByName = new Map<string, McpExecutor>();
-  for (const executor of options.mcp ?? []) {
-    for (const definition of executor.tools) {
-      if (byName.has(definition.name) || mcpByName.has(definition.name)) {
-        continue;
+  const staticExecutors = options.mcp ?? [];
+  const listeners = new Set<DeviceHostListener>();
+
+  function buildSnapshot(executors: readonly McpExecutor[]): HostSnapshot {
+    const sorted = [...executors].sort((left, right) =>
+      compareText(left.name, right.name),
+    );
+    const mcpByName = new Map<string, McpExecutor>();
+    const definitions: ToolDefinition[] = [...builtinDefinitions];
+    for (const executor of sorted) {
+      for (const definition of executor.tools) {
+        if (byName.has(definition.name) || mcpByName.has(definition.name)) {
+          options.onToolCollision?.(definition.name, executor.name);
+          continue;
+        }
+        mcpByName.set(definition.name, executor);
+        definitions.push(definition);
       }
-      mcpByName.set(definition.name, executor);
-      definitions.push(definition);
+    }
+    return {
+      info: {
+        id: options.id,
+        name: options.name,
+        platform: process.platform,
+        tools: definitions,
+      },
+      mcpByName,
+    };
+  }
+
+  const catalog = options.mcpCatalog;
+  let current = buildSnapshot(catalog ? catalog.executors() : staticExecutors);
+  let unsubscribeCatalog: (() => void) | null = null;
+
+  function refreshSnapshot(): void {
+    const next = buildSnapshot(
+      catalog ? catalog.executors() : staticExecutors,
+    );
+    const sameTools =
+      stableStringify(next.info.tools) === stableStringify(current.info.tools);
+    if (sameTools) {
+      current = { info: current.info, mcpByName: next.mcpByName };
+      return;
+    }
+    current = next;
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener(current.info);
+      } catch {}
     }
   }
-  const info: DeviceInfo = {
-    id: options.id,
-    name: options.name,
-    platform: process.platform,
-    tools: definitions,
-  };
+
+  if (catalog) {
+    unsubscribeCatalog = catalog.subscribe(refreshSnapshot);
+  }
+
   return {
-    info,
+    get info(): DeviceInfo {
+      return current.info;
+    },
     async describe(): Promise<DeviceInfo> {
-      return info;
+      return current.info;
+    },
+    subscribe(listener: DeviceHostListener): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     async execute(
       input: ToolCallInput,
       signal?: AbortSignal,
     ): Promise<ToolCallResult> {
-      const proxied = mcpByName.get(input.name);
+      const snapshot = current;
+      const proxied = snapshot.mcpByName.get(input.name);
       if (proxied) {
         try {
           const res = await proxied.execute(input.name, input.arguments, signal);
@@ -143,9 +207,27 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       }
     },
     async close(): Promise<void> {
-      await Promise.all(
-        (options.mcp ?? []).map((executor) => executor.close().catch(() => {})),
+      if (unsubscribeCatalog) {
+        unsubscribeCatalog();
+        unsubscribeCatalog = null;
+      }
+      listeners.clear();
+      const closes: Array<Promise<void>> = [];
+      if (catalog) {
+        if (catalog.close) {
+          closes.push(Promise.resolve(catalog.close()).catch(() => {}));
+        } else {
+          closes.push(
+            ...catalog
+              .executors()
+              .map((executor) => executor.close().catch(() => {})),
+          );
+        }
+      }
+      closes.push(
+        ...staticExecutors.map((executor) => executor.close().catch(() => {})),
       );
+      await Promise.all(closes);
     },
   };
 }

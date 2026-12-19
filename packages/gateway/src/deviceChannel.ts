@@ -27,6 +27,43 @@ interface Pending {
 
 const DEFAULT_CALL_TIMEOUT_MS = 60_000;
 const DEFAULT_STALE_THRESHOLD_MS = 75_000;
+const DEVICE_INFO_KEY = "deviceInfo";
+const TOOLS_REVISION_KEY = "toolsRevision";
+const TOOLS_CHANGED_REVISION_KEY = "toolsChangedRevision";
+const TOOLS_CHANGED_AT_KEY = "toolsChangedAt";
+const TOOLS_ACK_REVISION_KEY = "toolsAcknowledgedRevision";
+const DEVICE_STATE_KEYS = [
+  DEVICE_INFO_KEY,
+  TOOLS_REVISION_KEY,
+  TOOLS_CHANGED_REVISION_KEY,
+  TOOLS_CHANGED_AT_KEY,
+  TOOLS_ACK_REVISION_KEY,
+];
+
+function sortValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortValue);
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      out[key] = sortValue(record[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function stableStringify(value: unknown): string {
+  return JSON.stringify(sortValue(value));
+}
+
+function closeReason(message: string): string {
+  const bytes = new TextEncoder().encode(message);
+  if (bytes.length <= 123) return message;
+  let end = 123;
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
+  return new TextDecoder().decode(bytes.subarray(0, end));
+}
 
 export interface SocketLike {
   readonly readyState: number;
@@ -83,7 +120,7 @@ export class DeviceChannel extends DurableObject<Env> {
 
   private async dropDevice() {
     this.failPending(new DeviceOfflineError(this.deviceId()));
-    await this.ctx.storage.delete("deviceInfo");
+    await this.ctx.storage.delete(DEVICE_STATE_KEYS);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -106,7 +143,7 @@ export class DeviceChannel extends DurableObject<Env> {
       connectionId: crypto.randomUUID(),
       acceptedAt,
     } satisfies Attachment);
-    await this.ctx.storage.delete("deviceInfo");
+    await this.ctx.storage.delete(DEVICE_STATE_KEYS);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -121,7 +158,10 @@ export class DeviceChannel extends DurableObject<Env> {
           : new TextDecoder().decode(message);
       parsed = parseProtocolMessage(JSON.parse(text));
     } catch (error) {
-      ws.close(1008, error instanceof Error ? error.message : "invalid wire");
+      ws.close(
+        1008,
+        closeReason(error instanceof Error ? error.message : "invalid wire"),
+      );
       return;
     }
     switch (parsed.type) {
@@ -133,11 +173,64 @@ export class DeviceChannel extends DurableObject<Env> {
         if (parsed.info.id !== expected) {
           ws.close(
             1008,
-            new DeviceIdentityMismatchError(expected, parsed.info.id).message,
+            closeReason(
+              new DeviceIdentityMismatchError(expected, parsed.info.id).message,
+            ),
           );
           return;
         }
-        await this.ctx.storage.put("deviceInfo", parsed.info);
+        await this.ctx.storage.put(DEVICE_INFO_KEY, parsed.info);
+        await this.ctx.storage.delete([
+          TOOLS_REVISION_KEY,
+          TOOLS_CHANGED_REVISION_KEY,
+          TOOLS_CHANGED_AT_KEY,
+          TOOLS_ACK_REVISION_KEY,
+        ]);
+        return;
+      }
+      case "tools": {
+        if (this.activeSocket() !== ws) {
+          ws.close(DEVICE_REPLACED_CLOSE_CODE, "replaced");
+          return;
+        }
+        if (!attachment || attachment.deviceId !== this.deviceId()) {
+          ws.close(
+            1008,
+            closeReason(
+              new DeviceIdentityMismatchError(
+                this.deviceId(),
+                attachment?.deviceId ?? "",
+              ).message,
+            ),
+          );
+          return;
+        }
+        const info = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
+        if (!info || info.id !== this.deviceId()) {
+          ws.close(
+            1008,
+            new InvalidWireError("unexpected tools before hello").message,
+          );
+          return;
+        }
+        const storedRevision = await this.ctx.storage.get<number>(
+          TOOLS_REVISION_KEY,
+        );
+        if (storedRevision !== undefined && parsed.revision <= storedRevision) {
+          return;
+        }
+        const changed =
+          stableStringify(info.tools) !== stableStringify(parsed.tools);
+        const updated: DeviceInfo = { ...info, tools: parsed.tools };
+        const batch: Record<string, unknown> = {
+          [DEVICE_INFO_KEY]: updated,
+          [TOOLS_REVISION_KEY]: parsed.revision,
+        };
+        if (changed) {
+          batch[TOOLS_CHANGED_REVISION_KEY] = parsed.revision;
+          batch[TOOLS_CHANGED_AT_KEY] = Date.now();
+        }
+        await this.ctx.storage.put(batch);
         return;
       }
       case "result": {
@@ -175,9 +268,31 @@ export class DeviceChannel extends DurableObject<Env> {
 
   async describe(): Promise<DeviceInfo | null> {
     if (!this.activeSocket()) return null;
-    const info = await this.ctx.storage.get<DeviceInfo>("deviceInfo");
+    const info = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
     if (!info || info.id !== this.deviceId()) return null;
     return info;
+  }
+
+  async pendingCatalogChange(): Promise<{ revision: number } | null> {
+    if (!this.activeSocket()) return null;
+    const info = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
+    if (!info || info.id !== this.deviceId()) return null;
+    const changedRevision = await this.ctx.storage.get<number>(
+      TOOLS_CHANGED_REVISION_KEY,
+    );
+    if (changedRevision === undefined) return null;
+    const acknowledged =
+      (await this.ctx.storage.get<number>(TOOLS_ACK_REVISION_KEY)) ?? -1;
+    if (changedRevision <= acknowledged) return null;
+    return { revision: changedRevision };
+  }
+
+  async acknowledgeCatalogChange(revision: number): Promise<void> {
+    if (!Number.isInteger(revision) || revision < 0) return;
+    const acknowledged =
+      (await this.ctx.storage.get<number>(TOOLS_ACK_REVISION_KEY)) ?? -1;
+    if (revision <= acknowledged) return;
+    await this.ctx.storage.put(TOOLS_ACK_REVISION_KEY, revision);
   }
 
   async callTool(
@@ -237,6 +352,6 @@ export class DeviceChannel extends DurableObject<Env> {
         ws.close(4001, "device revoked");
       } catch {}
     }
-    await this.ctx.storage.delete("deviceInfo");
+    await this.ctx.storage.delete(DEVICE_STATE_KEYS);
   }
 }
