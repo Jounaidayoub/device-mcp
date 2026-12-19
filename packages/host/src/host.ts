@@ -121,7 +121,7 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
   }));
   const mcpExecutors = options.mcp ?? [];
   const servers = mcpExecutors.map((executor) => {
-    const instructions = executor.instructions?.trim();
+    const instructions = executor.instructions?.trim() || undefined;
     const title = executor.title
       ? truncateWithEllipsis(
           sanitizeOneLine(executor.title),
@@ -199,7 +199,7 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
           name: executor.name,
           ...(title ? { title } : {}),
           ...(description ? { description } : {}),
-          hasInstructions: instructions !== undefined,
+          hasInstructions: Boolean(instructions),
           ...(instructions ? { summary } : {}),
         }),
       );

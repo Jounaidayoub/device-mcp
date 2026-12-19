@@ -379,7 +379,20 @@ describe("codemode gateway MCP integration", () => {
         if (args.server === "browse") {
           return { content: [{ type: "text", text: "browse full guide" }] };
         }
-        return { content: [{ type: "text", text: "- browse: Browse guide" }] };
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify([
+                {
+                  name: "browse",
+                  hasInstructions: true,
+                  summary: "Browse guide",
+                },
+              ]),
+            },
+          ],
+        };
       },
     };
 
@@ -413,7 +426,13 @@ describe("codemode gateway MCP integration", () => {
     expect(result.isError).toBeUndefined();
     expect(JSON.parse(result.content[0]!.text)).toEqual({
       foundPath: "tools.workstation.mcp_instructions",
-      list: "- browse: Browse guide",
+      list: JSON.stringify([
+        {
+          name: "browse",
+          hasInstructions: true,
+          summary: "Browse guide",
+        },
+      ]),
       full: "browse full guide",
     });
     expect(calls).toEqual([

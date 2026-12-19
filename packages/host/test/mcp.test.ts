@@ -348,6 +348,44 @@ describe("proxied MCP server instructions", () => {
     }
   });
 
+  it("treats whitespace-only instructions as no instructions across listing and read", async () => {
+    const executor: McpExecutor = {
+      name: "blank",
+      title: "Blank\nServer",
+      instructions: "   \n\t ",
+      tools: [
+        {
+          name: "blank_ping",
+          description: "Test tool",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+      async execute() {
+        return { content: [{ type: "text", text: "called:ping" }] };
+      },
+      async close() {},
+    };
+    const host = makeHost([executor]);
+    try {
+      const listed = await listInstructions(host);
+      assert.deepEqual(listed, [
+        {
+          name: "blank",
+          title: "Blank Server",
+          hasInstructions: false,
+        },
+      ]);
+      const result = await callInstructions(host, { server: "blank" });
+      assert.equal(result.isError ?? false, false);
+      assert.equal(
+        resultText(result),
+        'MCP server "blank" does not publish instructions.',
+      );
+    } finally {
+      await host.close?.();
+    }
+  });
+
   it("omits mcp_instructions when there are zero proxied MCP servers", () => {
     const host = makeHost([]);
     const names = host.info.tools.map((tool) => tool.name);
