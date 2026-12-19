@@ -99,10 +99,15 @@ describe("codemode gateway MCP integration", () => {
     expect(result.instructions).toContain("tools.list_devices()");
     expect(result.instructions).toContain("search(query)");
     expect(result.instructions).toContain("search({ namespace })");
-    expect(result.instructions).toContain("mcp_instructions({})");
-    expect(result.instructions).toContain("mcp_instructions({ server })");
+    expect(result.instructions).toContain(
+      "tools.<namespace>.mcp_instructions({})",
+    );
+    expect(result.instructions).toContain(
+      "tools.<namespace>.mcp_instructions({ server })",
+    );
     expect(result.instructions).toContain("truncated or spilled");
-    expect(result.instructions).toContain("Promise.allSettled");
+    expect(result.instructions).toContain("Prefer an explicit `return`");
+    expect(result.instructions).toContain("await Promise.allSettled(...)");
     expect(result.instructions).not.toContain("dynamic-device-name");
     expect(result.instructions).not.toContain("dynamic-device-id");
     expect(result.instructions).not.toContain("dynamic_tool");
@@ -113,12 +118,13 @@ describe("codemode gateway MCP integration", () => {
     const description = (
       response.result as { tools: Array<{ name: string; description: string }> }
     ).tools[0]!.description;
+    expect(CODE_MODE_USAGE_HINT.length).toBeLessThanOrEqual(250);
     expect(description).toContain(CODE_MODE_USAGE_HINT);
-    expect(description).toContain("How to use:");
+    expect(description).toContain("Usage:");
     expect(description).toContain("tools.list_devices()");
     expect(description).toContain("search({ namespace })");
     expect(description).toContain("partial");
-    expect(description).toContain("mcp_instructions");
+    expect(description).toContain("tools.<namespace>.mcp_instructions({})");
     expect(description).toContain(
       "Run JavaScript in a confined Code Mode runtime",
     );
