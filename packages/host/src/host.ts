@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createCodingTools } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/index.js";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
@@ -20,7 +23,10 @@ export interface DeviceHostOptions {
   name: string;
   cwd?: string;
   mcp?: McpExecutor[];
+  maxInlineOutputBytes?: number;
 }
+
+export const DEFAULT_MAX_INLINE_OUTPUT_BYTES = 65_536;
 
 export interface DeviceHost {
   readonly info: DeviceInfo;
@@ -47,8 +53,47 @@ function toToolCallResult(result: AgentToolResult): ToolCallResult {
   };
 }
 
+
+function spillLargeTextResult(
+  result: ToolCallResult,
+  maxBytes: number,
+  callId: string,
+  deviceName: string,
+): ToolCallResult {
+  const textBlocks = result.content.filter(
+    (item): item is Extract<ToolCallContent, { type: "text" }> =>
+      item.type === "text",
+  );
+  if (textBlocks.length === 0) return result;
+  const fullText = textBlocks.map((item) => item.text).join("
+");
+  const totalBytes = Buffer.byteLength(fullText, "utf8");
+  if (totalBytes <= maxBytes) return result;
+  const preview = Buffer.from(fullText, "utf8").subarray(0, maxBytes).toString("utf8");
+  const safeId = callId.replace(/[^a-zA-Z0-9_-]/g, "_") || "output";
+  let footer = `
+
+[Output truncated: ${totalBytes} bytes total (showing first ${maxBytes} bytes).`;
+  try {
+    const dir = path.join(os.tmpdir(), "device-mcp-output");
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const filePath = path.join(dir, `${safeId}.txt`);
+    fs.writeFileSync(filePath, fullText, { encoding: "utf8", mode: 0o600 });
+    footer += ` Full output saved to ${filePath} on ${deviceName}. Read or slice that file to inspect more.]`;
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    footer += ` Full output could not be saved: ${reason}.]`;
+  }
+  const nonText = result.content.filter((item) => item.type !== "text");
+  return {
+    ...result,
+    content: [{ type: "text", text: preview + footer }, ...nonText],
+  };
+}
+
 export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
   const cwd = options.cwd ?? process.cwd();
+  const maxInlineOutputBytes = options.maxInlineOutputBytes ?? DEFAULT_MAX_INLINE_OUTPUT_BYTES;
   const tools = createCodingTools(cwd);
   const byName = new Map(tools.map((tool) => [tool.name, tool] as const));
   const definitions: ToolDefinition[] = tools.map((tool) => ({
@@ -84,7 +129,8 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       const proxied = mcpByName.get(input.name);
       if (proxied) {
         try {
-          return await proxied.execute(input.name, input.arguments, signal);
+          const res = await proxied.execute(input.name, input.arguments, signal);
+          return spillLargeTextResult(res, maxInlineOutputBytes, input.id, options.name);
         } catch (error) {
           throw new ToolExecutionError(input.id, input.name, error);
         }
@@ -95,7 +141,7 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       }
       try {
         const result = await tool.execute(input.id, input.arguments, signal);
-        return toToolCallResult(result);
+        return spillLargeTextResult(toToolCallResult(result), maxInlineOutputBytes, input.id, options.name);
       } catch (error) {
         throw new ToolExecutionError(input.id, input.name, error);
       }

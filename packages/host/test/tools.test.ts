@@ -134,4 +134,25 @@ describe("Pi tools in a real temp dir", () => {
     assert.equal(failed.isError, true);
     assert.match(resultText(failed), /code 7/);
   });
+
+  it("spills oversized text output to a temp file and returns a preview", async () => {
+    const limited = createDeviceHost({
+      id: crypto.randomUUID(),
+      name: "limited-host",
+      cwd,
+      maxInlineOutputBytes: 120,
+    });
+    const big = "A".repeat(500);
+    const res = await limited.execute(
+      { id: "big-call-1", name: "bash", arguments: { command: `printf '${big}'` } },
+      undefined,
+    );
+    const text = resultText(res);
+    assert.match(text, /Output truncated: 500 bytes total/);
+    assert.match(text, /limited-host/);
+    const match = text.match(/Full output saved to (\S+) on limited-host/);
+    assert.ok(match?.[1], `expected saved path in: ${text}`);
+    assert.equal(fs.readFileSync(match[1], "utf8"), big);
+    fs.rmSync(match[1], { force: true });
+  });
 });
