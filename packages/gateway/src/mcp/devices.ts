@@ -5,15 +5,18 @@ import type {
   ToolDefinition,
 } from "@device-mcp/core";
 import { listActiveDevices } from "../devices";
-import type { Env } from "../env";
+import { readGatewayConfig, type Env } from "../env";
 
 interface ChannelStub {
   describe(): Promise<DeviceInfo | null>;
-  callTool(input: {
-    id: string;
-    name: string;
-    arguments: JsonObject;
-  }): Promise<ToolCallResult>;
+  callTool(
+    input: {
+      id: string;
+      name: string;
+      arguments: JsonObject;
+    },
+    timeoutMs?: number,
+  ): Promise<ToolCallResult>;
   cancelCall(id: string): Promise<void>;
 }
 
@@ -46,6 +49,10 @@ export interface UserDevices {
   resolve(identifier: string): Device;
 }
 
+export interface LoadUserDevicesOptions {
+  callTimeoutMs?: number;
+}
+
 export function resolveDevice(
   devices: readonly Device[],
   identifier: string,
@@ -68,9 +75,12 @@ export function resolveDevice(
 export async function loadUserDevices(
   env: Env,
   userId: string,
+  options: LoadUserDevicesOptions = {},
 ): Promise<UserDevices> {
   const rows = userId ? await listActiveDevices(env, userId) : [];
   const channels = env.DEVICE_CHANNEL as unknown as ChannelNamespace;
+  const callTimeoutMs =
+    options.callTimeoutMs ?? readGatewayConfig(env).deviceCallTimeoutMs;
   const devices: Device[] = await Promise.all(
     rows.map(async (row) => {
       const stub = channels.getByName(row.id);
@@ -109,11 +119,14 @@ export async function loadUserDevices(
           });
           try {
             return await Promise.race([
-              stub.callTool({
-                id: callId,
-                name: toolName,
-                arguments: args,
-              }),
+              stub.callTool(
+                {
+                  id: callId,
+                  name: toolName,
+                  arguments: args,
+                },
+                callTimeoutMs,
+              ),
               aborted,
             ]);
           } finally {

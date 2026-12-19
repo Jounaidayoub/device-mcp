@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import { DeviceAuthRejectedError } from "@device-mcp/core";
 import { createDeviceHost, connectDevice, startMcpServers } from "@device-mcp/host";
 import { pollForSessionToken, requestDeviceCode, signOut } from "./auth.js";
-import { clearDeviceCredential, credentialPath, readCredential, readMcpServers, resolveGatewayUrl, saveCredential } from "./config.js";
+import { clearDeviceCredential, credentialPath, deviceRuntimeConfigFromEnv, readCredential, readMcpServers, resolveGatewayUrl, saveCredential } from "./config.js";
 import { registerDevice, revokeSelf } from "./register.js";
 
 const DEFAULT_CLIENT_ID = "device-mcp-cli";
@@ -42,6 +42,7 @@ async function closeHost(
 }
 
 async function run(gatewayUrl: string, name?: string): Promise<void> {
+  const runtime = deviceRuntimeConfigFromEnv();
   let cred = await readCredential();
   if (!cred?.deviceToken || cred.gatewayUrl !== gatewayUrl) {
     const sessionToken = await deviceCodeAuth(gatewayUrl, DEFAULT_CLIENT_ID);
@@ -62,7 +63,14 @@ async function run(gatewayUrl: string, name?: string): Promise<void> {
     onError: (name, error) => console.error(`mcp server ${name} skipped: ${error instanceof Error ? error.message : String(error)}`),
   });
   for (const executor of mcp) console.log(`mcp ${executor.name}: ${executor.tools.length} tools`);
-  const host = createDeviceHost({ id: deviceId, name: deviceName, mcp });
+  const host = createDeviceHost({
+    id: deviceId,
+    name: deviceName,
+    cwd: runtime.cwd,
+    mcp,
+    maxInlineOutputBytes: runtime.maxInlineOutputBytes,
+    ...(runtime.spillDir !== undefined ? { spillDir: runtime.spillDir } : {}),
+  });
   let resolveFatal: (error: Error) => void = () => {};
   const fatal = new Promise<Error>((resolve) => { resolveFatal = resolve; });
   const handle = connectDevice({
@@ -72,6 +80,8 @@ async function run(gatewayUrl: string, name?: string): Promise<void> {
     host,
     onFatal: (error) => resolveFatal(error),
     onOpen: () => console.log(`connected as ${deviceId}, ctrl-c to exit`),
+    pingIntervalMs: runtime.pingIntervalMs,
+    pongTimeoutMs: runtime.pongTimeoutMs,
   });
   const interrupted = new Promise<"interrupted">((resolve) => {
     process.once("SIGINT", () => resolve("interrupted"));

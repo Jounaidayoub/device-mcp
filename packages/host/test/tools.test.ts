@@ -155,4 +155,52 @@ describe("Pi tools in a real temp dir", () => {
     assert.equal(fs.readFileSync(match[1], "utf8"), big);
     fs.rmSync(match[1], { force: true });
   });
+
+  it("spills into a configured spillDir and validates host options", async () => {
+    const spillDir = fs.mkdtempSync(path.join(os.tmpdir(), "device-mcp-spill-"));
+    try {
+      const limited = createDeviceHost({
+        id: crypto.randomUUID(),
+        name: "spill-host",
+        cwd,
+        maxInlineOutputBytes: 80,
+        spillDir,
+      });
+      const big = "B".repeat(400);
+      const res = await limited.execute(
+        {
+          id: "spill-call-1",
+          name: "bash",
+          arguments: { command: `printf '${big}'` },
+        },
+        undefined,
+      );
+      const text = resultText(res);
+      assert.match(text, /Output truncated: 400 bytes total/);
+      const match = text.match(/Full output saved to (\S+) on spill-host/);
+      assert.ok(match?.[1], `expected saved path in: ${text}`);
+      assert.equal(path.dirname(match[1]), spillDir);
+      assert.equal(fs.readFileSync(match[1], "utf8"), big);
+      fs.rmSync(match[1], { force: true });
+    } finally {
+      fs.rmSync(spillDir, { recursive: true, force: true });
+    }
+
+    assert.throws(() =>
+      createDeviceHost({
+        id: crypto.randomUUID(),
+        name: "invalid-host",
+        cwd,
+        maxInlineOutputBytes: 0,
+      }),
+    );
+    assert.throws(() =>
+      createDeviceHost({
+        id: crypto.randomUUID(),
+        name: "invalid-host",
+        cwd,
+        spillDir: "   ",
+      }),
+    );
+  });
 });

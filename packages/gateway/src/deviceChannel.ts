@@ -12,7 +12,11 @@ import type {
   ToolCallInput,
   ToolCallResult,
 } from "@device-mcp/core";
-import type { Env } from "./env";
+import {
+  DEFAULT_SOCKET_STALE_THRESHOLD_MS,
+  readGatewayConfig,
+  type Env,
+} from "./env";
 
 interface Attachment {
   deviceId: string;
@@ -25,8 +29,7 @@ interface Pending {
   reject: (error: Error) => void;
 }
 
-const DEFAULT_CALL_TIMEOUT_MS = 60_000;
-const DEFAULT_STALE_THRESHOLD_MS = 75_000;
+const DEFAULT_STALE_THRESHOLD_MS = DEFAULT_SOCKET_STALE_THRESHOLD_MS;
 
 export interface SocketLike {
   readonly readyState: number;
@@ -71,8 +74,12 @@ export class DeviceChannel extends DurableObject<Env> {
   }
 
   private activeSocket() {
-    return selectActiveSocket(this.ctx.getWebSockets(), (ws) =>
-      this.ctx.getWebSocketAutoResponseTimestamp(ws),
+    const config = readGatewayConfig(this.env);
+    return selectActiveSocket(
+      this.ctx.getWebSockets(),
+      (ws) => this.ctx.getWebSocketAutoResponseTimestamp(ws),
+      Date.now(),
+      config.socketStaleThresholdMs,
     );
   }
 
@@ -182,8 +189,10 @@ export class DeviceChannel extends DurableObject<Env> {
 
   async callTool(
     input: ToolCallInput,
-    timeoutMs = DEFAULT_CALL_TIMEOUT_MS,
+    timeoutMs?: number,
   ): Promise<ToolCallResult> {
+    const effectiveTimeoutMs =
+      timeoutMs ?? readGatewayConfig(this.env).deviceCallTimeoutMs;
     const ws = this.activeSocket();
     if (!ws) {
       throw new DeviceOfflineError(this.deviceId());
@@ -197,11 +206,11 @@ export class DeviceChannel extends DurableObject<Env> {
             new ToolExecutionError(
               input.id,
               input.name,
-              new Error(`tool call timed out after ${timeoutMs}ms`),
+              new Error(`tool call timed out after ${effectiveTimeoutMs}ms`),
             ),
           );
         }
-      }, timeoutMs);
+      }, effectiveTimeoutMs);
     });
     try {
       try {
