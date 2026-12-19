@@ -369,7 +369,7 @@ describe("codemode gateway MCP integration", () => {
       tools: [
         makeTool(
           "mcp_instructions",
-          "Read usage instructions/guides published by this device's local MCP servers",
+          "Local MCP server guides on this device (browse). Call {} to list servers, {server} to read instructions.",
           { server: { type: "string" } },
         ),
         ...manyTools,
@@ -389,7 +389,7 @@ describe("codemode gateway MCP integration", () => {
     ).tools[0]!.description;
     expect(description).toContain("The catalog is partial.");
     expect(description).toContain("tools.workstation.mcp_instructions(");
-    expect(description).toContain("Read usage instructions/guides");
+    expect(description).toContain("Local MCP server guides on this device");
 
     const callResp = await mcpJsonRpc(makeUserDevices([dev]), "tools/call", {
       name: "codemode",

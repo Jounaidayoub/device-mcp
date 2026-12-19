@@ -1,9 +1,17 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { ToolNotFoundError, type JsonObject } from "@device-mcp/core";
+import type { JsonObject } from "@device-mcp/core";
 import { createDeviceHost, startMcpServers } from "../dist/index.js";
 import type { DeviceHost, McpExecutor } from "../dist/index.js";
+
+interface ListedServer {
+  name: string;
+  title?: string;
+  description?: string;
+  hasInstructions: boolean;
+  summary?: string;
+}
 
 function serverScript(options: {
   instructions?: string;
@@ -123,6 +131,12 @@ async function callInstructions(host: DeviceHost, args: JsonObject) {
   });
 }
 
+async function listInstructions(host: DeviceHost): Promise<ListedServer[]> {
+  const result = await callInstructions(host, {});
+  assert.equal(result.isError ?? false, false);
+  return JSON.parse(resultText(result)) as ListedServer[];
+}
+
 describe("proxied MCP server instructions", () => {
   it("captures instructions and exposes listing and full read through mcp_instructions", async () => {
     const executor = await startServer("browse", {
@@ -135,8 +149,10 @@ describe("proxied MCP server instructions", () => {
         (tool) => tool.name === "mcp_instructions",
       );
       assert.ok(definition);
-      assert.match(definition.description, /local MCP servers/);
-      assert.match(definition.description, /\{server\}/);
+      assert.equal(
+        definition.description,
+        "Local MCP server guides on this device (browse). Call {} to list servers, {server} to read instructions.",
+      );
       assert.equal(
         (definition.inputSchema as { properties?: Record<string, unknown> })
           .properties?.server !== undefined,
@@ -146,12 +162,15 @@ describe("proxied MCP server instructions", () => {
         host.info.tools.some((tool) => tool.name === "browse_ping"),
       );
 
-      const listed = await callInstructions(host, {});
-      assert.equal(listed.isError ?? false, false);
-      assert.equal(
-        resultText(listed),
-        "- browse (Browser Guide): First line guide.",
-      );
+      const listed = await listInstructions(host);
+      assert.deepEqual(listed, [
+        {
+          name: "browse",
+          title: "Browser Guide",
+          hasInstructions: true,
+          summary: "First line guide.",
+        },
+      ]);
 
       const full = await callInstructions(host, { server: "browse" });
       assert.equal(full.isError ?? false, false);
@@ -207,37 +226,85 @@ describe("proxied MCP server instructions", () => {
     });
     const host = makeHost([executor]);
     try {
-      const result = await callInstructions(host, {});
-      assert.equal(
-        resultText(result),
-        `- browse: ${"a".repeat(156)}😀...`,
-      );
+      const listed = await listInstructions(host);
+      assert.deepEqual(listed, [
+        {
+          name: "browse",
+          hasInstructions: true,
+          summary: `${"a".repeat(156)}😀...`,
+        },
+      ]);
     } finally {
       await host.close?.();
     }
   });
 
-  it("lists multiple servers with sanitized, capped metadata and description fallback", async () => {
+  it("lists multiple servers with sanitized, capped metadata", async () => {
     const browse = await startServer("browse", {
       title: "Browser\nGuide",
       instructions: "Browse first line.\nBrowse second line.",
     });
     const docs = await startServer("docs", {
-      description: `Docs\r${"d".repeat(100)}`,
+      description: `Docs\r${"d".repeat(200)}`,
       instructions: "Docs first line\rDocs second line",
     });
     const host = makeHost([browse, docs]);
     try {
-      const result = await callInstructions(host, {});
-      assert.equal(
-        resultText(result),
-        [
-          "- browse (Browser Guide): Browse first line.",
-          `- docs (Docs ${"d".repeat(72)}...): Docs first line`,
-        ].join("\n"),
-      );
+      const listed = await listInstructions(host);
+      assert.deepEqual(listed, [
+        {
+          name: "browse",
+          title: "Browser Guide",
+          hasInstructions: true,
+          summary: "Browse first line.",
+        },
+        {
+          name: "docs",
+          description: `Docs ${"d".repeat(152)}...`,
+          hasInstructions: true,
+          summary: "Docs first line",
+        },
+      ]);
       const docsFull = await callInstructions(host, { server: "docs" });
       assert.equal(resultText(docsFull), "Docs first line\rDocs second line");
+    } finally {
+      await host.close?.();
+    }
+  });
+
+  it("lists proxied server names in the tool description with capping", async () => {
+    const names = [
+      "alpha",
+      "beta",
+      "gamma",
+      "delta",
+      "epsilon",
+      "zeta",
+      "eta",
+      "theta",
+    ];
+    const executors = await Promise.all(
+      names.map((name) => startServer(name, {})),
+    );
+    const host = makeHost(executors);
+    try {
+      const definition = host.info.tools.find(
+        (tool) => tool.name === "mcp_instructions",
+      );
+      assert.ok(definition);
+      assert.equal(
+        definition.description,
+        "Local MCP server guides on this device (alpha, beta, gamma, delta, epsilon, zeta, +2 more). Call {} to list servers, {server} to read instructions.",
+      );
+      const listed = await listInstructions(host);
+      assert.deepEqual(
+        listed.map((item) => item.name),
+        names,
+      );
+      assert.equal(
+        listed.every((item) => item.hasInstructions === false),
+        true,
+      );
     } finally {
       await host.close?.();
     }
@@ -259,16 +326,32 @@ describe("proxied MCP server instructions", () => {
     }
   });
 
-  it("omits mcp_instructions when no proxied server publishes instructions", async () => {
+  it("exposes mcp_instructions when a proxied server publishes no instructions", async () => {
     const executor = await startServer("browse", {});
     const host = makeHost([executor]);
     try {
       const names = host.info.tools.map((tool) => tool.name);
-      assert.equal(names.includes("mcp_instructions"), false);
+      assert.equal(names.includes("mcp_instructions"), true);
       assert.equal(names.includes("browse_ping"), true);
+
+      const listed = await listInstructions(host);
+      assert.deepEqual(listed, [{ name: "browse", hasInstructions: false }]);
+
+      const result = await callInstructions(host, { server: "browse" });
+      assert.equal(result.isError ?? false, false);
+      assert.equal(
+        resultText(result),
+        'MCP server "browse" does not publish instructions.',
+      );
     } finally {
       await host.close?.();
     }
+  });
+
+  it("omits mcp_instructions when there are zero proxied MCP servers", () => {
+    const host = makeHost([]);
+    const names = host.info.tools.map((tool) => tool.name);
+    assert.deepEqual([...names].sort(), ["bash", "edit", "read", "write"]);
   });
 
   it("reserves mcp_instructions from proxied tools even when no instructions are published", async () => {
@@ -277,15 +360,12 @@ describe("proxied MCP server instructions", () => {
     });
     const host = makeHost([executor]);
     try {
-      const names = host.info.tools.map((tool) => tool.name);
-      assert.deepEqual([...names].sort(), ["bash", "edit", "read", "write"]);
-      await assert.rejects(
-        () => callInstructions(host, {}),
-        (error: unknown) => {
-          assert.ok(error instanceof ToolNotFoundError);
-          return true;
-        },
+      const matching = host.info.tools.filter(
+        (tool) => tool.name === "mcp_instructions",
       );
+      assert.equal(matching.length, 1);
+      const listed = await listInstructions(host);
+      assert.deepEqual(listed, [{ name: "mcp", hasInstructions: false }]);
     } finally {
       await host.close?.();
     }
@@ -302,8 +382,10 @@ describe("proxied MCP server instructions", () => {
         (tool) => tool.name === "mcp_instructions",
       );
       assert.equal(matching.length, 1);
-      const result = await callInstructions(host, {});
-      assert.equal(resultText(result), "- mcp: Guide body.");
+      const listed = await listInstructions(host);
+      assert.deepEqual(listed, [
+        { name: "mcp", hasInstructions: true, summary: "Guide body." },
+      ]);
       const full = await callInstructions(host, { server: "mcp" });
       assert.equal(resultText(full), "Guide body.");
     } finally {
