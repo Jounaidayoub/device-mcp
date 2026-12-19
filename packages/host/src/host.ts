@@ -31,6 +31,21 @@ export const DEFAULT_MAX_INLINE_OUTPUT_BYTES = 65_536;
 const MCP_INSTRUCTIONS_TOOL = "mcp_instructions";
 const MCP_INSTRUCTIONS_MAX_CHARS = 4_000;
 const MCP_INSTRUCTIONS_SUMMARY_MAX_CHARS = 160;
+const MCP_INSTRUCTIONS_TITLE_MAX_CHARS = 80;
+
+function truncateWithEllipsis(text: string, maxChars: number): string {
+  const chars = Array.from(text);
+  if (chars.length <= maxChars) return text;
+  return `${chars.slice(0, Math.max(0, maxChars - 3)).join("")}...`;
+}
+
+function sanitizeOneLine(text: string): string {
+  return text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function firstLine(text: string): string {
+  return sanitizeOneLine(text.split(/[\r\n]/, 1)[0] ?? "");
+}
 
 export interface DeviceHost {
   readonly info: DeviceInfo;
@@ -123,9 +138,7 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       },
     });
   }
-  const reserved = new Set(
-    guides.length > 0 ? [MCP_INSTRUCTIONS_TOOL] : [],
-  );
+  const reserved = new Set([MCP_INSTRUCTIONS_TOOL]);
   const mcpByName = new Map<string, McpExecutor>();
   for (const executor of mcpExecutors) {
     for (const definition of executor.tools) {
@@ -151,14 +164,17 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
     const requested = serverArg?.trim();
     if (!requested) {
       const lines = guides.map(({ executor, instructions }) => {
-        const label = executor.title
-          ? `${executor.name} (${executor.title})`
-          : executor.name;
-        const firstLine = instructions.split(/\r?\n/, 1)[0]?.trim() ?? "";
-        const summary =
-          firstLine.length > MCP_INSTRUCTIONS_SUMMARY_MAX_CHARS
-            ? `${firstLine.slice(0, MCP_INSTRUCTIONS_SUMMARY_MAX_CHARS - 3)}...`
-            : firstLine;
+        const title = executor.title
+          ? truncateWithEllipsis(
+              sanitizeOneLine(executor.title),
+              MCP_INSTRUCTIONS_TITLE_MAX_CHARS,
+            )
+          : "";
+        const label = title ? `${executor.name} (${title})` : executor.name;
+        const summary = truncateWithEllipsis(
+          firstLine(instructions),
+          MCP_INSTRUCTIONS_SUMMARY_MAX_CHARS,
+        );
         return summary ? `- ${label}: ${summary}` : `- ${label}`;
       });
       return { content: [{ type: "text", text: lines.join("\n") }] };
@@ -176,9 +192,10 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
         isError: true,
       };
     }
+    const chars = Array.from(guide.instructions);
     const text =
-      guide.instructions.length > MCP_INSTRUCTIONS_MAX_CHARS
-        ? `${guide.instructions.slice(0, MCP_INSTRUCTIONS_MAX_CHARS)}\n\n[Instructions truncated: showing first ${MCP_INSTRUCTIONS_MAX_CHARS} of ${guide.instructions.length} characters.]`
+      chars.length > MCP_INSTRUCTIONS_MAX_CHARS
+        ? `${chars.slice(0, MCP_INSTRUCTIONS_MAX_CHARS).join("")}\n\n[Instructions truncated: showing first ${MCP_INSTRUCTIONS_MAX_CHARS} of ${chars.length} characters.]`
         : guide.instructions;
     return { content: [{ type: "text", text }] };
   };

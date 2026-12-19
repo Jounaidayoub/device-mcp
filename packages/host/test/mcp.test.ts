@@ -1,18 +1,22 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import type { JsonObject } from "@device-mcp/core";
+import { ToolNotFoundError, type JsonObject } from "@device-mcp/core";
 import { createDeviceHost, startMcpServers } from "../dist/index.js";
 import type { DeviceHost, McpExecutor } from "../dist/index.js";
 
 function serverScript(options: {
   instructions?: string;
   title?: string;
+  description?: string;
   toolName?: string;
 }): string {
-  const title = options.title
-    ? `title: ${JSON.stringify(options.title)},`
-    : "";
+  const metadata = [
+    options.title ? `title: ${JSON.stringify(options.title)},` : "",
+    options.description
+      ? `description: ${JSON.stringify(options.description)},`
+      : "",
+  ].join("");
   const instructions =
     options.instructions !== undefined
       ? `instructions: ${JSON.stringify(options.instructions)},`
@@ -35,7 +39,7 @@ rl.on("line", (line) => {
         serverInfo: {
           name: "fixture-mcp",
           version: "1.0.0",
-          ${title}
+          ${metadata}
         },
         ${instructions}
       }
@@ -74,6 +78,7 @@ async function startServer(
   options: {
     instructions?: string;
     title?: string;
+    description?: string;
     toolName?: string;
   },
 ): Promise<McpExecutor> {
@@ -177,6 +182,67 @@ describe("proxied MCP server instructions", () => {
     }
   });
 
+  it("truncates by Unicode code points without splitting surrogate pairs", async () => {
+    const prefix = "a".repeat(3_999);
+    const instructions = `${prefix}😀${"b".repeat(100)}`;
+    const executor = await startServer("browse", { instructions });
+    const host = makeHost([executor]);
+    try {
+      const result = await callInstructions(host, { server: "browse" });
+      const text = resultText(result);
+      assert.equal(result.isError ?? false, false);
+      const [truncated] = text.split("\n\n[Instructions truncated:");
+      assert.equal(truncated, `${prefix}😀`);
+      assert.equal(Array.from(truncated ?? "").length, 4_000);
+      assert.match(text, /showing first 4000 of 4100 characters\./);
+    } finally {
+      await host.close?.();
+    }
+  });
+
+  it("truncates one-line summaries by Unicode code points", async () => {
+    const first = `${"a".repeat(156)}😀${"z".repeat(10)}`;
+    const executor = await startServer("browse", {
+      instructions: `${first}\nSecond line.`,
+    });
+    const host = makeHost([executor]);
+    try {
+      const result = await callInstructions(host, {});
+      assert.equal(
+        resultText(result),
+        `- browse: ${"a".repeat(156)}😀...`,
+      );
+    } finally {
+      await host.close?.();
+    }
+  });
+
+  it("lists multiple servers with sanitized, capped metadata and description fallback", async () => {
+    const browse = await startServer("browse", {
+      title: "Browser\nGuide",
+      instructions: "Browse first line.\nBrowse second line.",
+    });
+    const docs = await startServer("docs", {
+      description: `Docs\r${"d".repeat(100)}`,
+      instructions: "Docs first line\rDocs second line",
+    });
+    const host = makeHost([browse, docs]);
+    try {
+      const result = await callInstructions(host, {});
+      assert.equal(
+        resultText(result),
+        [
+          "- browse (Browser Guide): Browse first line.",
+          `- docs (Docs ${"d".repeat(72)}...): Docs first line`,
+        ].join("\n"),
+      );
+      const docsFull = await callInstructions(host, { server: "docs" });
+      assert.equal(resultText(docsFull), "Docs first line\rDocs second line");
+    } finally {
+      await host.close?.();
+    }
+  });
+
   it("returns a clear error with known server names for unknown server", async () => {
     const executor = await startServer("browse", {
       instructions: "Browse guide.",
@@ -200,6 +266,26 @@ describe("proxied MCP server instructions", () => {
       const names = host.info.tools.map((tool) => tool.name);
       assert.equal(names.includes("mcp_instructions"), false);
       assert.equal(names.includes("browse_ping"), true);
+    } finally {
+      await host.close?.();
+    }
+  });
+
+  it("reserves mcp_instructions from proxied tools even when no instructions are published", async () => {
+    const executor = await startServer("mcp", {
+      toolName: "instructions",
+    });
+    const host = makeHost([executor]);
+    try {
+      const names = host.info.tools.map((tool) => tool.name);
+      assert.deepEqual([...names].sort(), ["bash", "edit", "read", "write"]);
+      await assert.rejects(
+        () => callInstructions(host, {}),
+        (error: unknown) => {
+          assert.ok(error instanceof ToolNotFoundError);
+          return true;
+        },
+      );
     } finally {
       await host.close?.();
     }
