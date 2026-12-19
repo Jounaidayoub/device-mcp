@@ -28,6 +28,10 @@ export interface DeviceHostOptions {
 
 export const DEFAULT_MAX_INLINE_OUTPUT_BYTES = 65_536;
 
+const MCP_INSTRUCTIONS_TOOL = "mcp_instructions";
+const MCP_INSTRUCTIONS_MAX_CHARS = 4_000;
+const MCP_INSTRUCTIONS_SUMMARY_MAX_CHARS = 160;
+
 export interface DeviceHost {
   readonly info: DeviceInfo;
   describe(): Promise<DeviceInfo>;
@@ -97,16 +101,87 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
     description: tool.description,
     inputSchema: tool.parameters as JsonObject,
   }));
+  const mcpExecutors = options.mcp ?? [];
+  const guides = mcpExecutors.flatMap((executor) => {
+    const instructions = executor.instructions?.trim();
+    return instructions ? [{ executor, instructions }] : [];
+  });
+  if (guides.length > 0) {
+    definitions.push({
+      name: MCP_INSTRUCTIONS_TOOL,
+      description:
+        "Read usage instructions/guides published by this device's local MCP servers. Call with {} to list servers, or {server} to read full instructions before using that server's tools.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          server: {
+            type: "string",
+            description:
+              "Local MCP server name to read instructions for. Omit to list servers that publish instructions.",
+          },
+        },
+      },
+    });
+  }
+  const reserved = new Set(
+    guides.length > 0 ? [MCP_INSTRUCTIONS_TOOL] : [],
+  );
   const mcpByName = new Map<string, McpExecutor>();
-  for (const executor of options.mcp ?? []) {
+  for (const executor of mcpExecutors) {
     for (const definition of executor.tools) {
-      if (byName.has(definition.name) || mcpByName.has(definition.name)) {
+      if (
+        byName.has(definition.name) ||
+        mcpByName.has(definition.name) ||
+        reserved.has(definition.name)
+      ) {
         continue;
       }
       mcpByName.set(definition.name, executor);
       definitions.push(definition);
     }
   }
+  const readInstructions = (args: JsonObject): ToolCallResult => {
+    const serverArg = args.server;
+    if (serverArg !== undefined && typeof serverArg !== "string") {
+      return {
+        content: [{ type: "text", text: "Expected server to be a string." }],
+        isError: true,
+      };
+    }
+    const requested = serverArg?.trim();
+    if (!requested) {
+      const lines = guides.map(({ executor, instructions }) => {
+        const label = executor.title
+          ? `${executor.name} (${executor.title})`
+          : executor.name;
+        const firstLine = instructions.split(/\r?\n/, 1)[0]?.trim() ?? "";
+        const summary =
+          firstLine.length > MCP_INSTRUCTIONS_SUMMARY_MAX_CHARS
+            ? `${firstLine.slice(0, MCP_INSTRUCTIONS_SUMMARY_MAX_CHARS - 3)}...`
+            : firstLine;
+        return summary ? `- ${label}: ${summary}` : `- ${label}`;
+      });
+      return { content: [{ type: "text", text: lines.join("\n") }] };
+    }
+    const guide = guides.find(({ executor }) => executor.name === requested);
+    if (!guide) {
+      const names = guides.map(({ executor }) => executor.name).join(", ");
+      return {
+        content: [
+          {
+            type: "text",
+            text: `Unknown MCP server "${requested}". Known servers: ${names}.`,
+          },
+        ],
+        isError: true,
+      };
+    }
+    const text =
+      guide.instructions.length > MCP_INSTRUCTIONS_MAX_CHARS
+        ? `${guide.instructions.slice(0, MCP_INSTRUCTIONS_MAX_CHARS)}\n\n[Instructions truncated: showing first ${MCP_INSTRUCTIONS_MAX_CHARS} of ${guide.instructions.length} characters.]`
+        : guide.instructions;
+    return { content: [{ type: "text", text }] };
+  };
   const info: DeviceInfo = {
     id: options.id,
     name: options.name,
@@ -122,6 +197,9 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       input: ToolCallInput,
       signal?: AbortSignal,
     ): Promise<ToolCallResult> {
+      if (guides.length > 0 && input.name === MCP_INSTRUCTIONS_TOOL) {
+        return readInstructions(input.arguments);
+      }
       const proxied = mcpByName.get(input.name);
       if (proxied) {
         try {

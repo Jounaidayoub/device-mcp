@@ -16,6 +16,7 @@ Code Mode lives in its own ultra-thin, project-agnostic workspace package (`pack
 `packages/gateway/src/mcp/tools.ts` is the only place that knows about devices:
 
 - Adapts `UserDevices` into generic `ToolEntry[]`: a pinned root `list_devices` tool plus one `ToolNamespace` per online device (keyed by unique display name or device `id`, with platform/id metadata in the namespace description).
+- Pins `bash`, `read`, `edit`, `write`, and `mcp_instructions` per device so their catalog lines stay inline even when the catalog is partial. `mcp_instructions` is a host-provided tool present only when that device's proxied local MCP servers publish instructions.
 - Passes those entries into `createCodeModeTool(...)` and exposes the single `codemode` tool on `/mcp` — even when zero devices are online, keeping `tools/list` permanently stable.
 
 ### Sandbox globals and self-correcting errors (delegated to `@opencode/codemode`)
