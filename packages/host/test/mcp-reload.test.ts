@@ -377,6 +377,126 @@ describe("MCP supervisor hot reload", () => {
     }
   });
 
+  it("reloads config written immediately during initial load", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "device-mcp-supervisor-"));
+    const configPath = path.join(dir, "mcp.json");
+    const pidA = path.join(dir, "alpha.pid");
+    const pidB = path.join(dir, "beta.pid");
+    writeConfig(configPath, { alpha: fixtureConfig("ping", pidA) });
+    let firstRead = true;
+    const supervisor = await startMcpSupervisor({
+      configPath,
+      readConfig: async () => {
+        const config = await readConfig(configPath);
+        if (firstRead) {
+          firstRead = false;
+          writeConfig(configPath, {
+            alpha: fixtureConfig("ping,echo", pidA),
+            beta: fixtureConfig("ping", pidB),
+          });
+        }
+        return config;
+      },
+      pollIntervalMs: 20,
+      debounceMs: 20,
+      drainTimeoutMs: 1000,
+    });
+    try {
+      await waitFor(
+        () =>
+          supervisor
+            .executors()
+            .map((executor) => executor.name)
+            .join(",") === "alpha,beta" &&
+          toolNames(supervisor.executors()).sort().join(",") ===
+            "alpha_echo,alpha_ping,beta_ping",
+        "immediate config write reloaded",
+      );
+    } finally {
+      await supervisor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not resurrect a server that dies while another reload start is pending", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "device-mcp-supervisor-"));
+    const pidA = path.join(dir, "alpha.pid");
+    const pidB = path.join(dir, "beta.pid");
+    let servers: McpServers = {
+      alpha: fixtureConfig("ping", pidA),
+      beta: fixtureConfig("ping", pidB),
+    };
+    const supervisor = await startMcpSupervisor({
+      readConfig: async () => servers,
+      pollIntervalMs: 20,
+      debounceMs: 20,
+      drainTimeoutMs: 1000,
+    });
+    try {
+      const oldAlpha = readPid(pidA);
+      const oldBeta = readPid(pidB);
+      servers = {
+        alpha: fixtureConfig("ping", pidA),
+        beta: fixtureConfig("ping", pidB, { MCP_START_DELAY_MS: "500" }),
+      };
+      const reload = supervisor.reload();
+      await waitFor(
+        () => readPid(pidB) !== oldBeta,
+        "replacement beta process started",
+      );
+      process.kill(oldAlpha, "SIGKILL");
+      await reload;
+      assert.deepEqual(
+        supervisor.executors().map((executor) => executor.name),
+        ["beta"],
+      );
+      assert.deepEqual(toolNames(supervisor.executors()), ["beta_ping"]);
+      await waitFor(() => !isAlive(oldAlpha), "alpha stayed dead");
+      await waitFor(() => !isAlive(oldBeta), "old beta closed");
+      assert.notEqual(readPid(pidB), oldBeta);
+    } finally {
+      await supervisor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not commit a server that dies during startup", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "device-mcp-supervisor-"));
+    const pidGamma = path.join(dir, "gamma.pid");
+    let servers: McpServers = {};
+    const errors: Array<{ name: string; error: unknown }> = [];
+    const supervisor = await startMcpSupervisor({
+      readConfig: async () => servers,
+      pollIntervalMs: 20,
+      debounceMs: 20,
+      drainTimeoutMs: 1000,
+      onError: (name, error) => errors.push({ name, error }),
+    });
+    try {
+      servers = {
+        gamma: fixtureConfig("ping", pidGamma, { MCP_START_DELAY_MS: "500" }),
+      };
+      const reload = supervisor.reload();
+      await waitFor(() => fs.existsSync(pidGamma), "gamma spawned");
+      const deadPid = readPid(pidGamma);
+      process.kill(deadPid, "SIGKILL");
+      await reload;
+      assert.deepEqual(supervisor.executors(), []);
+      assert.ok(errors.some((entry) => entry.name === "gamma"));
+      await waitFor(() => !isAlive(deadPid), "gamma stopped");
+
+      servers = { gamma: fixtureConfig("ping", pidGamma) };
+      await supervisor.reload();
+      await waitFor(
+        () => toolNames(supervisor.executors()).join(",") === "gamma_ping",
+        "gamma recovered on later reload",
+      );
+    } finally {
+      await supervisor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("drains in-flight calls before closing a replaced server", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "device-mcp-supervisor-"));
     const configPath = path.join(dir, "mcp.json");

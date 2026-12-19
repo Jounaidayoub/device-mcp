@@ -510,7 +510,9 @@ describe("codemode gateway MCP integration", () => {
       };
       expect(instructionResult.content).toHaveLength(2);
       const instructionNotice = instructionResult.content[1]!.text ?? "";
-      expect(instructionNotice).toContain("mcp_instructions({})");
+      expect(instructionNotice).toContain(
+        'tools["reload-box"].mcp_instructions({})',
+      );
       expect(instructionNotice).toContain("list_devices()");
       expect(instructionNotice).toContain("search(...)");
     } finally {
@@ -629,7 +631,7 @@ describe("codemode gateway MCP integration", () => {
     expect(firstNotice).toContain('device "charlie"');
     expect(firstNotice).not.toContain('device "delta"');
     expect(firstNotice).toContain("1 more device(s) changed");
-    expect(firstNotice).toContain("mcp_instructions({})");
+    expect(firstNotice).toContain("tools.charlie.mcp_instructions({})");
     expect(firstNotice.length).toBeLessThan(1200);
     expect(acknowledged).toEqual(["d-a", "d-b", "d-c"]);
 
@@ -654,6 +656,42 @@ describe("codemode gateway MCP integration", () => {
       content: Array<{ type: string; text?: string }>;
     };
     expect(thirdResult.content).toHaveLength(1);
+  });
+
+  it("keeps full usable namespace examples in catalog notices", async () => {
+    const longName =
+      "this-is-a-very-long-device-name-that-would-have-been-truncated";
+    const device: Device = {
+      id: "dev-long-name",
+      name: longName,
+      platform: "linux",
+      online: true,
+      tools: [makeTool("mcp_instructions", "Local MCP guides")],
+      catalogChange: {
+        revision: 1,
+        acknowledge: async () => {},
+      },
+      async call() {
+        return { content: [{ type: "text", text: "ok" }] };
+      },
+    };
+    const response = await mcpJsonRpc(makeUserDevices([device]), "tools/call", {
+      name: "codemode",
+      arguments: { code: "return 1;" },
+    });
+    const result = response.result as {
+      content: Array<{ type: string; text?: string }>;
+    };
+    expect(result.content).toHaveLength(2);
+    const notice = result.content[1]!.text ?? "";
+    expect(notice).toContain(
+      `search({ namespace: ${JSON.stringify(longName)} })`,
+    );
+    expect(notice).toContain(
+      `tools[${JSON.stringify(longName)}].mcp_instructions({})`,
+    );
+    expect(notice).toContain(`${longName.slice(0, 45)}...`);
+    expect(notice.length).toBeLessThan(900);
   });
 
   it("pins bash, read, edit, and write ahead of other tools and compacts multi-line JSDoc in tools/list", async () => {

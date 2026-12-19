@@ -502,6 +502,66 @@ describe("device channel", () => {
     ).toBeNull();
   });
 
+  it("returns consistent catalog info and change revisions and ignores stale acks", async () => {
+    const user = await createUser("catalog-pair");
+    const device = await registerDevice(user.sessionToken, "catalog-host");
+    const client = await connectDeviceChannel(device.id, {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [makeTool("ping")],
+    });
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    await waitForOnline(stub, true);
+    client.send(
+      JSON.stringify({
+        type: "tools",
+        tools: [makeTool("pong")],
+        revision: 1,
+      }),
+    );
+    await waitForInfo(
+      device.id,
+      (info) => info?.tools.some((tool) => tool.name === "pong") === true,
+    );
+    const first = await runInDurableObject(
+      stub,
+      (instance: DeviceChannel) => instance.describeWithCatalogChange(),
+    );
+    expect(first?.info.tools.map((tool) => tool.name)).toEqual(["pong"]);
+    expect(first?.change).toEqual({ revision: 1 });
+
+    client.send(
+      JSON.stringify({
+        type: "tools",
+        tools: [makeTool("fresh")],
+        revision: 2,
+      }),
+    );
+    await waitForInfo(
+      device.id,
+      (info) => info?.tools.some((tool) => tool.name === "fresh") === true,
+    );
+    await runInDurableObject(stub, async (instance: DeviceChannel) => {
+      await instance.acknowledgeCatalogChange(1);
+    });
+    const second = await runInDurableObject(
+      stub,
+      (instance: DeviceChannel) => instance.describeWithCatalogChange(),
+    );
+    expect(second?.info.tools.map((tool) => tool.name)).toEqual(["fresh"]);
+    expect(second?.change).toEqual({ revision: 2 });
+    await runInDurableObject(stub, async (instance: DeviceChannel) => {
+      await instance.acknowledgeCatalogChange(2);
+    });
+    const third = await runInDurableObject(
+      stub,
+      (instance: DeviceChannel) => instance.describeWithCatalogChange(),
+    );
+    expect(third?.change).toBeNull();
+    client.close();
+  });
+
   it("closes the active socket on malformed tools snapshots", async () => {
     const user = await createUser("tools-invalid");
     const device = await registerDevice(user.sessionToken, "invalid-tools");

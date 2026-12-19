@@ -236,8 +236,8 @@ async function startServer(
 
   let closingPromise: Promise<void> | null = null;
 
-  await client.connect(transport);
   try {
+    await client.connect(transport);
     const listed = await client.listTools();
     current = mapTools(name, listed.tools as unknown as ListedTool[]);
     ready = true;
@@ -248,6 +248,7 @@ async function startServer(
   } catch (error) {
     closing = true;
     await client.close().catch(() => {});
+    await transport.close().catch(() => {});
     throw error;
   }
 
@@ -324,18 +325,31 @@ export async function startMcpServers(
   return started.filter((executor): executor is McpExecutor => executor !== null);
 }
 
-interface ActiveServer {
+interface ServerEntry {
   readonly name: string;
   readonly config: McpServerConfig;
   readonly signature: string;
-  readonly executor: McpExecutor;
+  readonly generation: number;
+  executor: McpExecutor | null;
   dead: boolean;
   deadError: unknown;
+}
+
+interface ActiveServer extends ServerEntry {
+  executor: McpExecutor;
 }
 
 interface PublishedEntry {
   readonly executor: McpExecutor;
   readonly tools: string;
+}
+
+function readConfigSnapshot(configPath: string): string | null {
+  try {
+    return fs.readFileSync(configPath, "utf8");
+  } catch {
+    return null;
+  }
 }
 
 export async function startMcpSupervisor(
@@ -346,13 +360,20 @@ export async function startMcpSupervisor(
   const drainTimeoutMs = options.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS;
   const listChangedDebounceMs =
     options.listChangedDebounceMs ?? DEFAULT_LIST_CHANGED_DEBOUNCE_MS;
+  const configPath = options.configPath;
+  const initialConfigSnapshot = configPath
+    ? readConfigSnapshot(configPath)
+    : null;
 
   let active = new Map<string, ActiveServer>();
   let lastPublished: PublishedEntry[] = [];
   const listeners = new Set<() => void>();
   let closed = false;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
   let reloadChain: Promise<void> = Promise.resolve();
+  let generationCounter = 0;
+  let lastConfigSnapshot: string | null = initialConfigSnapshot;
 
   function sortedActive(): ActiveServer[] {
     return Array.from(active.values()).sort((left, right) =>
@@ -362,6 +383,25 @@ export async function startMcpSupervisor(
 
   function executors(): McpExecutor[] {
     return sortedActive().map((entry) => entry.executor);
+  }
+
+  function closeEntry(entry: ServerEntry): Promise<void> {
+    const executor = entry.executor;
+    if (!executor) return Promise.resolve();
+    return executor.close().catch(() => {});
+  }
+
+  function handleDead(entry: ServerEntry, error: unknown): void {
+    if (entry.dead) return;
+    entry.dead = true;
+    entry.deadError = error;
+    const current = active.get(entry.name);
+    if (current === entry) {
+      active.delete(entry.name);
+      publishSnapshot();
+      options.onError?.(entry.name, error);
+    }
+    if (entry.executor) void closeEntry(entry);
   }
 
   function publishSnapshot(): void {
@@ -393,37 +433,30 @@ export async function startMcpSupervisor(
     name: string,
     config: McpServerConfig,
     signature: string,
-  ): Promise<ActiveServer> {
-    let entry: ActiveServer | null = null;
+  ): Promise<ServerEntry> {
+    const entry: ServerEntry = {
+      name,
+      config,
+      signature,
+      generation: ++generationCounter,
+      executor: null,
+      dead: false,
+      deadError: undefined,
+    };
     const executor = await startServer(
       name,
       config,
       {
         onToolsChanged: () => {
-          if (entry && active.get(name) === entry) publishSnapshot();
+          if (!entry.dead && active.get(name) === entry) publishSnapshot();
         },
-        onDead: (error) => {
-          if (!entry) return;
-          entry.dead = true;
-          entry.deadError = error;
-          if (active.get(name) === entry) {
-            active.delete(name);
-            publishSnapshot();
-            options.onError?.(name, error);
-          }
-        },
+        onDead: (error) => handleDead(entry, error),
         onError: (error) => options.onError?.(name, error),
       },
       { drainTimeoutMs, listChangedDebounceMs },
     );
-    entry = {
-      name,
-      config,
-      signature,
-      executor,
-      dead: false,
-      deadError: undefined,
-    };
+    entry.executor = executor;
+    if (entry.dead) await closeEntry(entry);
     return entry;
   }
 
@@ -444,7 +477,9 @@ export async function startMcpSupervisor(
       .sort(([left], [right]) => compareText(left, right));
     const desiredNames = new Set(desired.map(([name]) => name));
     const added: string[] = [];
-    const removed: string[] = [];
+    const removed = Array.from(active.keys()).filter(
+      (name) => !desiredNames.has(name),
+    );
     const changed: string[] = [];
     const failed: string[] = [];
     const starts: Array<{
@@ -453,16 +488,6 @@ export async function startMcpSupervisor(
       signature: string;
       replacing?: ActiveServer;
     }> = [];
-    const nextActive = new Map(active);
-    const stale: ActiveServer[] = [];
-
-    for (const [name, entry] of active) {
-      if (!desiredNames.has(name)) {
-        nextActive.delete(name);
-        stale.push(entry);
-        removed.push(name);
-      }
-    }
 
     for (const [name, config] of desired) {
       let signature: string;
@@ -489,7 +514,14 @@ export async function startMcpSupervisor(
     const started = await Promise.all(
       starts.map(async (action) => {
         try {
-          return { action, entry: await createEntry(action.name, action.config, action.signature) };
+          return {
+            action,
+            entry: await createEntry(
+              action.name,
+              action.config,
+              action.signature,
+            ),
+          };
         } catch (error) {
           options.onError?.(action.name, error);
           failed.push(action.name);
@@ -498,29 +530,32 @@ export async function startMcpSupervisor(
       }),
     );
 
+    const closing: ServerEntry[] = [];
+    for (const [name, entry] of Array.from(active.entries())) {
+      if (!desiredNames.has(name)) {
+        active.delete(name);
+        closing.push(entry);
+      }
+    }
     for (const result of started) {
       const { action, entry } = result;
       if (!entry) continue;
-      if (entry.dead) {
+      if (entry.dead || !entry.executor) {
         options.onError?.(
           action.name,
           entry.deadError ?? new Error(`mcp server ${action.name} stopped`),
         );
         failed.push(action.name);
-        await entry.executor.close().catch(() => {});
+        closing.push(entry);
         continue;
       }
-      nextActive.set(action.name, entry);
-      if (action.replacing) stale.push(action.replacing);
+      const existing = active.get(action.name);
+      if (existing) closing.push(existing);
+      active.set(action.name, entry as ActiveServer);
     }
-
-    active = nextActive;
     publishSnapshot();
-
-    if (stale.length > 0) {
-      await Promise.all(
-        stale.map((entry) => entry.executor.close().catch(() => {})),
-      );
+    if (closing.length > 0) {
+      await Promise.all(closing.map((entry) => closeEntry(entry)));
     }
 
     const summary: McpReloadResult = {
@@ -559,15 +594,16 @@ export async function startMcpSupervisor(
 
   await applyReload(true).catch((error) => options.onConfigError?.(error));
 
-  const onConfigFileChange = () => {
+  const checkConfigChange = () => {
+    if (closed || !configPath) return;
+    const next = readConfigSnapshot(configPath);
+    if (next === lastConfigSnapshot) return;
+    lastConfigSnapshot = next;
     scheduleReload();
   };
-  if (options.configPath) {
-    fs.watchFile(
-      options.configPath,
-      { interval: pollIntervalMs },
-      onConfigFileChange,
-    );
+  if (configPath && !closed) {
+    checkConfigChange();
+    pollTimer = setInterval(checkConfigChange, pollIntervalMs);
   }
 
   return {
@@ -586,16 +622,15 @@ export async function startMcpSupervisor(
         clearTimeout(debounceTimer);
         debounceTimer = null;
       }
-      if (options.configPath) {
-        fs.unwatchFile(options.configPath, onConfigFileChange);
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
       }
       await reloadChain.catch(() => {});
       const closing = sortedActive();
       active = new Map();
       lastPublished = [];
-      await Promise.all(
-        closing.map((entry) => entry.executor.close().catch(() => {})),
-      );
+      await Promise.all(closing.map((entry) => closeEntry(entry)));
     },
   };
 }

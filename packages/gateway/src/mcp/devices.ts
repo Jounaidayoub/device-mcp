@@ -9,6 +9,10 @@ import type { Env } from "../env";
 
 interface ChannelStub {
   describe(): Promise<DeviceInfo | null>;
+  describeWithCatalogChange(): Promise<{
+    info: DeviceInfo;
+    change: { revision: number } | null;
+  } | null>;
   pendingCatalogChange(): Promise<{ revision: number } | null>;
   acknowledgeCatalogChange(revision: number): Promise<void>;
   callTool(input: {
@@ -80,10 +84,9 @@ export async function loadUserDevices(
   const devices: Device[] = await Promise.all(
     rows.map(async (row) => {
       const stub = channels.getByName(row.id);
-      const [info, change] = await Promise.all([
-        stub.describe().catch(() => null),
-        stub.pendingCatalogChange().catch(() => null),
-      ]);
+      const state = await stub.describeWithCatalogChange().catch(() => null);
+      const info = state?.info ?? null;
+      const change = state?.change ?? null;
       const id = row.id;
       const name = info?.name ?? row.name;
       const platform = info?.platform ?? row.platform;

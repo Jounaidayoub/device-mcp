@@ -66,6 +66,16 @@ function quotedField(value: string): string {
   return JSON.stringify(truncateField(value));
 }
 
+function jsMemberAccess(target: string, name: string): string {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)
+    ? `${target}.${name}`
+    : `${target}[${JSON.stringify(name)}]`;
+}
+
+function toolPath(namespace: string, toolName: string): string {
+  return jsMemberAccess(jsMemberAccess("tools", namespace), toolName);
+}
+
 function formatCatalogNotice(
   changes: readonly { readonly device: Device; readonly namespace: string }[],
   totalPending: number,
@@ -74,7 +84,10 @@ function formatCatalogNotice(
     const hasInstructions = device.tools.some(
       (tool) => tool.name === "mcp_instructions",
     );
-    return `Catalog updated: device ${quotedField(device.name)} tools changed. Call list_devices() to check device namespace and toolCount, then use search(...) inside codemode (e.g. search({ namespace: ${quotedField(namespace)} })) to find current tool names.${hasInstructions ? " For local MCP guides, call mcp_instructions({})." : ""}`;
+    const instructions = hasInstructions
+      ? ` For local MCP guides, call ${toolPath(namespace, "mcp_instructions")}({}).`
+      : "";
+    return `Catalog updated: device ${quotedField(device.name)} tools changed. Call list_devices() to check device namespace and toolCount, then use search(...) inside codemode (e.g. search({ namespace: ${JSON.stringify(namespace)} })) to find current tool names.${instructions}`;
   });
   if (totalPending > changes.length) {
     lines.push(`Catalog updated: ${totalPending - changes.length} more device(s) changed. Call list_devices() to check device namespace and toolCount, then use search(...) inside codemode to find current tool names.`);

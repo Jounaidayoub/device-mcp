@@ -273,16 +273,47 @@ export class DeviceChannel extends DurableObject<Env> {
     return info;
   }
 
+  async describeWithCatalogChange(): Promise<{
+    info: DeviceInfo;
+    change: { revision: number } | null;
+  } | null> {
+    if (!this.activeSocket()) return null;
+    const values = await this.ctx.storage.get([
+      DEVICE_INFO_KEY,
+      TOOLS_CHANGED_REVISION_KEY,
+      TOOLS_ACK_REVISION_KEY,
+    ]);
+    const info = values.get(DEVICE_INFO_KEY) as DeviceInfo | undefined;
+    if (!info || info.id !== this.deviceId()) return null;
+    const changedRevision = values.get(TOOLS_CHANGED_REVISION_KEY) as
+      | number
+      | undefined;
+    const acknowledged =
+      (values.get(TOOLS_ACK_REVISION_KEY) as number | undefined) ?? -1;
+    return {
+      info,
+      change:
+        changedRevision !== undefined && changedRevision > acknowledged
+          ? { revision: changedRevision }
+          : null,
+    };
+  }
+
   async pendingCatalogChange(): Promise<{ revision: number } | null> {
     if (!this.activeSocket()) return null;
-    const info = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
-    if (!info || info.id !== this.deviceId()) return null;
-    const changedRevision = await this.ctx.storage.get<number>(
+    const values = await this.ctx.storage.get([
+      DEVICE_INFO_KEY,
       TOOLS_CHANGED_REVISION_KEY,
-    );
+      TOOLS_ACK_REVISION_KEY,
+    ]);
+    const info = values.get(DEVICE_INFO_KEY) as DeviceInfo | undefined;
+    if (!info || info.id !== this.deviceId()) return null;
+    const changedRevision = values.get(TOOLS_CHANGED_REVISION_KEY) as
+      | number
+      | undefined;
     if (changedRevision === undefined) return null;
     const acknowledged =
-      (await this.ctx.storage.get<number>(TOOLS_ACK_REVISION_KEY)) ?? -1;
+      (values.get(TOOLS_ACK_REVISION_KEY) as number | undefined) ?? -1;
     if (changedRevision <= acknowledged) return null;
     return { revision: changedRevision };
   }

@@ -11,6 +11,11 @@ if (pidFile) {
   fs.writeFileSync(pidFile, String(process.pid));
 }
 
+const startDelayMs = Number(process.env.MCP_START_DELAY_MS ?? "0");
+if (Number.isFinite(startDelayMs) && startDelayMs > 0) {
+  await new Promise((resolve) => setTimeout(resolve, startDelayMs));
+}
+
 function parseTools(text) {
   const parsed = JSON.parse(text);
   if (!Array.isArray(parsed)) throw new Error("expected tool array");

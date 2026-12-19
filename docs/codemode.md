@@ -50,10 +50,10 @@ The `codemode` tool description is rendered with a ~2,000-token inline budget:
 
 - The host discovers local MCP servers and sends `{ type: "tools", tools, revision }` snapshots to the gateway when its tool catalog changes. The device Durable Object stores the updated tools and revision atomically while preserving device `id`, `name`, and `platform`; stale revisions are ignored.
 - Every `/mcp` request loads fresh device tools from Durable Object storage, so `tools/list`, `list_devices`, `search(...)`, and tool calls see the updated catalog on the next request without a D1 migration or stateful MCP session.
-- When an online device's tools change, the next `codemode` result appends a short ephemeral text block such as `Catalog updated: device "<name>" tools changed. Call list_devices() to check device namespace and toolCount, then use search(...) inside codemode (e.g. search({ namespace: "<ns>" })) to find current tool names.`
+- When an online device's tools change, the next `codemode` result appends a short ephemeral text block such as `Catalog updated: device "<name>" tools changed. Call list_devices() to check device namespace and toolCount, then use search(...) inside codemode (e.g. search({ namespace: "<namespace>" })) to find current tool names.` Search examples always use the full, usable device namespace; only the display device name is abbreviated when long.
 - Notices are acknowledged after being surfaced, capped to three devices per result with a short remainder line, and stored per device Durable Object so they never cross device owners.
 - `list_devices()` still returns only device metadata (`id`, `name`, `platform`, `online`, `namespace`, `toolCount`); it does not list MCP tool names. Agents discover added or renamed tools through `search(...)` inside `codemode`.
-- If the updated device catalog includes a tool named `mcp_instructions`, the notice also points to `mcp_instructions({})` for local MCP guides.
+- If the updated device catalog includes a tool named `mcp_instructions`, the notice also points to its real callable codemode path, `tools.<namespace>.mcp_instructions({})` (or `tools["<namespace>"].mcp_instructions({})` when the namespace is not a JavaScript identifier), using the full device namespace.
 - The gateway remains stateless legacy Streamable HTTP and does not send MCP protocol `notifications/tools/list_changed`.
 
 ## Repository layout
