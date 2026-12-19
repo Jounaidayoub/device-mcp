@@ -3,6 +3,8 @@ import { env } from "cloudflare:workers";
 import type { JsonObject, ToolDefinition } from "@device-mcp/core";
 import {
   buildTools,
+  CODE_MODE_USAGE_HINT,
+  GATEWAY_INSTRUCTIONS,
   loadUserDevices,
   resolveDevice,
   serveMcp,
@@ -71,6 +73,59 @@ async function mcpJsonRpc(
 }
 
 describe("codemode gateway MCP integration", () => {
+  it("returns the static gateway guide in MCP initialize instructions", async () => {
+    const dynamicDevice: Device = {
+      id: "dynamic-device-id",
+      name: "dynamic-device-name",
+      platform: "linux",
+      online: true,
+      tools: [makeTool("dynamic_tool", "Dynamic tool")],
+      async call() {
+        return { content: [] };
+      },
+    };
+    const response = await mcpJsonRpc(
+      makeUserDevices([dynamicDevice]),
+      "initialize",
+      {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "test-client", version: "0.0.1" },
+      },
+    );
+    const result = response.result as { instructions?: string };
+    expect(result.instructions).toBe(GATEWAY_INSTRUCTIONS);
+    expect(result.instructions!.length).toBeLessThanOrEqual(1200);
+    expect(result.instructions).toContain("tools.list_devices()");
+    expect(result.instructions).toContain("search(query)");
+    expect(result.instructions).toContain("search({ namespace })");
+    expect(result.instructions).toContain("mcp_instructions({})");
+    expect(result.instructions).toContain("mcp_instructions({ server })");
+    expect(result.instructions).toContain("truncated or spilled");
+    expect(result.instructions).toContain("Promise.allSettled");
+    expect(result.instructions).not.toContain("dynamic-device-name");
+    expect(result.instructions).not.toContain("dynamic-device-id");
+    expect(result.instructions).not.toContain("dynamic_tool");
+  });
+
+  it("includes the static usage hint in the codemode tool description", async () => {
+    const response = await mcpJsonRpc(makeUserDevices([]), "tools/list");
+    const description = (
+      response.result as { tools: Array<{ name: string; description: string }> }
+    ).tools[0]!.description;
+    expect(description).toContain(CODE_MODE_USAGE_HINT);
+    expect(description).toContain("How to use:");
+    expect(description).toContain("tools.list_devices()");
+    expect(description).toContain("search({ namespace })");
+    expect(description).toContain("partial");
+    expect(description).toContain("mcp_instructions");
+    expect(description).toContain(
+      "Run JavaScript in a confined Code Mode runtime",
+    );
+    expect(description).toContain("Prefer an explicit `return`");
+    expect(description).toContain("Promise.allSettled");
+  });
+
   it("always exposes only the codemode tool even when zero devices are online", async () => {
     const offlineDevice: Device = {
       id: "dev-offline",

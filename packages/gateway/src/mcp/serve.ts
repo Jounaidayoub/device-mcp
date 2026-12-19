@@ -4,6 +4,7 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import type { JsonObject } from "@device-mcp/core";
+import { GATEWAY_INSTRUCTIONS } from "./guide";
 import type { ToolSpec } from "./tools";
 
 export async function serveMcp(
@@ -11,10 +12,13 @@ export async function serveMcp(
   request: Request,
   authInfo: AuthInfo,
 ): Promise<Response> {
-  const server = new McpServer({
-    name: "device-mcp-gateway",
-    version: "0.1.0",
-  });
+  const server = new McpServer(
+    {
+      name: "device-mcp-gateway",
+      version: "0.1.0",
+    },
+    { instructions: GATEWAY_INSTRUCTIONS },
+  );
   for (const tool of tools) {
     server.registerTool(
       tool.name,

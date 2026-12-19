@@ -8,6 +8,7 @@ import {
 } from "@device-mcp/codemode";
 import type { JsonObject, ToolCallResult } from "@device-mcp/core";
 import type { Device, UserDevices } from "./devices";
+import { CODE_MODE_USAGE_HINT } from "./guide";
 
 export interface ToolSpec {
   name: string;
@@ -116,7 +117,7 @@ export function buildTools(
   return [
     {
       name: tool.definition.name,
-      description: tool.definition.description,
+      description: `${tool.definition.description}\n\n${CODE_MODE_USAGE_HINT}`,
       inputSchema: codeModeInputSchema,
       async handler(args, signal) {
         const code = typeof args.code === "string" ? args.code : "";
