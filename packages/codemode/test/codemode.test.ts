@@ -746,4 +746,39 @@ describe("@device-mcp/codemode", () => {
     assert.match(out, /Command exited with code 1/);
     assert.match(out, /stdout-here/);
   });
+
+  it("includes partial completed tool results when outer timeout fires", async () => {
+    const tool = createCodeModeTool(
+      [
+        {
+          name: "box",
+          tools: [
+            {
+              name: "fast",
+              description: "Fast call",
+              inputSchema: { type: "object" },
+              execute: async () => ({ content: [{ type: "text", text: "fast-ok" }] }),
+            },
+            {
+              name: "slow",
+              description: "Slow call",
+              inputSchema: { type: "object" },
+              execute: async (_args, signal) => {
+                await new Promise((resolve) => setTimeout(resolve, 200));
+                if (signal?.aborted) throw new Error("aborted");
+                return { content: [{ type: "text", text: "late" }] };
+              },
+            },
+          ],
+        },
+      ],
+      { timeoutMs: 60 },
+    );
+    const res = await tool.execute("await tools.box.fast({}); return await tools.box.slow({});");
+    assert.equal(res.isError, true);
+    const out = res.content[0]?.type === "text" ? res.content[0].text : "";
+    assert.match(out, /TimeoutExceeded/);
+    assert.match(out, /Partial results before timeout:/);
+    assert.match(out, /box\.fast: fast-ok/);
+  });
 });
