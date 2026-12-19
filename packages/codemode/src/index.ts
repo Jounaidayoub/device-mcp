@@ -32,7 +32,7 @@ import {
   type ToolNamespace,
 } from "./types.js";
 
-export const DEFAULT_TIMEOUT_MS = 30_000;
+export const DEFAULT_TIMEOUT_MS = 120_000;
 export const DEFAULT_MAX_TOOL_CALLS = 25;
 export const DEFAULT_MAX_OUTPUT_BYTES = 65_536;
 export const SEARCH_SIGNATURE = searchSignature;
@@ -133,7 +133,12 @@ function normalizeToolResult(
   capturedImages: ImageContent[] | undefined,
 ): unknown {
   if (result.isError) {
-    throw toolError(extractText(result) || "Tool execution failed.");
+    const text = extractText(result);
+    if (result.structuredContent !== undefined) {
+      const details = serializeValue(result.structuredContent);
+      throw toolError(text ? text + "\n" + details : details || "Tool execution failed.");
+    }
+    throw toolError(text || "Tool execution failed.");
   }
 
   const imageRefs: CapturedImageRef[] = [];
@@ -177,9 +182,17 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
+type CompletedCallSummary = {
+  tool: string;
+  isError: boolean;
+  preview: string;
+};
+
 function buildOpenCodeTools(
   entries: readonly ToolEntry[],
   runImages: Map<string, ImageContent[]>,
+  runCompleted: Map<string, CompletedCallSummary[]>,
+  pathPrefix = "",
 ): OpenCodeTools {
   const out: OpenCodeTools = {};
   for (const entry of entries) {
@@ -188,7 +201,7 @@ function buildOpenCodeTools(
         ...(entry.description !== undefined
           ? { description: entry.description }
           : {}),
-        tools: buildOpenCodeTools(entry.tools, runImages),
+        tools: buildOpenCodeTools(entry.tools, runImages, runCompleted, pathPrefix ? `${pathPrefix}.${entry.name}` : entry.name),
       });
     } else {
       out[entry.name] = Tool.make({
@@ -204,6 +217,12 @@ function buildOpenCodeTools(
                   : {};
               const result = await entry.execute(args, signal);
               const runId = context.key.split(":", 1)[0] ?? "";
+              const toolPath = pathPrefix ? `${pathPrefix}.${entry.name}` : entry.name;
+              const rawPreview = extractText(result).slice(0, 200);
+              const completed = runCompleted.get(runId);
+              if (completed) {
+                completed.push({ tool: toolPath, isError: Boolean(result.isError), preview: rawPreview });
+              }
               return normalizeToolResult(result, runImages.get(runId));
             },
             catch: (error) =>
@@ -228,6 +247,7 @@ function serializeValue(value: unknown): string {
 function formatResult(
   result: CodeMode.Result,
   capturedImages: readonly ImageContent[],
+  completedCalls: readonly CompletedCallSummary[] = [],
 ): ToolCallResult {
   if (result.ok) {
     const parts: string[] = [];
@@ -266,6 +286,14 @@ function formatResult(
   if (result.logs && result.logs.length > 0) {
     lines.push(`Logs:\n${result.logs.join("\n")}`);
   }
+  if (result.error.kind === "TimeoutExceeded" && completedCalls.length > 0) {
+    lines.push("Partial results before timeout:");
+    for (const c of completedCalls.slice(-10)) {
+      const status = c.isError ? "ERR" : "OK";
+      const snippet = c.preview.replace(/\s+/g, " ").trim();
+      lines.push(`- [${status}] ${c.tool}: ${snippet}`);
+    }
+  }
   if (result.truncated) {
     lines.push("[output truncated]");
   }
@@ -280,7 +308,7 @@ export function summarizeCatalog(
   options: CatalogOptions = {},
 ): CatalogSummary {
   const runtime = CodeMode.make({
-    tools: buildOpenCodeTools(entries, new Map()),
+    tools: buildOpenCodeTools(entries, new Map(), new Map()),
   });
   return summarizeCatalogFromRuntime(runtime.catalog, entries, options);
 }
@@ -297,6 +325,7 @@ export function createCodeModeTool(
   options: CodeModeOptions = {},
 ): CodeModeTool {
   const runImages = new Map<string, ImageContent[]>();
+  const runCompleted = new Map<string, CompletedCallSummary[]>();
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxToolCalls = options.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS;
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
@@ -306,7 +335,7 @@ export function createCodeModeTool(
 
   try {
     runtime = CodeMode.make({
-      tools: buildOpenCodeTools(entries, runImages),
+      tools: buildOpenCodeTools(entries, runImages, runCompleted),
       limits: {
         timeoutMs,
         maxToolCalls,
@@ -353,7 +382,9 @@ export function createCodeModeTool(
       }
       const runId = crypto.randomUUID();
       const capturedImages: ImageContent[] = [];
+      const completedCalls: CompletedCallSummary[] = [];
       runImages.set(runId, capturedImages);
+      runCompleted.set(runId, completedCalls);
       try {
         const outcome = await Effect.runPromise(
           runtime.program(code, undefined, { runId }).run(),
@@ -370,7 +401,7 @@ export function createCodeModeTool(
             isError: true,
           };
         }
-        return formatResult(outcome, capturedImages);
+        return formatResult(outcome, capturedImages, completedCalls);
       } catch (error) {
         if (signal?.aborted) {
           return {
@@ -389,6 +420,7 @@ export function createCodeModeTool(
         };
       } finally {
         runImages.delete(runId);
+        runCompleted.delete(runId);
       }
     },
   };
