@@ -53,7 +53,6 @@ function toToolCallResult(result: AgentToolResult): ToolCallResult {
   };
 }
 
-
 function spillLargeTextResult(
   result: ToolCallResult,
   maxBytes: number,
@@ -65,15 +64,12 @@ function spillLargeTextResult(
       item.type === "text",
   );
   if (textBlocks.length === 0) return result;
-  const fullText = textBlocks.map((item) => item.text).join("
-");
+  const fullText = textBlocks.map((item) => item.text).join("\n");
   const totalBytes = Buffer.byteLength(fullText, "utf8");
   if (totalBytes <= maxBytes) return result;
   const preview = Buffer.from(fullText, "utf8").subarray(0, maxBytes).toString("utf8");
   const safeId = callId.replace(/[^a-zA-Z0-9_-]/g, "_") || "output";
-  let footer = `
-
-[Output truncated: ${totalBytes} bytes total (showing first ${maxBytes} bytes).`;
+  let footer = `\n\n[Output truncated: ${totalBytes} bytes total (showing first ${maxBytes} bytes).`;
   try {
     const dir = path.join(os.tmpdir(), "device-mcp-output");
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
