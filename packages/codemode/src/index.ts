@@ -32,7 +32,7 @@ import {
   type ToolNamespace,
 } from "./types.js";
 
-export const DEFAULT_TIMEOUT_MS = 30_000;
+export const DEFAULT_TIMEOUT_MS = 120_000;
 export const DEFAULT_MAX_TOOL_CALLS = 25;
 export const DEFAULT_MAX_OUTPUT_BYTES = 65_536;
 export const SEARCH_SIGNATURE = searchSignature;
@@ -133,7 +133,12 @@ function normalizeToolResult(
   capturedImages: ImageContent[] | undefined,
 ): unknown {
   if (result.isError) {
-    throw toolError(extractText(result) || "Tool execution failed.");
+    const text = extractText(result);
+    if (result.structuredContent !== undefined) {
+      const details = serializeValue(result.structuredContent);
+      throw toolError(text ? text + "\n" + details : details || "Tool execution failed.");
+    }
+    throw toolError(text || "Tool execution failed.");
   }
 
   const imageRefs: CapturedImageRef[] = [];
