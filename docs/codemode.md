@@ -38,6 +38,14 @@ When any tool returns `{ type: "image", data, mimeType }` content blocks (such a
 - `AbortSignal`: caller aborts and timeout interruptions cancel the Effect fiber and abort the underlying tool's `AbortSignal` (triggering `cancelCall` on `DeviceChannel` in the gateway).
 - **Known limitation on Cloudflare Workers (`workerd`)**: `@opencode/codemode` enforces `timeoutMs` via wall-clock checks without an independent bytecode step limit. Because Cloudflare `workerd` freezes `Date.now()` / `performance.now()` between I/O operations as a Spectre mitigation, a pure synchronous infinite loop with no awaited I/O will not advance the wall clock and is instead bounded by the Cloudflare Worker CPU time limit. Async waits and tool-call loops advance the clock normally and are interrupted by `timeoutMs` and `AbortSignal`.
 
+### Static gateway guide
+
+`packages/gateway/src/mcp/guide.ts` holds static usage instructions with no device names, catalogs, counts, or runtime limits. Devices go online and offline independently, so the guide is never regenerated per request; it persists in client context.
+
+- `serveMcp` passes `GATEWAY_INSTRUCTIONS` as the MCP server `instructions` (`McpServer` options), delivered in `initialize` for clients that consume server instructions.
+- Clients that drop MCP server instructions still see `CODE_MODE_USAGE_HINT` appended to the `codemode` tool description, keeping the existing base guidance and catalog intact. The hint points to `list_devices`, `search(query)` / `search({ namespace })`, the partial-catalog search rule, and optional `tools.<namespace>.mcp_instructions({})`.
+- The guide covers: `codemode` exposes devices and their tools; start with `tools.list_devices()` for namespaces and online status; discover tools with `search(...)` and never guess tool names (use search when the catalog is partial); if a device's namespace exposes `mcp_instructions`, call it inside codemode as `await tools.<namespace>.mcp_instructions({})` to list local MCP servers or `await tools.<namespace>.mcp_instructions({ server })` to read one server's instructions; output may be truncated or spilled; use an explicit `return` and `await Promise.allSettled(...)`.
+
 ### Budgeted tool description and LLM guidance
 
 The `codemode` tool description is rendered with a ~2,000-token inline budget:
@@ -77,7 +85,8 @@ Host/CLI env vars (read by `device-mcp run` in `packages/cli/src/config.ts`):
 - `packages/codemode/test/codemode.test.ts` — generic unit, search, self-correcting error, catalog, isolation, limit, and image tests (`node --test`).
 - `packages/gateway/src/env.ts` — gateway env types, defaults, positive-integer validation, and derived runtime configuration.
 - `packages/gateway/src/mcp/tools.ts` — thin gateway adapter mapping `UserDevices` to `ToolEntry[]` (`list_devices` + per-device namespaces) and wrapping `createCodeModeTool` for `serveMcp`.
-- `packages/gateway/src/mcp/router.ts` and `packages/gateway/src/mcp/serve.ts` — `/mcp` Hono route and `McpServer` Streamable HTTP wiring.
+- `packages/gateway/src/mcp/router.ts` and `packages/gateway/src/mcp/serve.ts` — `/mcp` Hono route and `McpServer` Streamable HTTP wiring, including static `instructions`.
+- `packages/gateway/src/mcp/guide.ts` — static `GATEWAY_INSTRUCTIONS` and `CODE_MODE_USAGE_HINT` with no dynamic device or catalog data.
 - `packages/gateway/src/mcp/devices.ts` — `loadUserDevices`, `resolveDevice`, and `DeviceChannel` RPC adapter with abort cancellation.
 - `packages/gateway/test/codemode.test.ts` — gateway `/mcp` and end-to-end `DeviceChannel` integration tests in `workerd`.
 

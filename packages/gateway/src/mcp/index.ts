@@ -6,4 +6,5 @@ export {
 } from "./devices";
 export type { Device, LoadUserDevicesOptions, UserDevices } from "./devices";
 export { buildTools, type ToolSpec } from "./tools";
+export { CODE_MODE_USAGE_HINT, GATEWAY_INSTRUCTIONS } from "./guide";
 export { serveMcp } from "./serve";
