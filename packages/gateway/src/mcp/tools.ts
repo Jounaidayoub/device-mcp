@@ -17,7 +17,13 @@ export interface ToolSpec {
 }
 
 const RESERVED_ROOT_NAMES = new Set(["list_devices", "search"]);
-const PINNED_DEVICE_TOOLS = new Set(["bash", "read", "edit", "write"]);
+const PINNED_DEVICE_TOOLS = new Set([
+  "bash",
+  "read",
+  "edit",
+  "write",
+  "mcp_instructions",
+]);
 
 const codeModeInputSchema = z.object({
   code: z

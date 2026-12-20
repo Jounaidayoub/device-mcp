@@ -351,6 +351,96 @@ describe("codemode gateway MCP integration", () => {
     }
   });
 
+  it("pins and executes mcp_instructions in the catalog and search even when the catalog is partial", async () => {
+    const calls: Array<{ name: string; args: JsonObject }> = [];
+    const manyTools = Array.from({ length: 120 }, (_, index) =>
+      makeTool(
+        `device_capability_${index}`,
+        `Long capability description number ${index} for catalog budget pressure`,
+        { value: { type: "string" } },
+        ["value"],
+      ),
+    );
+    const dev: Device = {
+      id: "dev-guides",
+      name: "workstation",
+      platform: "linux",
+      online: true,
+      tools: [
+        makeTool(
+          "mcp_instructions",
+          "Local MCP server guides on this device (browse). Call {} to list servers, {server} to read instructions.",
+          { server: { type: "string" } },
+        ),
+        ...manyTools,
+      ],
+      async call(name, args) {
+        calls.push({ name, args });
+        if (args.server === "browse") {
+          return { content: [{ type: "text", text: "browse full guide" }] };
+        }
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify([
+                {
+                  name: "browse",
+                  hasInstructions: true,
+                  summary: "Browse guide",
+                },
+              ]),
+            },
+          ],
+        };
+      },
+    };
+
+    const response = await mcpJsonRpc(makeUserDevices([dev]), "tools/list");
+    const description = (
+      response.result as { tools: Array<{ name: string; description: string }> }
+    ).tools[0]!.description;
+    expect(description).toContain("The catalog is partial.");
+    expect(description).toContain("tools.workstation.mcp_instructions(");
+    expect(description).toContain("Local MCP server guides on this device");
+
+    const callResp = await mcpJsonRpc(makeUserDevices([dev]), "tools/call", {
+      name: "codemode",
+      arguments: {
+        code: `
+          const found = search({ query: "mcp_instructions", namespace: "workstation" });
+          const list = await tools.workstation.mcp_instructions({});
+          const full = await tools.workstation.mcp_instructions({ server: "browse" });
+          return {
+            foundPath: found.items[0].path,
+            list,
+            full,
+          };
+        `,
+      },
+    });
+    const result = callResp.result as {
+      content: Array<{ type: "text"; text: string }>;
+      isError?: boolean;
+    };
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      foundPath: "tools.workstation.mcp_instructions",
+      list: JSON.stringify([
+        {
+          name: "browse",
+          hasInstructions: true,
+          summary: "Browse guide",
+        },
+      ]),
+      full: "browse full guide",
+    });
+    expect(calls).toEqual([
+      { name: "mcp_instructions", args: {} },
+      { name: "mcp_instructions", args: { server: "browse" } },
+    ]);
+  });
+
   it("pins bash, read, edit, and write ahead of other tools and compacts multi-line JSDoc in tools/list", async () => {
     const dev: Device = {
       id: "dev-1",

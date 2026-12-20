@@ -18,6 +18,9 @@ export type McpServers = Record<string, McpServerConfig>;
 
 export interface McpExecutor {
   readonly name: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly instructions?: string;
   readonly tools: ToolDefinition[];
   execute(
     toolName: string,
@@ -71,6 +74,10 @@ async function startServer(
   });
   await client.connect(transport);
   try {
+    const instructions = client.getInstructions()?.trim();
+    const server = client.getServerVersion();
+    const title = server?.title?.trim();
+    const description = server?.description?.trim();
     const listed = await client.listTools();
     const originals = new Map<string, string>();
     const tools: ToolDefinition[] = listed.tools.map((tool) => {
@@ -84,6 +91,9 @@ async function startServer(
     });
     return {
       name,
+      ...(title ? { title } : {}),
+      ...(description ? { description } : {}),
+      ...(instructions ? { instructions } : {}),
       tools,
       async execute(toolName, toolArgs, signal) {
         const original = originals.get(toolName);
