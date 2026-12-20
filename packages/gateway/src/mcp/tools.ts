@@ -2,11 +2,11 @@ import { z } from "zod";
 import {
   createCodeModeTool,
   type CallableTool,
-  type CodeModeOptions,
   type ToolEntry,
   type ToolNamespace,
 } from "@device-mcp/codemode";
 import type { JsonObject, ToolCallResult } from "@device-mcp/core";
+import type { GatewayConfig } from "../env.js";
 import type { Device, UserDevices } from "./devices";
 import { CODE_MODE_USAGE_HINT } from "./guide";
 
@@ -25,6 +25,8 @@ const PINNED_DEVICE_TOOLS = new Set([
   "write",
   "mcp_instructions",
 ]);
+const MAX_NOTICE_DEVICES = 3;
+const MAX_NOTICE_NAME_CHARS = 48;
 
 const codeModeInputSchema = z.object({
   code: z
@@ -57,10 +59,9 @@ function assignDeviceNamespaces(
   return map;
 }
 
-function adaptDevicesToEntries(devices: UserDevices): ToolEntry[] {
+function adaptDevicesToEntries(devices: UserDevices, namespaceById: ReadonlyMap<string, string>): ToolEntry[] {
   const all = devices.list();
   const online = all.filter((dev) => dev.online);
-  const namespaceById = assignDeviceNamespaces(online);
 
   const listDevicesTool: CallableTool = {
     name: "list_devices",
@@ -114,12 +115,75 @@ function adaptDevicesToEntries(devices: UserDevices): ToolEntry[] {
   return [listDevicesTool, ...deviceNamespaces];
 }
 
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function sanitizeNoticeName(name: string): string {
+  const compact = name.replace(/\s+/g, " ").trim();
+  return compact.length <= MAX_NOTICE_NAME_CHARS
+    ? compact
+    : `${compact.slice(0, MAX_NOTICE_NAME_CHARS - 3)}...`;
+}
+
+function memberAccess(target: string, name: string): string {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)
+    ? `${target}.${name}`
+    : `${target}[${JSON.stringify(name)}]`;
+}
+
+function formatCatalogNotice(
+  notices: readonly { readonly device: Device }[],
+  namespaceById: ReadonlyMap<string, string>,
+): string {
+  const lines = notices.map(({ device }) => {
+    const namespace = namespaceById.get(device.id) ?? device.id;
+    const hasInstructions = device.tools.some(
+      (tool) => tool.name === "mcp_instructions",
+    );
+    const instructions = hasInstructions
+      ? `, and local MCP guides via ${memberAccess(memberAccess("tools", namespace), "mcp_instructions")}({})`
+      : "";
+    return `Catalog changed: device ${JSON.stringify(sanitizeNoticeName(device.name))} tools updated (now ${device.tools.length} ${device.tools.length === 1 ? "tool" : "tools"}). Current tools remain discoverable via await tools.list_devices() and search({ namespace: ${JSON.stringify(namespace)} })${instructions}.`;
+  });
+  return lines.join("\n");
+}
+
+async function takeCatalogNotice(
+  devices: UserDevices,
+  namespaceById: ReadonlyMap<string, string>,
+  enabled: boolean,
+): Promise<string | null> {
+  const notices = [...(devices.notices?.() ?? [])].sort((left, right) => {
+    const byName = compareText(left.device.name, right.device.name);
+    return byName !== 0 ? byName : compareText(left.device.id, right.device.id);
+  });
+  if (notices.length === 0) return null;
+  const selected = notices.slice(0, MAX_NOTICE_DEVICES);
+  const overflow = notices.length - selected.length;
+  const text = !enabled
+    ? null
+    : [
+        formatCatalogNotice(selected, namespaceById),
+        ...(overflow > 0
+          ? [
+              `Catalog changed: ${overflow} more device(s) updated. Their tools remain discoverable via await tools.list_devices() and search(...).`,
+            ]
+          : []),
+      ].join("\n");
+  const toClear = enabled ? selected : notices;
+  await Promise.allSettled(toClear.map((notice) => notice.clear()));
+  return text;
+}
+
 export function buildTools(
   devices: UserDevices,
-  options: CodeModeOptions = {},
+  options: Partial<GatewayConfig> = {},
 ): ToolSpec[] {
-  const entries = adaptDevicesToEntries(devices);
-  const tool = createCodeModeTool(entries, options);
+  const online = devices.list().filter((dev) => dev.online);
+  const namespaceById = assignDeviceNamespaces(online);
+  const entries = adaptDevicesToEntries(devices, namespaceById);
+  const tool = createCodeModeTool(entries, options.codemode);
   return [
     {
       name: tool.definition.name,
@@ -127,7 +191,17 @@ export function buildTools(
       inputSchema: codeModeInputSchema,
       async handler(args, signal) {
         const code = typeof args.code === "string" ? args.code : "";
-        return tool.execute(code, signal);
+        const result = await tool.execute(code, signal);
+        const notice = await takeCatalogNotice(
+          devices,
+          namespaceById,
+          options.catalogNotices !== false,
+        );
+        if (!notice) return result;
+        return {
+          ...result,
+          content: [...result.content, { type: "text", text: notice }],
+        };
       },
     },
   ];

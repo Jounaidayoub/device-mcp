@@ -41,6 +41,27 @@ describe("protocol round-trip", () => {
     assert.equal(isProtocolMessage(message), true);
   });
 
+  it("round-trips hostChanged", () => {
+    const message = {
+      type: "hostChanged",
+      info: {
+        id: "00000000-0000-4000-8000-000000000001",
+        name: "host-a",
+        platform: "linux",
+        tools: [
+          {
+            name: "read",
+            description: "read a file",
+            inputSchema: { path: { type: "string" } },
+          },
+        ],
+      },
+    };
+    const parsed = parseProtocolMessage(JSON.parse(JSON.stringify(message)));
+    assert.deepEqual(parsed, message);
+    assert.equal(isProtocolMessage(message), true);
+  });
+
   it("round-trips call", () => {
     const message = {
       type: "call",
@@ -98,6 +119,17 @@ describe("invalid wire", () => {
         parseProtocolMessage({
           type: "hello",
           info: { id: "", name: "x", platform: "linux", tools: [] },
+        }),
+      InvalidWireError,
+    );
+  });
+
+  it("rejects hostChanged with invalid device info", () => {
+    assert.throws(
+      () =>
+        parseProtocolMessage({
+          type: "hostChanged",
+          info: { id: "x", name: "", platform: "linux", tools: [] },
         }),
       InvalidWireError,
     );

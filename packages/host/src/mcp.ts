@@ -1,11 +1,12 @@
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { isDeepStrictEqual } from "node:util";
 import type {
   JsonObject,
-  ToolCallContent,
   ToolCallResult,
   ToolDefinition,
 } from "@device-mcp/core";
+import { startMcpServer } from "./mcpServer.js";
+import { watchConfig } from "./watchConfig.js";
+import type { ConfigWatcher } from "./watchConfig.js";
 
 export interface McpServerConfig {
   command: string[];
@@ -34,100 +35,96 @@ export interface StartMcpOptions {
   onError?(serverName: string, error: unknown): void;
 }
 
-interface RawBlock {
-  type: string;
-  text?: string;
-  data?: string;
-  mimeType?: string;
+export interface McpCatalog {
+  executors(): readonly McpExecutor[];
+  subscribe(listener: () => void): () => void;
+  reload(): Promise<void>;
+  close(): Promise<void>;
 }
 
-function toContent(blocks: readonly RawBlock[]): ToolCallContent[] {
-  const content: ToolCallContent[] = [];
-  for (const block of blocks) {
-    if (block.type === "text" && typeof block.text === "string") {
-      content.push({ type: "text", text: block.text });
-    } else if (
-      block.type === "image" &&
-      typeof block.data === "string" &&
-      typeof block.mimeType === "string"
-    ) {
-      content.push({ type: "image", data: block.data, mimeType: block.mimeType });
+export interface StartMcpCatalogOptions {
+  readConfig(): Promise<McpServers>;
+  configPath?: string;
+  pollIntervalMs?: number;
+  debounceMs?: number;
+  drainTimeoutMs?: number;
+  listChangedDebounceMs?: number;
+  onError?(serverName: string, error: unknown): void;
+  onConfigError?(error: unknown): void;
+}
+
+interface CatalogEntry {
+  readonly name: string;
+  readonly config: McpServerConfig;
+  executor: McpExecutor | null;
+  dead: boolean;
+  deadError: unknown;
+}
+
+function validateServers(value: unknown): McpServers {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("MCP config must be an object");
+  }
+  const servers: McpServers = {};
+  for (const [name, raw] of Object.entries(value)) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new Error(`MCP server "${name}" config must be an object`);
     }
+    const entry = raw as Record<string, unknown>;
+    const command = entry.command;
+    if (
+      !Array.isArray(command) ||
+      command.length === 0 ||
+      !command.every((part) => typeof part === "string")
+    ) {
+      throw new Error(`MCP server "${name}" needs a non-empty command array`);
+    }
+    let env: Record<string, string> | undefined;
+    if (entry.env !== undefined) {
+      if (
+        typeof entry.env !== "object" ||
+        entry.env === null ||
+        Array.isArray(entry.env)
+      ) {
+        throw new Error(`MCP server "${name}" env must be an object`);
+      }
+      env = {};
+      for (const [key, val] of Object.entries(entry.env)) {
+        if (typeof val !== "string") {
+          throw new Error(`MCP server "${name}" env values must be strings`);
+        }
+        env[key] = val;
+      }
+    }
+    if (entry.cwd !== undefined && typeof entry.cwd !== "string") {
+      throw new Error(`MCP server "${name}" cwd must be a string`);
+    }
+    if (entry.enabled !== undefined && typeof entry.enabled !== "boolean") {
+      throw new Error(`MCP server "${name}" enabled must be a boolean`);
+    }
+    servers[name] = {
+      command: [...(command as string[])],
+      ...(env !== undefined ? { env } : {}),
+      ...(entry.cwd !== undefined ? { cwd: entry.cwd as string } : {}),
+      ...(entry.enabled !== undefined
+        ? { enabled: entry.enabled as boolean }
+        : {}),
+    };
   }
-  return content;
+  return servers;
 }
 
-async function startServer(
-  name: string,
-  config: McpServerConfig,
-): Promise<McpExecutor> {
-  const [command, ...args] = config.command;
-  if (!command) {
-    throw new Error("command is empty");
-  }
-  const client = new Client({ name: "device-mcp-host", version: "0.0.0" });
-  const transport = new StdioClientTransport({
-    command,
-    args,
-    ...(config.env ? { env: config.env } : {}),
-    ...(config.cwd ? { cwd: config.cwd } : {}),
-  });
-  await client.connect(transport);
-  try {
-    const instructions = client.getInstructions()?.trim();
-    const server = client.getServerVersion();
-    const title = server?.title?.trim();
-    const description = server?.description?.trim();
-    const listed = await client.listTools();
-    const originals = new Map<string, string>();
-    const tools: ToolDefinition[] = listed.tools.map((tool) => {
-      const prefixed = `${name}_${tool.name}`;
-      originals.set(prefixed, tool.name);
-      return {
-        name: prefixed,
-        description: tool.description ?? "",
-        inputSchema: tool.inputSchema as JsonObject,
-      };
-    });
-    return {
-      name,
-      ...(title ? { title } : {}),
-      ...(description ? { description } : {}),
-      ...(instructions ? { instructions } : {}),
-      tools,
-      async execute(toolName, toolArgs, signal) {
-        const original = originals.get(toolName);
-        if (original === undefined) {
-          throw new Error(`unknown tool ${toolName}`);
-        }
-        const result = await client.callTool(
-          { name: original, arguments: toolArgs },
-          signal ? { signal } : undefined,
-        );
-        const structured = (result as { structuredContent?: unknown })
-          .structuredContent;
-        return {
-          content: toContent(
-            ((result as { content?: unknown }).content ?? []) as RawBlock[],
-          ),
-          ...(structured !== null &&
-          typeof structured === "object" &&
-          !Array.isArray(structured)
-            ? { structuredContent: structured as Record<string, unknown> }
-            : {}),
-          ...((result as { isError?: boolean }).isError !== undefined
-            ? { isError: (result as { isError?: boolean }).isError as boolean }
-            : {}),
-        };
-      },
-      async close() {
-        await client.close();
-      },
-    };
-  } catch (error) {
-    await client.close().catch(() => {});
-    throw error;
-  }
+function compareNames(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+async function closeExecutor(
+  executor: McpExecutor | null | undefined,
+): Promise<void> {
+  if (!executor) return;
+  await executor.close().catch(() => {});
 }
 
 export async function startMcpServers(
@@ -140,7 +137,7 @@ export async function startMcpServers(
   const started = await Promise.all(
     entries.map(async ([name, config]) => {
       try {
-        return await startServer(name, config);
+        return await startMcpServer(name, config);
       } catch (error) {
         options.onError?.(name, error);
         return null;
@@ -148,4 +145,158 @@ export async function startMcpServers(
     }),
   );
   return started.filter((executor): executor is McpExecutor => executor !== null);
+}
+
+export async function startMcpCatalog(
+  options: StartMcpCatalogOptions,
+): Promise<McpCatalog> {
+  const current = new Map<string, CatalogEntry>();
+  const listeners = new Set<() => void>();
+  let watcher: ConfigWatcher | null = null;
+  let closing = false;
+  let closePromise: Promise<void> | null = null;
+  let chain: Promise<void> = Promise.resolve();
+
+  const notify = (): void => {
+    if (closing) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch {}
+    }
+  };
+
+  const handleDead = (entry: CatalogEntry, error: unknown): void => {
+    if (entry.dead || closing) return;
+    entry.dead = true;
+    entry.deadError = error;
+    if (current.get(entry.name) === entry) {
+      current.delete(entry.name);
+      notify();
+      options.onError?.(entry.name, error);
+    }
+    void closeExecutor(entry.executor);
+  };
+
+  const reconcile = async (): Promise<void> => {
+    const servers = validateServers(await options.readConfig());
+    const desired = Object.entries(servers)
+      .filter(([, config]) => config.enabled !== false)
+      .sort(([a], [b]) => compareNames(a, b));
+    const desiredByName = new Map(desired);
+    let changed = false;
+    for (const [name, existing] of [...current.entries()]) {
+      if (desiredByName.has(name)) continue;
+      current.delete(name);
+      changed = true;
+      await closeExecutor(existing.executor);
+    }
+    for (const [name, config] of desired) {
+      const existing = current.get(name);
+      if (existing && isDeepStrictEqual(existing.config, config)) continue;
+      const entry: CatalogEntry = {
+        name,
+        config,
+        executor: null,
+        dead: false,
+        deadError: undefined,
+      };
+      try {
+        const executor = await startMcpServer(name, config, {
+          ...(options.drainTimeoutMs !== undefined
+            ? { drainTimeoutMs: options.drainTimeoutMs }
+            : {}),
+          ...(options.listChangedDebounceMs !== undefined
+            ? { listChangedDebounceMs: options.listChangedDebounceMs }
+            : {}),
+          onToolsChanged: () => {
+            if (!entry.dead && current.get(name) === entry) notify();
+          },
+          onError: (error) => options.onError?.(name, error),
+          onDead: (error) => handleDead(entry, error),
+        });
+        entry.executor = executor;
+        if (entry.dead) {
+          await closeExecutor(executor);
+          options.onError?.(
+            name,
+            entry.deadError ?? new Error(`mcp server ${name} stopped`),
+          );
+          continue;
+        }
+        current.set(name, entry);
+        changed = true;
+        if (existing) {
+          await closeExecutor(existing.executor);
+        }
+      } catch (error) {
+        options.onError?.(name, error);
+      }
+    }
+    if (changed) notify();
+  };
+
+  const doReload = async (): Promise<void> => {
+    try {
+      await reconcile();
+    } catch (error) {
+      options.onConfigError?.(error);
+    }
+  };
+
+  const reload = (): Promise<void> => {
+    if (closing) return Promise.resolve();
+    const run = chain.then(doReload);
+    chain = run.catch(() => {});
+    return run;
+  };
+
+  if (options.configPath) {
+    watcher = watchConfig({
+      path: options.configPath,
+      ...(options.pollIntervalMs !== undefined
+        ? { pollIntervalMs: options.pollIntervalMs }
+        : {}),
+      ...(options.debounceMs !== undefined
+        ? { debounceMs: options.debounceMs }
+        : {}),
+      onChange: () => {
+        void reload().catch(() => {});
+      },
+    });
+  }
+
+  await reload();
+
+  return {
+    executors(): readonly McpExecutor[] {
+      return [...current.values()]
+        .sort((left, right) => compareNames(left.name, right.name))
+        .flatMap((entry) => (entry.executor ? [entry.executor] : []));
+    },
+    subscribe(listener: () => void): () => void {
+      if (closing) return () => {};
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    reload,
+    close(): Promise<void> {
+      if (closePromise) return closePromise;
+      closePromise = (async () => {
+        closing = true;
+        watcher?.close();
+        watcher = null;
+        await chain;
+        const executors = [...current.values()].map(
+          (entry) => entry.executor,
+        );
+        current.clear();
+        listeners.clear();
+        await Promise.all(executors.map((executor) => closeExecutor(executor)));
+      })();
+      return closePromise;
+    },
+  };
 }

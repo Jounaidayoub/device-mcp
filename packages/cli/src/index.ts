@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { hostname } from "node:os";
 import { DeviceAuthRejectedError } from "@device-mcp/core";
-import { createDeviceHost, connectDevice, startMcpServers } from "@device-mcp/host";
+import { createDeviceHost, connectDevice, startMcpCatalog } from "@device-mcp/host";
 import { pollForSessionToken, requestDeviceCode, signOut } from "./auth.js";
-import { clearDeviceCredential, credentialPath, deviceRuntimeConfigFromEnv, readCredential, readMcpServers, resolveGatewayUrl, saveCredential } from "./config.js";
+import { clearDeviceCredential, credentialPath, deviceRuntimeConfigFromEnv, mcpConfigPath, readCredential, readMcpServers, resolveGatewayUrl, saveCredential } from "./config.js";
 import { registerDevice, revokeSelf } from "./register.js";
 
 const DEFAULT_CLIENT_ID = "device-mcp-cli";
@@ -59,15 +59,18 @@ async function run(gatewayUrl: string, name?: string): Promise<void> {
   const deviceToken = cred?.deviceToken;
   const deviceName = cred?.deviceName ?? hostname();
   if (!deviceId || !deviceToken) throw new Error("no device credential");
-  const mcp = await startMcpServers(await readMcpServers(), {
+  const catalog = await startMcpCatalog({
+    readConfig: readMcpServers,
+    configPath: mcpConfigPath(),
     onError: (name, error) => console.error(`mcp server ${name} skipped: ${error instanceof Error ? error.message : String(error)}`),
+    onConfigError: (error) => console.error(`mcp config error: ${error instanceof Error ? error.message : String(error)}`),
   });
-  for (const executor of mcp) console.log(`mcp ${executor.name}: ${executor.tools.length} tools`);
+  for (const executor of catalog.executors()) console.log(`mcp ${executor.name}: ${executor.tools.length} tools`);
   const host = createDeviceHost({
     id: deviceId,
     name: deviceName,
     cwd: runtime.cwd,
-    mcp,
+    mcpCatalog: catalog,
     maxInlineOutputBytes: runtime.maxInlineOutputBytes,
     ...(runtime.spillDir !== undefined ? { spillDir: runtime.spillDir } : {}),
   });
@@ -83,15 +86,21 @@ async function run(gatewayUrl: string, name?: string): Promise<void> {
     pingIntervalMs: runtime.pingIntervalMs,
     pongTimeoutMs: runtime.pongTimeoutMs,
   });
+  const reloadOnHup = () => {
+    void catalog.reload().catch((error) => {
+      console.error(`mcp reload failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  };
+  process.on("SIGHUP", reloadOnHup);
   const interrupted = new Promise<"interrupted">((resolve) => {
     process.once("SIGINT", () => resolve("interrupted"));
     process.once("SIGTERM", () => resolve("interrupted"));
-    process.once("SIGHUP", () => resolve("interrupted"));
   });
   const outcome = await Promise.race([
     fatal.then((error) => ({ type: "fatal" as const, error })),
     interrupted.then(() => ({ type: "signal" as const })),
   ]);
+  process.off("SIGHUP", reloadOnHup);
   handle.close();
   await closeHost(host);
   if (outcome.type !== "fatal") return;

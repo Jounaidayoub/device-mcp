@@ -22,6 +22,7 @@ export interface Env {
   GATEWAY_DEVICE_CALL_TIMEOUT_MS?: string;
   GATEWAY_SOCKET_STALE_THRESHOLD_MS?: string;
   GATEWAY_ONLINE_PROBE_TIMEOUT_MS?: string;
+  GATEWAY_CATALOG_NOTICES?: string;
   DEVICE_CHANNEL: DurableObjectNamespace<DeviceChannel>;
   ASSETS: Fetcher;
 }
@@ -43,6 +44,7 @@ export interface GatewayConfig {
   readonly deviceCallTimeoutMs: number;
   readonly socketStaleThresholdMs: number;
   readonly onlineProbeTimeoutMs: number;
+  readonly catalogNotices: boolean;
 }
 
 export function parsePositiveIntEnv(
@@ -60,6 +62,18 @@ export function parsePositiveIntEnv(
     throw new GatewayConfigError(`${name} must be a positive integer`);
   }
   return parsed;
+}
+
+export function parseBooleanEnv(
+  name: string,
+  value: string | undefined,
+  fallback: boolean,
+): boolean {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) return fallback;
+  if (normalized === "true" || normalized === "1") return true;
+  if (normalized === "false" || normalized === "0") return false;
+  throw new GatewayConfigError(`${name} must be a boolean`);
 }
 
 export function readGatewayConfig(env: Env): GatewayConfig {
@@ -98,6 +112,11 @@ export function readGatewayConfig(env: Env): GatewayConfig {
     env.GATEWAY_ONLINE_PROBE_TIMEOUT_MS,
     DEFAULT_ONLINE_PROBE_TIMEOUT_MS,
   );
+  const catalogNotices = parseBooleanEnv(
+    "GATEWAY_CATALOG_NOTICES",
+    env.GATEWAY_CATALOG_NOTICES,
+    true,
+  );
   return Object.freeze({
     codemode: Object.freeze({
       timeoutMs,
@@ -108,5 +127,6 @@ export function readGatewayConfig(env: Env): GatewayConfig {
     deviceCallTimeoutMs: Math.max(configuredDeviceCallTimeoutMs, timeoutMs),
     socketStaleThresholdMs,
     onlineProbeTimeoutMs,
+    catalogNotices,
   });
 }

@@ -11,6 +11,7 @@ import {
   type Device,
   type UserDevices,
 } from "../src/mcp/index.js";
+import type { DeviceChannel } from "../src/deviceChannel.js";
 import {
   connectDeviceChannel,
   createUser,
@@ -20,6 +21,25 @@ import {
 } from "./helpers.js";
 
 const BASE = "http://localhost:8787";
+
+async function waitForPendingNotice(
+  stub: DurableObjectStub<DeviceChannel>,
+  want: boolean,
+): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const state = await (
+      stub as unknown as {
+        snapshot(): Promise<{ info: unknown; notice: string | null } | null>;
+      }
+    )
+      .snapshot()
+      .catch(() => null);
+    if ((state?.notice != null) === want) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`pending notice state ${want} timed out`);
+}
 
 function makeTool(
   name: string,
@@ -567,5 +587,258 @@ describe("codemode gateway MCP integration", () => {
     expect(description).toContain(
       "tools.workstation.browse_execute({ code: string }): Promise<unknown>",
     );
+  });
+
+  it("serves updated tools after hostChanged and surfaces a one-shot catalog notice", async () => {
+    const user = await createUser("codemode-reload");
+    const reg = await registerDevice(user.sessionToken, "reload-host", "linux");
+    const row = await getDeviceRow(reg.id);
+    const userId = row.owner_id;
+    const receivedCalls: Array<{ name: string; args: JsonObject }> = [];
+    const ws = await connectDeviceChannel(reg.id, {
+      id: reg.id,
+      name: reg.name,
+      platform: reg.platform,
+      tools: [makeTool("old_tool", "Old tool")],
+    });
+    ws.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data)) as {
+        type: string;
+        call?: { id: string; name: string; arguments: JsonObject };
+      };
+      if (msg.type !== "call" || !msg.call) return;
+      receivedCalls.push({ name: msg.call.name, args: msg.call.arguments });
+      if (msg.call.name === "fresh_tool") {
+        ws.send(
+          JSON.stringify({
+            type: "result",
+            id: msg.call.id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: `fresh:${String(msg.call.arguments?.value ?? "")}`,
+                },
+              ],
+            },
+          }),
+        );
+      }
+    });
+    try {
+      const stub = env.DEVICE_CHANNEL.getByName(reg.id);
+      await waitForOnline(stub, true);
+      const before = await loadUserDevices(env, userId);
+      expect(before.list()[0]?.tools.map((tool) => tool.name)).toEqual([
+        "old_tool",
+      ]);
+      expect(before.notices?.() ?? []).toEqual([]);
+      ws.send(
+        JSON.stringify({
+          type: "hostChanged",
+          info: {
+            id: reg.id,
+            name: reg.name,
+            platform: reg.platform,
+            tools: [
+              makeTool("fresh_tool", "Fresh tool", { value: { type: "string" } }, [
+                "value",
+              ]),
+            ],
+          },
+        }),
+      );
+      await waitForPendingNotice(stub, true);
+      const loaded = await loadUserDevices(env, userId);
+      expect(loaded.list()[0]?.tools.map((tool) => tool.name)).toEqual([
+        "fresh_tool",
+      ]);
+      expect(loaded.notices?.().length).toBe(1);
+
+      const listResp = await mcpJsonRpc(loaded, "tools/list");
+      const description = (
+        listResp.result as {
+          tools: Array<{ name: string; description: string }>;
+        }
+      ).tools[0]!.description;
+      expect(description).toContain('tools["reload-host"].fresh_tool');
+
+      const callResp = await mcpJsonRpc(loaded, "tools/call", {
+        name: "codemode",
+        arguments: {
+          code: `
+            const { devices } = await tools.list_devices();
+            const out = await tools["reload-host"].fresh_tool({ value: "ready" });
+            return { toolCount: devices[0].toolCount, out };
+          `,
+        },
+      });
+      const result = callResp.result as {
+        content: Array<{ type: "text"; text: string }>;
+        isError?: boolean;
+      };
+      expect(result.isError).toBeUndefined();
+      expect(result.content).toHaveLength(2);
+      expect(JSON.parse(result.content[0]!.text)).toEqual({
+        toolCount: 1,
+        out: "fresh:ready",
+      });
+      expect(result.content[1]!.text).toContain(
+        'Catalog changed: device "reload-host" tools updated',
+      );
+      expect(result.content[1]!.text).toContain("await tools.list_devices()");
+      expect(result.content[1]!.text).toContain(
+        'search({ namespace: "reload-host" })',
+      );
+      expect(result.content[1]!.text).not.toContain("mcp_instructions");
+      expect(receivedCalls).toEqual([
+        { name: "fresh_tool", args: { value: "ready" } },
+      ]);
+
+      const nextLoaded = await loadUserDevices(env, userId);
+      expect(nextLoaded.notices?.() ?? []).toEqual([]);
+      const nextResp = await mcpJsonRpc(nextLoaded, "tools/call", {
+        name: "codemode",
+        arguments: { code: "return 1;" },
+      });
+      const nextResult = nextResp.result as {
+        content: Array<{ type: "text"; text: string }>;
+      };
+      expect(nextResult.content).toHaveLength(1);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it("suppresses catalog notice hints when disabled while updated tools remain usable", async () => {
+    let cleared = false;
+    const device: Device = {
+      id: "dev-reload",
+      name: "workstation",
+      platform: "linux",
+      online: true,
+      tools: [
+        makeTool("fresh_tool", "Fresh tool", { value: { type: "string" } }, [
+          "value",
+        ]),
+      ],
+      async call(name, args) {
+        return {
+          content: [
+            { type: "text", text: `${name}:${String(args.value ?? "")}` },
+          ],
+        };
+      },
+    };
+    const devices: UserDevices = {
+      list: () => [device],
+      resolve: (identifier) => resolveDevice([device], identifier),
+      notices: () => [
+        {
+          device,
+          clear: async () => {
+            cleared = true;
+          },
+        },
+      ],
+    };
+    const tool = buildTools(devices, { catalogNotices: false })[0]!;
+    expect(tool.description).toContain("tools.workstation.fresh_tool");
+    const result = await tool.handler(
+      {
+        code: `
+          const { devices } = await tools.list_devices();
+          const out = await tools.workstation.fresh_tool({ value: "ready" });
+          return { toolCount: devices[0].toolCount, out };
+        `,
+      },
+      new AbortController().signal,
+    );
+    expect(result.content).toHaveLength(1);
+    const first = result.content[0]!;
+    expect(first.type).toBe("text");
+    if (first.type !== "text") return;
+    expect(JSON.parse(first.text)).toEqual({
+      toolCount: 1,
+      out: "fresh_tool:ready",
+    });
+    expect(cleared).toBe(true);
+  });
+
+  it("caps, sorts, sanitizes, and conditionally mentions mcp_instructions in notices", async () => {
+    const longName =
+      "this-is-a-very-long-device-name-that-would-have-been-truncated";
+    const cleared: string[] = [];
+    const makeChangedDevice = (
+      id: string,
+      name: string,
+      withInstructions: boolean,
+    ): Device => ({
+      id,
+      name,
+      platform: "linux",
+      online: true,
+      tools: [
+        makeTool("ping", "Ping"),
+        ...(withInstructions
+          ? [makeTool("mcp_instructions", "Local MCP guides")]
+          : []),
+      ],
+      async call() {
+        return { content: [{ type: "text", text: "ok" }] };
+      },
+    });
+    const makeNotices = (devices: Device[]) => devices.map((device) => ({
+      device,
+      clear: async () => {
+        cleared.push(device.id);
+      },
+    }));
+    const devices: UserDevices = {
+      list: () => [
+        makeChangedDevice("d-z", "zulu", false),
+        makeChangedDevice("d-long", longName, true),
+        makeChangedDevice("d-b", "bravo", false),
+        makeChangedDevice("d-a", "alpha", true),
+      ],
+      resolve: (identifier) =>
+        resolveDevice(
+          [
+            makeChangedDevice("d-z", "zulu", false),
+            makeChangedDevice("d-long", longName, true),
+            makeChangedDevice("d-b", "bravo", false),
+            makeChangedDevice("d-a", "alpha", true),
+          ],
+          identifier,
+        ),
+    };
+    const listed = devices.list();
+    devices.notices = () => makeNotices(listed);
+    const tool = buildTools(devices)[0]!;
+    const result = await tool.handler(
+      { code: "return 1;" },
+      new AbortController().signal,
+    );
+    expect(result.content).toHaveLength(2);
+    const text =
+      result.content[1]!.type === "text" ? result.content[1]!.text : "";
+    expect(text).toContain("await tools.list_devices()");
+    expect(text).toContain(
+      'Catalog changed: device "alpha" tools updated (now 2 tools).',
+    );
+    expect(text).toContain(
+      'Catalog changed: device "bravo" tools updated (now 1 tool).',
+    );
+    expect(text).toContain(
+      `Catalog changed: device ${JSON.stringify(longName.slice(0, 45) + "...")} tools updated`,
+    );
+    expect(text).not.toContain('"zulu"');
+    expect(text).toContain("1 more device(s) updated");
+    expect(text).toContain("tools.alpha.mcp_instructions({})");
+    expect(text).toContain(
+      `tools[${JSON.stringify(longName)}].mcp_instructions({})`,
+    );
+    expect(text).not.toContain("tools.bravo.mcp_instructions");
+    expect(cleared.sort()).toEqual(["d-a", "d-b", "d-long"]);
   });
 });

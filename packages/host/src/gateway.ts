@@ -67,7 +67,14 @@ export function connectDevice(
   let pingTimer: ReturnType<typeof setInterval> | null = null;
   let pongTimer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
+  let helloSent = false;
+  let unsubscribe: (() => void) | null = null;
   const controllers = new Map<string, AbortController>();
+
+  function releaseSubscription(): void {
+    unsubscribe?.();
+    unsubscribe = null;
+  }
 
   function clearHeartbeat(): void {
     if (pingTimer !== null) {
@@ -96,6 +103,8 @@ export function connectDevice(
   function settle(error: Error): void {
     if (fatal || closed) return;
     fatal = true;
+    releaseSubscription();
+    helloSent = false;
     clearHeartbeat();
     if (timer !== null) {
       clearTimeout(timer);
@@ -152,6 +161,7 @@ export function connectDevice(
       case "cancel":
         controllers.get(value.id)?.abort();
         return;
+      case "hostChanged":
       case "hello":
       case "result":
         return;
@@ -160,6 +170,7 @@ export function connectDevice(
 
   function connect(): void {
     if (closed || fatal) return;
+    helloSent = false;
     const ws = new WebSocket(url, {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -170,7 +181,9 @@ export function connectDevice(
         return;
       }
       attempt = 0;
+      helloSent = false;
       send({ type: "hello", info: host.info });
+      helloSent = true;
       clearHeartbeat();
       pingTimer = setInterval(() => {
         if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
@@ -216,6 +229,7 @@ export function connectDevice(
     ws.on("close", (code, reason) => {
       if (socket === ws) {
         socket = null;
+        helloSent = false;
         clearHeartbeat();
       }
       abortCalls();
@@ -238,11 +252,20 @@ export function connectDevice(
     });
   }
 
+  unsubscribe = host.subscribe((info) => {
+    if (closed || fatal || !helloSent) return;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    send({ type: "hostChanged", info });
+  });
+
   connect();
 
   return {
     close(): void {
+      if (closed) return;
       closed = true;
+      releaseSubscription();
+      helloSent = false;
       clearHeartbeat();
       if (timer !== null) {
         clearTimeout(timer);

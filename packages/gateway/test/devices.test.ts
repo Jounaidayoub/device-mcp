@@ -25,6 +25,31 @@ import {
 
 const BASE = "http://localhost:8787";
 
+async function readNoticeToken(
+  stub: DurableObjectStub<DeviceChannel>,
+): Promise<string | null> {
+  const state = await (
+    stub as unknown as {
+      snapshot(): Promise<{ info: unknown; notice: string | null } | null>;
+    }
+  ).snapshot();
+  return state?.notice ?? null;
+}
+
+async function waitForNotice(
+  stub: DurableObjectStub<DeviceChannel>,
+  want: boolean,
+): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    if (((await readNoticeToken(stub).catch(() => null)) !== null) === want) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`pending notice state ${want} timed out`);
+}
+
 describe("device registration and lookup", () => {
   it("stores token hash and active row", async () => {
     const user = await createUser("register");
@@ -344,6 +369,269 @@ describe("device channel", () => {
     expect(message).toMatch(/Device offline/);
     const event = await closed;
     expect(event.code).toBe(4001);
+  });
+  it("records hostChanged snapshots for the active socket and clears the pending notice", async () => {
+    const user = await createUser("host-changed");
+    const device = await registerDevice(user.sessionToken);
+    const initial = {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [],
+    };
+    const client = await connectDeviceChannel(device.id, initial);
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    await waitForOnline(stub, true);
+    const updated = {
+      id: device.id,
+      name: `${device.name}-renamed`,
+      platform: "darwin",
+      tools: [
+        {
+          name: "fresh_tool",
+          description: "Fresh tool",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+    };
+    client.send(JSON.stringify({ type: "hostChanged", info: updated }));
+    await waitForNotice(stub, true);
+    const state = await runInDurableObject(stub, async (instance) =>
+      instance.snapshot(),
+    );
+    expect(state?.info).toEqual(updated);
+    expect(typeof state?.notice).toBe("string");
+    const described = await runInDurableObject(stub, async (instance) =>
+      instance.describe(),
+    );
+    expect(described).toEqual(updated);
+    await runInDurableObject(stub, async (instance) => {
+      await instance.clearNotice(state!.notice!);
+    });
+    expect(await readNoticeToken(stub)).toBeNull();
+    client.close();
+  });
+
+  it("closes hostChanged before hello with 1008", async () => {
+    const user = await createUser("host-changed-early");
+    const device = await registerDevice(user.sessionToken);
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    const response = await stub.fetch(
+      new Request(`${BASE}/device/ws`, {
+        headers: { Upgrade: "websocket" },
+      }),
+    );
+    expect(response.status).toBe(101);
+    const client = response.webSocket!;
+    (client as unknown as { accept(): void }).accept();
+    const closed = waitForClose(client);
+    client.send(
+      JSON.stringify({
+        type: "hostChanged",
+        info: {
+          id: device.id,
+          name: device.name,
+          platform: device.platform,
+          tools: [],
+        },
+      }),
+    );
+    const event = await closed;
+    expect(event.code).toBe(1008);
+    expect(event.reason).toContain("unexpected hostChanged before hello");
+  });
+
+  it("rejects hostChanged from a non-active socket", async () => {
+    const user = await createUser("host-changed-inactive");
+    const device = await registerDevice(user.sessionToken);
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    const initial = {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [],
+    };
+    const updated = {
+      id: device.id,
+      name: `${device.name}-renamed`,
+      platform: "darwin",
+      tools: [],
+    };
+    const client = await connectDeviceChannel(device.id, initial);
+    await waitForOnline(stub, true);
+    try {
+      const outcome = await runInDurableObject(stub, async (instance) => {
+        let closed: { code?: number; reason?: string } = {};
+        const inactive = {
+          readyState: WebSocket.OPEN,
+          deserializeAttachment: () => ({
+            deviceId: device.id,
+            connectionId: "inactive",
+            acceptedAt: Date.now() - 1_000,
+          }),
+          close(code?: number, reason?: string) {
+            closed = { code, reason };
+          },
+        };
+        await instance.webSocketMessage(
+          inactive as unknown as WebSocket,
+          JSON.stringify({ type: "hostChanged", info: updated }),
+        );
+        const state = await instance.snapshot();
+        return {
+          closed,
+          described: state?.info ?? null,
+          notice: state?.notice ?? null,
+        };
+      });
+      expect(outcome.closed).toEqual({
+        code: DEVICE_REPLACED_CLOSE_CODE,
+        reason: "replaced",
+      });
+      expect(outcome.described).toEqual(initial);
+      expect(outcome.notice).toBeNull();
+    } finally {
+      client.close();
+    }
+  });
+
+  it("clears pending notices on hello and reconnect", async () => {
+    const user = await createUser("host-changed-hello");
+    const device = await registerDevice(user.sessionToken);
+    const initial = {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [],
+    };
+    const updated = {
+      id: device.id,
+      name: `${device.name}-renamed`,
+      platform: device.platform,
+      tools: [
+        {
+          name: "fresh_tool",
+          description: "Fresh tool",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+    };
+    const client = await connectDeviceChannel(device.id, initial);
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    await waitForOnline(stub, true);
+    client.send(JSON.stringify({ type: "hostChanged", info: updated }));
+    await waitForNotice(stub, true);
+    client.send(JSON.stringify({ type: "hello", info: initial }));
+    await waitForNotice(stub, false);
+    expect(
+      await runInDurableObject(stub, async (instance) => instance.describe()),
+    ).toEqual(initial);
+    client.send(JSON.stringify({ type: "hostChanged", info: updated }));
+    await waitForNotice(stub, true);
+    const reopened = await connectDeviceChannel(device.id, updated);
+    await waitForOnline(stub, true);
+    expect(await readNoticeToken(stub)).toBeNull();
+    expect(
+      await runInDurableObject(stub, async (instance) => instance.describe()),
+    ).toEqual(updated);
+    reopened.close();
+  });
+
+  it("clears only the shown notice token and preserves a newer change", async () => {
+    const user = await createUser("host-changed-token");
+    const device = await registerDevice(user.sessionToken);
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    const initial = {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [],
+    };
+    const client = await connectDeviceChannel(device.id, initial);
+    await waitForOnline(stub, true);
+    try {
+      const firstInfo = {
+        ...initial,
+        tools: [
+          {
+            name: "first_tool",
+            description: "First",
+            inputSchema: { type: "object", properties: {} },
+          },
+        ],
+      };
+      const secondInfo = {
+        ...initial,
+        tools: [
+          {
+            name: "second_tool",
+            description: "Second",
+            inputSchema: { type: "object", properties: {} },
+          },
+        ],
+      };
+      client.send(JSON.stringify({ type: "hostChanged", info: firstInfo }));
+      await waitForNotice(stub, true);
+      const first = await runInDurableObject(stub, async (instance) =>
+        instance.snapshot(),
+      );
+      const firstToken = first!.notice!;
+      client.send(JSON.stringify({ type: "hostChanged", info: secondInfo }));
+      let secondToken: string | null = null;
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        const state = await runInDurableObject(stub, async (instance) =>
+          instance.snapshot(),
+        );
+        if (state?.notice && state.notice !== firstToken) {
+          secondToken = state.notice;
+          expect(state.info).toEqual(secondInfo);
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(secondToken).not.toBeNull();
+      await runInDurableObject(stub, async (instance) => {
+        await instance.clearNotice(firstToken);
+      });
+      expect(await readNoticeToken(stub)).toBe(secondToken);
+      await runInDurableObject(stub, async (instance) => {
+        await instance.clearNotice(secondToken!);
+      });
+      expect(await readNoticeToken(stub)).toBeNull();
+    } finally {
+      client.close();
+    }
+  });
+
+  it("closes invalid payloads with a UTF-8-safe 1008 reason", async () => {
+    const user = await createUser("invalid-close-reason");
+    const device = await registerDevice(user.sessionToken);
+    const client = await connectDeviceChannel(device.id, {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [],
+    });
+    try {
+      const closed = waitForClose(client);
+      client.send(
+        JSON.stringify({
+          type: "call",
+          call: {
+            id: "x".repeat(200),
+            name: "ping",
+            arguments: {},
+          },
+        }),
+      );
+      const event = await closed;
+      expect(event.code).toBe(1008);
+      expect(Buffer.byteLength(event.reason, "utf8")).toBeLessThanOrEqual(123);
+      expect(event.reason.length).toBeGreaterThan(0);
+    } finally {
+      client.close();
+    }
   });
 });
 

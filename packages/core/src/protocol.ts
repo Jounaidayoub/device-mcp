@@ -9,6 +9,10 @@ export const helloMessageSchema = z.object({
   type: z.literal("hello"),
   info: deviceInfoSchema,
 });
+export const hostChangedMessageSchema = z.object({
+  type: z.literal("hostChanged"),
+  info: deviceInfoSchema,
+});
 export const callMessageSchema = z.object({
   type: z.literal("call"),
   call: toolCallInputSchema,
@@ -25,6 +29,7 @@ export const cancelMessageSchema = z.object({
 
 export const protocolMessageSchema = z.discriminatedUnion("type", [
   helloMessageSchema,
+  hostChangedMessageSchema,
   callMessageSchema,
   resultMessageSchema,
   cancelMessageSchema,
@@ -32,6 +37,7 @@ export const protocolMessageSchema = z.discriminatedUnion("type", [
 export type ProtocolMessage = z.infer<typeof protocolMessageSchema>;
 
 export type HelloMessage = z.infer<typeof helloMessageSchema>;
+export type HostChangedMessage = z.infer<typeof hostChangedMessageSchema>;
 export type CallMessage = z.infer<typeof callMessageSchema>;
 export type ResultMessage = z.infer<typeof resultMessageSchema>;
 export type CancelMessage = z.infer<typeof cancelMessageSchema>;

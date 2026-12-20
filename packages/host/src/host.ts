@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { createCodingTools } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/index.js";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
@@ -16,13 +17,14 @@ import type {
   ToolCallResult,
   ToolDefinition,
 } from "@device-mcp/core";
-import type { McpExecutor } from "./mcp.js";
+import type { McpCatalog, McpExecutor } from "./mcp.js";
 
 export interface DeviceHostOptions {
   id: string;
   name: string;
   cwd?: string;
   mcp?: McpExecutor[];
+  mcpCatalog?: McpCatalog;
   maxInlineOutputBytes?: number;
   spillDir?: string;
 }
@@ -54,6 +56,7 @@ function firstLine(text: string): string {
 export interface DeviceHost {
   readonly info: DeviceInfo;
   describe(): Promise<DeviceInfo>;
+  subscribe(listener: (info: DeviceInfo) => void): () => void;
   execute(input: ToolCallInput, signal?: AbortSignal): Promise<ToolCallResult>;
   close?(): Promise<void> | void;
 }
@@ -111,26 +114,30 @@ function spillLargeTextResult(
   };
 }
 
-export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
-  const cwd = options.cwd ?? process.cwd();
-  const maxInlineOutputBytes =
-    options.maxInlineOutputBytes ?? DEFAULT_MAX_INLINE_OUTPUT_BYTES;
-  if (!Number.isSafeInteger(maxInlineOutputBytes) || maxInlineOutputBytes <= 0) {
-    throw new Error("maxInlineOutputBytes must be a positive integer");
-  }
-  const spillDir = options.spillDir?.trim();
-  if (options.spillDir !== undefined && !spillDir) {
-    throw new Error("spillDir must be a non-empty path");
-  }
-  const tools = createCodingTools(cwd);
-  const byName = new Map(tools.map((tool) => [tool.name, tool] as const));
-  const definitions: ToolDefinition[] = tools.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    inputSchema: tool.parameters as JsonObject,
-  }));
-  const mcpExecutors = options.mcp ?? [];
-  const servers = mcpExecutors.map((executor) => {
+interface McpServerEntry {
+  executor: McpExecutor;
+  instructions: string | undefined;
+  title: string;
+  description: string;
+  summary: string;
+}
+
+interface HostSnapshot {
+  info: DeviceInfo;
+  servers: McpServerEntry[];
+  mcpByName: Map<string, McpExecutor>;
+}
+
+function buildSnapshot(
+  id: string,
+  name: string,
+  platform: string,
+  baseDefinitions: readonly ToolDefinition[],
+  builtInNames: ReadonlySet<string>,
+  executors: readonly McpExecutor[],
+): HostSnapshot {
+  const definitions: ToolDefinition[] = [...baseDefinitions];
+  const servers = executors.map((executor) => {
     const instructions = executor.instructions?.trim() || undefined;
     const title = executor.title
       ? truncateWithEllipsis(
@@ -181,10 +188,10 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
   }
   const reserved = new Set([MCP_INSTRUCTIONS_TOOL]);
   const mcpByName = new Map<string, McpExecutor>();
-  for (const executor of mcpExecutors) {
+  for (const executor of executors) {
     for (const definition of executor.tools) {
       if (
-        byName.has(definition.name) ||
+        builtInNames.has(definition.name) ||
         mcpByName.has(definition.name) ||
         reserved.has(definition.name)
       ) {
@@ -194,76 +201,148 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       definitions.push(definition);
     }
   }
-  const readInstructions = (args: JsonObject): ToolCallResult => {
-    const serverArg = args.server;
-    if (serverArg !== undefined && typeof serverArg !== "string") {
-      return {
-        content: [{ type: "text", text: "Expected server to be a string." }],
-        isError: true,
-      };
-    }
-    const requested = serverArg?.trim();
-    if (!requested) {
-      const items = servers.map(
-        ({ executor, title, description, summary, instructions }) => ({
-          name: executor.name,
-          ...(title ? { title } : {}),
-          ...(description ? { description } : {}),
-          hasInstructions: Boolean(instructions),
-          ...(instructions ? { summary } : {}),
-        }),
-      );
-      return { content: [{ type: "text", text: JSON.stringify(items) }] };
-    }
-    const server = servers.find(({ executor }) => executor.name === requested);
-    if (!server) {
-      const names = servers.map(({ executor }) => executor.name).join(", ");
-      return {
-        content: [
-          {
-            type: "text",
-            text: `Unknown MCP server "${requested}". Known servers: ${names}.`,
-          },
-        ],
-        isError: true,
-      };
-    }
-    if (!server.instructions) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `MCP server "${requested}" does not publish instructions.`,
-          },
-        ],
-      };
-    }
-    const chars = Array.from(server.instructions);
-    const text =
-      chars.length > MCP_INSTRUCTIONS_MAX_CHARS
-        ? `${chars.slice(0, MCP_INSTRUCTIONS_MAX_CHARS).join("")}\n\n[Instructions truncated: showing first ${MCP_INSTRUCTIONS_MAX_CHARS} of ${chars.length} characters.]`
-        : server.instructions;
-    return { content: [{ type: "text", text }] };
-  };
-  const info: DeviceInfo = {
-    id: options.id,
-    name: options.name,
-    platform: process.platform,
-    tools: definitions,
-  };
   return {
-    info,
+    info: { id, name, platform, tools: definitions },
+    servers,
+    mcpByName,
+  };
+}
+
+function readInstructions(
+  servers: readonly McpServerEntry[],
+  args: JsonObject,
+): ToolCallResult {
+  const serverArg = args.server;
+  if (serverArg !== undefined && typeof serverArg !== "string") {
+    return {
+      content: [{ type: "text", text: "Expected server to be a string." }],
+      isError: true,
+    };
+  }
+  const requested = serverArg?.trim();
+  if (!requested) {
+    const items = servers.map(
+      ({ executor, title, description, summary, instructions }) => ({
+        name: executor.name,
+        ...(title ? { title } : {}),
+        ...(description ? { description } : {}),
+        hasInstructions: Boolean(instructions),
+        ...(instructions ? { summary } : {}),
+      }),
+    );
+    return { content: [{ type: "text", text: JSON.stringify(items) }] };
+  }
+  const server = servers.find(({ executor }) => executor.name === requested);
+  if (!server) {
+    const names = servers.map(({ executor }) => executor.name).join(", ");
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Unknown MCP server "${requested}". Known servers: ${names}.`,
+        },
+      ],
+      isError: true,
+    };
+  }
+  if (!server.instructions) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: `MCP server "${requested}" does not publish instructions.`,
+        },
+      ],
+    };
+  }
+  const chars = Array.from(server.instructions);
+  const text =
+    chars.length > MCP_INSTRUCTIONS_MAX_CHARS
+      ? `${chars.slice(0, MCP_INSTRUCTIONS_MAX_CHARS).join("")}\n\n[Instructions truncated: showing first ${MCP_INSTRUCTIONS_MAX_CHARS} of ${chars.length} characters.]`
+      : server.instructions;
+  return { content: [{ type: "text", text }] };
+}
+
+export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
+  const cwd = options.cwd ?? process.cwd();
+  const maxInlineOutputBytes =
+    options.maxInlineOutputBytes ?? DEFAULT_MAX_INLINE_OUTPUT_BYTES;
+  if (!Number.isSafeInteger(maxInlineOutputBytes) || maxInlineOutputBytes <= 0) {
+    throw new Error("maxInlineOutputBytes must be a positive integer");
+  }
+  const spillDir = options.spillDir?.trim();
+  if (options.spillDir !== undefined && !spillDir) {
+    throw new Error("spillDir must be a non-empty path");
+  }
+  const tools = createCodingTools(cwd);
+  const byName = new Map(tools.map((tool) => [tool.name, tool] as const));
+  const baseDefinitions: ToolDefinition[] = tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    inputSchema: tool.parameters as JsonObject,
+  }));
+  const builtInNames = new Set(byName.keys());
+  const platform = process.platform;
+  const mcpCatalog = options.mcpCatalog;
+  const staticExecutors = options.mcp ?? [];
+  const currentExecutors = (): readonly McpExecutor[] =>
+    mcpCatalog ? mcpCatalog.executors() : staticExecutors;
+  let snapshot = buildSnapshot(
+    options.id,
+    options.name,
+    platform,
+    baseDefinitions,
+    builtInNames,
+    currentExecutors(),
+  );
+  const listeners = new Set<(info: DeviceInfo) => void>();
+  let closed = false;
+  let unsubscribeCatalog: (() => void) | null = null;
+  const rebuild = (): void => {
+    if (closed) return;
+    const next = buildSnapshot(
+      options.id,
+      options.name,
+      platform,
+      baseDefinitions,
+      builtInNames,
+      currentExecutors(),
+    );
+    const changed = !isDeepStrictEqual(snapshot.info.tools, next.info.tools);
+    snapshot = next;
+    if (!changed) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener(next.info);
+      } catch {}
+    }
+  };
+  if (mcpCatalog) {
+    unsubscribeCatalog = mcpCatalog.subscribe(rebuild);
+  }
+  return {
+    get info(): DeviceInfo {
+      return snapshot.info;
+    },
     async describe(): Promise<DeviceInfo> {
-      return info;
+      return snapshot.info;
+    },
+    subscribe(listener: (info: DeviceInfo) => void): () => void {
+      if (closed) return () => {};
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     async execute(
       input: ToolCallInput,
       signal?: AbortSignal,
     ): Promise<ToolCallResult> {
-      if (servers.length > 0 && input.name === MCP_INSTRUCTIONS_TOOL) {
-        return readInstructions(input.arguments);
+      const current = snapshot;
+      if (current.servers.length > 0 && input.name === MCP_INSTRUCTIONS_TOOL) {
+        return readInstructions(current.servers, input.arguments);
       }
-      const proxied = mcpByName.get(input.name);
+      const proxied = current.mcpByName.get(input.name);
       if (proxied) {
         try {
           const res = await proxied.execute(input.name, input.arguments, signal);
@@ -296,8 +375,17 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       }
     },
     async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      unsubscribeCatalog?.();
+      unsubscribeCatalog = null;
+      listeners.clear();
+      if (mcpCatalog) {
+        await mcpCatalog.close();
+        return;
+      }
       await Promise.all(
-        (options.mcp ?? []).map((executor) => executor.close().catch(() => {})),
+        staticExecutors.map((executor) => executor.close().catch(() => {})),
       );
     },
   };

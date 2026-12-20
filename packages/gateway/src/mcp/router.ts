@@ -33,7 +33,7 @@ mcpRouter.all("/mcp", async (c) => {
       const devices = await loadUserDevices(c.env, userId, {
         callTimeoutMs: config.deviceCallTimeoutMs,
       });
-      return serveMcp(buildTools(devices, config.codemode), request, authInfo);
+      return serveMcp(buildTools(devices, config), request, authInfo);
     },
     { resource, issuer: `${base}/api/auth` },
   );

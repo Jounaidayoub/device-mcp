@@ -56,6 +56,7 @@ describe("gateway runtime env", () => {
       deviceCallTimeoutMs: DEFAULT_DEVICE_CALL_TIMEOUT_MS,
       socketStaleThresholdMs: DEFAULT_SOCKET_STALE_THRESHOLD_MS,
       onlineProbeTimeoutMs: DEFAULT_ONLINE_PROBE_TIMEOUT_MS,
+      catalogNotices: true,
     });
     expect(DEFAULT_DEVICE_CALL_TIMEOUT_MS).toBe(120_000);
     expect(DEFAULT_SOCKET_STALE_THRESHOLD_MS).toBe(75_000);
@@ -81,6 +82,7 @@ describe("gateway runtime env", () => {
         GATEWAY_DEVICE_CALL_TIMEOUT_MS: "60000",
         GATEWAY_SOCKET_STALE_THRESHOLD_MS: "90000",
         GATEWAY_ONLINE_PROBE_TIMEOUT_MS: "2500",
+        GATEWAY_CATALOG_NOTICES: "false",
       }),
     );
     expect(config).toEqual({
@@ -93,7 +95,19 @@ describe("gateway runtime env", () => {
       deviceCallTimeoutMs: 60_000,
       socketStaleThresholdMs: 90_000,
       onlineProbeTimeoutMs: 2500,
+      catalogNotices: false,
     });
+    expect(
+      readGatewayConfig(envWith({ GATEWAY_CATALOG_NOTICES: " TRUE " }))
+        .catalogNotices,
+    ).toBe(true);
+    expect(
+      readGatewayConfig(envWith({ GATEWAY_CATALOG_NOTICES: "0" }))
+        .catalogNotices,
+    ).toBe(false);
+    expect(() =>
+      readGatewayConfig(envWith({ GATEWAY_CATALOG_NOTICES: "yes" })),
+    ).toThrow(GatewayConfigError);
   });
 
   it("derives device call timeout so it never precedes codemode timeout", () => {
@@ -169,7 +183,7 @@ describe("gateway runtime env", () => {
         CODEMODE_MAX_TOOL_CALLS: "1",
       }),
     ).codemode;
-    const fromEnv = buildTools(devices, envOptions)[0]!;
+    const fromEnv = buildTools(devices, { codemode: envOptions })[0]!;
     expect(fromEnv.description).toContain("The catalog is partial.");
     const limited = await fromEnv.handler(
       {
@@ -180,9 +194,11 @@ describe("gateway runtime env", () => {
     expect(limited.isError).toBe(true);
 
     const explicitOverride = buildTools(devices, {
-      ...envOptions,
-      tokenBudget: 2_000,
-      maxToolCalls: 25,
+      codemode: {
+        ...envOptions,
+        tokenBudget: 2_000,
+        maxToolCalls: 25,
+      },
     })[0]!;
     expect(explicitOverride.description).toContain(
       "The catalog is complete. Do not guess tool names.",
