@@ -48,6 +48,14 @@ export function connectDevice(
   const { host, token, deviceId, onFatal, onOpen } = options;
   const pingIntervalMs = options.pingIntervalMs ?? defaultPingIntervalMs;
   const pongTimeoutMs = options.pongTimeoutMs ?? defaultPongTimeoutMs;
+  for (const [label, value] of [
+    ["pingIntervalMs", pingIntervalMs],
+    ["pongTimeoutMs", pongTimeoutMs],
+  ] as const) {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(`${label} must be a positive integer`);
+    }
+  }
   if (host.info.id !== deviceId) {
     throw new DeviceIdentityMismatchError(deviceId, host.info.id);
   }

@@ -31,7 +31,7 @@ When any tool returns `{ type: "image", data, mimeType }` content blocks (such a
 
 ### Safety, execution limits, and known limitations
 
-- `timeoutMs`: wall-clock execution timeout (default `30_000` ms). Invalid limit values (such as `timeoutMs: 0`) are caught at initialization and returned as structured `ExecutionFailure` diagnostics rather than uncaught exceptions.
+- `timeoutMs`: wall-clock execution timeout (default `120_000` ms). Invalid limit values (such as `timeoutMs: 0`) are caught at initialization and returned as structured `ExecutionFailure` diagnostics rather than uncaught exceptions.
 - `maxToolCalls`: maximum tool invocations per script run (default `25`).
 - `maxOutputBytes`: maximum retained output/log bytes (default `65_536` bytes).
 - `AbortSignal`: caller aborts and timeout interruptions cancel the Effect fiber and abort the underlying tool's `AbortSignal` (triggering `cancelCall` on `DeviceChannel` in the gateway).
@@ -46,12 +46,35 @@ The `codemode` tool description is rendered with a ~2,000-token inline budget:
 - When the inline catalog is **complete**, states `"The catalog is complete. Do not guess tool names."` and omits `search(...)` from the description.
 - When **partial**, includes `SEARCH_SIGNATURE` and warns that each result's `path` is a call expression to write as code (never `tools[path]`).
 
+### Runtime configuration
+
+Precedence is package default < environment variable < explicit per-call/method option. Gateway env values are parsed and validated at request/config read time; invalid values fail with a configuration error. There are no per-request query overrides for limits.
+
+Gateway Worker env vars (`packages/gateway/src/env.ts`, `wrangler.jsonc` vars, `.dev.vars`):
+
+- `CODEMODE_TIMEOUT_MS` (default `120000`): passed to `buildTools` as `CodeModeOptions.timeoutMs`.
+- `CODEMODE_MAX_TOOL_CALLS` (default `25`): passed as `CodeModeOptions.maxToolCalls`.
+- `CODEMODE_MAX_OUTPUT_BYTES` (default `65536`): passed as `CodeModeOptions.maxOutputBytes`.
+- `CODEMODE_TOKEN_BUDGET` (default `2000`): passed as `CodeModeOptions.tokenBudget`.
+- `GATEWAY_DEVICE_CALL_TIMEOUT_MS` (default `120000`): timeout passed from `loadUserDevices` to `DeviceChannel.callTool` and used as the DO fallback. The effective value is derived as `max(configured, CODEMODE_TIMEOUT_MS)` so a device tool call never times out before the enclosing Code Mode script timeout; an explicit per-call `callTool(input, timeoutMs)` argument still overrides it.
+- `GATEWAY_SOCKET_STALE_THRESHOLD_MS` (default `75000`): active-socket staleness threshold read by `DeviceChannel` (`selectActiveSocket`) when checking online state and routing calls. Keep this greater than the host heartbeat `DEVICE_MCP_PING_INTERVAL_MS + DEVICE_MCP_PONG_TIMEOUT_MS` (defaults `30000 + 10000 = 40000 < 75000`).
+- `GATEWAY_ONLINE_PROBE_TIMEOUT_MS` (default `1500`): timeout used by `GET /devices` when probing each device Durable Object for online state.
+
+Host/CLI env vars (read by `device-mcp run` in `packages/cli/src/config.ts`):
+
+- `DEVICE_MCP_MAX_INLINE_OUTPUT_BYTES` (default `65536`): passed to `createDeviceHost` `maxInlineOutputBytes` (positive integer).
+- `DEVICE_MCP_SPILL_DIR` (default `<os tmpdir>/device-mcp-output`): passed to `createDeviceHost` `spillDir`; must be a non-empty path when set.
+- `DEVICE_MCP_CWD` (default process cwd): passed to `createDeviceHost` `cwd` for Pi tools.
+- `DEVICE_MCP_PING_INTERVAL_MS` (default `30000`) and `DEVICE_MCP_PONG_TIMEOUT_MS` (default `10000`): passed to `connectDevice` heartbeat options (positive integers). CLI validation requires `pingIntervalMs + pongTimeoutMs < gateway stale threshold` (`GATEWAY_SOCKET_STALE_THRESHOLD_MS` when present in the host environment, otherwise the gateway default `75000`); otherwise startup fails with a clear error.
+- `DEVICE_MCP_CONFIG_DIR`: overrides the app config directory (default `<OS app config>/device-mcp`); `credential.json` and `mcp.json` are resolved under this directory.
+
 ## Repository layout
 
 - `packages/codemode/src/types.ts` — generic `CallableTool`, `ToolNamespace`, `ToolEntry`, `CodeModeOptions`, and `CodeModeTool` contracts.
 - `packages/codemode/src/catalog.ts` — budgeted tool description renderer and complete/partial LLM guidance.
 - `packages/codemode/src/index.ts` — thin `@opencode/codemode` wrapper (`createCodeModeTool`), Effect boundary, and out-of-band image passthrough.
 - `packages/codemode/test/codemode.test.ts` — generic unit, search, self-correcting error, catalog, isolation, limit, and image tests (`node --test`).
+- `packages/gateway/src/env.ts` — gateway env types, defaults, positive-integer validation, and derived runtime configuration.
 - `packages/gateway/src/mcp/tools.ts` — thin gateway adapter mapping `UserDevices` to `ToolEntry[]` (`list_devices` + per-device namespaces) and wrapping `createCodeModeTool` for `serveMcp`.
 - `packages/gateway/src/mcp/router.ts` and `packages/gateway/src/mcp/serve.ts` — `/mcp` Hono route and `McpServer` Streamable HTTP wiring.
 - `packages/gateway/src/mcp/devices.ts` — `loadUserDevices`, `resolveDevice`, and `DeviceChannel` RPC adapter with abort cancellation.

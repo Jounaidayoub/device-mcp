@@ -8,9 +8,7 @@ import {
   revokeDeviceById,
   revokeOwnedDevice,
 } from "../devices";
-import type { Env } from "../env";
-
-const onlineTimeoutMs = 1500;
+import { readGatewayConfig, type Env } from "../env";
 
 interface ChannelStub {
   describe(): Promise<DeviceInfo | null>;
@@ -22,6 +20,7 @@ interface ChannelNamespace {
 
 async function isOnline(env: Env, id: string): Promise<boolean> {
   const channels = env.DEVICE_CHANNEL as unknown as ChannelNamespace;
+  const onlineTimeoutMs = readGatewayConfig(env).onlineProbeTimeoutMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(false), onlineTimeoutMs);

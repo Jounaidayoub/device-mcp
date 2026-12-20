@@ -24,6 +24,7 @@ export interface DeviceHostOptions {
   cwd?: string;
   mcp?: McpExecutor[];
   maxInlineOutputBytes?: number;
+  spillDir?: string;
 }
 
 export const DEFAULT_MAX_INLINE_OUTPUT_BYTES = 65_536;
@@ -58,6 +59,7 @@ function spillLargeTextResult(
   maxBytes: number,
   callId: string,
   deviceName: string,
+  spillDir?: string,
 ): ToolCallResult {
   const textBlocks = result.content.filter(
     (item): item is Extract<ToolCallContent, { type: "text" }> =>
@@ -71,7 +73,7 @@ function spillLargeTextResult(
   const safeId = callId.replace(/[^a-zA-Z0-9_-]/g, "_") || "output";
   let footer = `\n\n[Output truncated: ${totalBytes} bytes total (showing first ${maxBytes} bytes).`;
   try {
-    const dir = path.join(os.tmpdir(), "device-mcp-output");
+    const dir = spillDir ?? path.join(os.tmpdir(), "device-mcp-output");
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const filePath = path.join(dir, `${safeId}.txt`);
     fs.writeFileSync(filePath, fullText, { encoding: "utf8", mode: 0o600 });
@@ -89,7 +91,15 @@ function spillLargeTextResult(
 
 export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
   const cwd = options.cwd ?? process.cwd();
-  const maxInlineOutputBytes = options.maxInlineOutputBytes ?? DEFAULT_MAX_INLINE_OUTPUT_BYTES;
+  const maxInlineOutputBytes =
+    options.maxInlineOutputBytes ?? DEFAULT_MAX_INLINE_OUTPUT_BYTES;
+  if (!Number.isSafeInteger(maxInlineOutputBytes) || maxInlineOutputBytes <= 0) {
+    throw new Error("maxInlineOutputBytes must be a positive integer");
+  }
+  const spillDir = options.spillDir?.trim();
+  if (options.spillDir !== undefined && !spillDir) {
+    throw new Error("spillDir must be a non-empty path");
+  }
   const tools = createCodingTools(cwd);
   const byName = new Map(tools.map((tool) => [tool.name, tool] as const));
   const definitions: ToolDefinition[] = tools.map((tool) => ({
@@ -126,7 +136,13 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       if (proxied) {
         try {
           const res = await proxied.execute(input.name, input.arguments, signal);
-          return spillLargeTextResult(res, maxInlineOutputBytes, input.id, options.name);
+          return spillLargeTextResult(
+            res,
+            maxInlineOutputBytes,
+            input.id,
+            options.name,
+            spillDir,
+          );
         } catch (error) {
           throw new ToolExecutionError(input.id, input.name, error);
         }
@@ -137,7 +153,13 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       }
       try {
         const result = await tool.execute(input.id, input.arguments, signal);
-        return spillLargeTextResult(toToolCallResult(result), maxInlineOutputBytes, input.id, options.name);
+        return spillLargeTextResult(
+          toToolCallResult(result),
+          maxInlineOutputBytes,
+          input.id,
+          options.name,
+          spillDir,
+        );
       } catch (error) {
         throw new ToolExecutionError(input.id, input.name, error);
       }

@@ -4,6 +4,6 @@ export {
   loadUserDevices,
   resolveDevice,
 } from "./devices";
-export type { Device, UserDevices } from "./devices";
+export type { Device, LoadUserDevicesOptions, UserDevices } from "./devices";
 export { buildTools, type ToolSpec } from "./tools";
 export { serveMcp } from "./serve";

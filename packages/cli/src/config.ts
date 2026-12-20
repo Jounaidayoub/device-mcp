@@ -1,10 +1,18 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import type { McpServerConfig, McpServers } from "@device-mcp/host";
+import { dirname, join, resolve } from "node:path";
+import {
+  DEFAULT_MAX_INLINE_OUTPUT_BYTES,
+  type McpServerConfig,
+  type McpServers,
+} from "@device-mcp/host";
 
 export const defaultGatewayUrl =
   "https://device-mcp-gateway.jounaidayoub1.workers.dev";
+
+export const DEFAULT_PING_INTERVAL_MS = 30_000;
+export const DEFAULT_PONG_TIMEOUT_MS = 10_000;
+export const DEFAULT_GATEWAY_STALE_THRESHOLD_MS = 75_000;
 
 export interface StoredCredential {
   gatewayUrl: string;
@@ -12,6 +20,14 @@ export interface StoredCredential {
   deviceToken?: string;
   deviceName?: string;
   platform?: string;
+}
+
+export interface DeviceRuntimeConfig {
+  maxInlineOutputBytes: number;
+  spillDir?: string;
+  cwd: string;
+  pingIntervalMs: number;
+  pongTimeoutMs: number;
 }
 
 export function stripTrailingSlash(value: string): string {
@@ -35,6 +51,8 @@ export function resolveGatewayUrl(explicit?: string): string {
 }
 
 function configDir(): string {
+  const override = process.env.DEVICE_MCP_CONFIG_DIR?.trim();
+  if (override) return resolve(override);
   const home = homedir();
   let base: string;
   if (process.platform === "win32") {
@@ -45,6 +63,62 @@ function configDir(): string {
     base = process.env.XDG_CONFIG_HOME ?? join(home, ".config");
   }
   return join(base, "device-mcp");
+}
+
+export function parsePositiveIntEnv(
+  name: string,
+  value: string | undefined,
+  fallback: number,
+): number {
+  const trimmed = value?.trim();
+  if (!trimmed) return fallback;
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`${name} must be a positive integer`);
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error(`${name} must be a positive integer`);
+  }
+  return parsed;
+}
+
+export function deviceRuntimeConfigFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): DeviceRuntimeConfig {
+  const maxInlineOutputBytes = parsePositiveIntEnv(
+    "DEVICE_MCP_MAX_INLINE_OUTPUT_BYTES",
+    env.DEVICE_MCP_MAX_INLINE_OUTPUT_BYTES,
+    DEFAULT_MAX_INLINE_OUTPUT_BYTES,
+  );
+  const pingIntervalMs = parsePositiveIntEnv(
+    "DEVICE_MCP_PING_INTERVAL_MS",
+    env.DEVICE_MCP_PING_INTERVAL_MS,
+    DEFAULT_PING_INTERVAL_MS,
+  );
+  const pongTimeoutMs = parsePositiveIntEnv(
+    "DEVICE_MCP_PONG_TIMEOUT_MS",
+    env.DEVICE_MCP_PONG_TIMEOUT_MS,
+    DEFAULT_PONG_TIMEOUT_MS,
+  );
+  const staleThresholdMs = parsePositiveIntEnv(
+    "GATEWAY_SOCKET_STALE_THRESHOLD_MS",
+    env.GATEWAY_SOCKET_STALE_THRESHOLD_MS,
+    DEFAULT_GATEWAY_STALE_THRESHOLD_MS,
+  );
+  if (pingIntervalMs + pongTimeoutMs >= staleThresholdMs) {
+    throw new Error(
+      `DEVICE_MCP_PING_INTERVAL_MS + DEVICE_MCP_PONG_TIMEOUT_MS must be less than the gateway stale threshold (${staleThresholdMs}ms)`,
+    );
+  }
+  const spillDir = env.DEVICE_MCP_SPILL_DIR?.trim() || undefined;
+  const cwd = env.DEVICE_MCP_CWD?.trim() || process.cwd();
+  return {
+    maxInlineOutputBytes,
+    ...(spillDir !== undefined ? { spillDir } : {}),
+    cwd,
+    pingIntervalMs,
+    pongTimeoutMs,
+  };
 }
 
 export function credentialPath(): string {
