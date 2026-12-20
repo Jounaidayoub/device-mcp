@@ -30,6 +30,16 @@ interface Pending {
 }
 
 const DEFAULT_STALE_THRESHOLD_MS = DEFAULT_SOCKET_STALE_THRESHOLD_MS;
+const DEVICE_INFO_KEY = "deviceInfo";
+const CATALOG_NOTICE_KEY = "catalogNotice";
+
+function closeReason(message: string): string {
+  const bytes = new TextEncoder().encode(message);
+  if (bytes.length <= 123) return message;
+  let end = 123;
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
+  return new TextDecoder().decode(bytes.subarray(0, end));
+}
 
 export interface SocketLike {
   readonly readyState: number;
@@ -90,7 +100,7 @@ export class DeviceChannel extends DurableObject<Env> {
 
   private async dropDevice() {
     this.failPending(new DeviceOfflineError(this.deviceId()));
-    await this.ctx.storage.delete("deviceInfo");
+    await this.ctx.storage.delete([DEVICE_INFO_KEY, CATALOG_NOTICE_KEY]);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -113,7 +123,7 @@ export class DeviceChannel extends DurableObject<Env> {
       connectionId: crypto.randomUUID(),
       acceptedAt,
     } satisfies Attachment);
-    await this.ctx.storage.delete("deviceInfo");
+    await this.ctx.storage.delete([DEVICE_INFO_KEY, CATALOG_NOTICE_KEY]);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -128,7 +138,10 @@ export class DeviceChannel extends DurableObject<Env> {
           : new TextDecoder().decode(message);
       parsed = parseProtocolMessage(JSON.parse(text));
     } catch (error) {
-      ws.close(1008, error instanceof Error ? error.message : "invalid wire");
+      ws.close(
+        1008,
+        closeReason(error instanceof Error ? error.message : "invalid wire"),
+      );
       return;
     }
     switch (parsed.type) {
@@ -140,11 +153,48 @@ export class DeviceChannel extends DurableObject<Env> {
         if (parsed.info.id !== expected) {
           ws.close(
             1008,
-            new DeviceIdentityMismatchError(expected, parsed.info.id).message,
+            closeReason(
+              new DeviceIdentityMismatchError(expected, parsed.info.id).message,
+            ),
           );
           return;
         }
-        await this.ctx.storage.put("deviceInfo", parsed.info);
+        await this.ctx.storage.put(DEVICE_INFO_KEY, parsed.info);
+        await this.ctx.storage.delete(CATALOG_NOTICE_KEY);
+        return;
+      }
+      case "hostChanged": {
+        if (this.activeSocket() !== ws) {
+          ws.close(DEVICE_REPLACED_CLOSE_CODE, "replaced");
+          return;
+        }
+        if (parsed.info.id !== expected) {
+          ws.close(
+            1008,
+            closeReason(
+              new DeviceIdentityMismatchError(expected, parsed.info.id).message,
+            ),
+          );
+          return;
+        }
+        const current = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
+        if (
+          !current ||
+          current.id !== parsed.info.id ||
+          current.id !== this.deviceId()
+        ) {
+          ws.close(
+            1008,
+            closeReason(
+              new InvalidWireError("unexpected hostChanged before hello").message,
+            ),
+          );
+          return;
+        }
+        await this.ctx.storage.put({
+          [DEVICE_INFO_KEY]: parsed.info,
+          [CATALOG_NOTICE_KEY]: crypto.randomUUID(),
+        });
         return;
       }
       case "result": {
@@ -160,7 +210,9 @@ export class DeviceChannel extends DurableObject<Env> {
       case "call":
         ws.close(
           1008,
-          new InvalidWireError(`unexpected ${parsed.type} from device`).message,
+          closeReason(
+            new InvalidWireError(`unexpected ${parsed.type} from device`).message,
+          ),
         );
         return;
     }
@@ -182,9 +234,33 @@ export class DeviceChannel extends DurableObject<Env> {
 
   async describe(): Promise<DeviceInfo | null> {
     if (!this.activeSocket()) return null;
-    const info = await this.ctx.storage.get<DeviceInfo>("deviceInfo");
+    const info = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
     if (!info || info.id !== this.deviceId()) return null;
     return info;
+  }
+
+  async snapshot(): Promise<{
+    info: DeviceInfo;
+    notice: string | null;
+  } | null> {
+    if (!this.activeSocket()) return null;
+    const values = await this.ctx.storage.get([
+      DEVICE_INFO_KEY,
+      CATALOG_NOTICE_KEY,
+    ]);
+    const info = values.get(DEVICE_INFO_KEY) as DeviceInfo | undefined;
+    if (!info || info.id !== this.deviceId()) return null;
+    const notice = values.get(CATALOG_NOTICE_KEY);
+    return { info, notice: typeof notice === "string" ? notice : null };
+  }
+
+  async clearNotice(token: string): Promise<void> {
+    if (!token) return;
+    await this.ctx.storage.transaction(async (transaction) => {
+      if ((await transaction.get<string>(CATALOG_NOTICE_KEY)) === token) {
+        await transaction.delete(CATALOG_NOTICE_KEY);
+      }
+    });
   }
 
   async callTool(
@@ -246,6 +322,6 @@ export class DeviceChannel extends DurableObject<Env> {
         ws.close(4001, "device revoked");
       } catch {}
     }
-    await this.ctx.storage.delete("deviceInfo");
+    await this.ctx.storage.delete([DEVICE_INFO_KEY, CATALOG_NOTICE_KEY]);
   }
 }

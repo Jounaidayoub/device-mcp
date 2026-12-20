@@ -55,6 +55,14 @@ The `codemode` tool description is rendered with a ~2,000-token inline budget:
 - When the inline catalog is **complete**, states `"The catalog is complete. Do not guess tool names."` and omits `search(...)` from the description.
 - When **partial**, includes `SEARCH_SIGNATURE` and warns that each result's `path` is a call expression to write as code (never `tools[path]`).
 
+### Hot-reloaded device catalogs and ephemeral hints
+
+- The host watches its MCP config and upstream `tools.listChanged`, keeps a live catalog, removes dead server tools immediately, drains in-flight calls before closing replaced/removed servers, and sends `hostChanged` with the full `DeviceInfo` when its tool list changes. The device Durable Object stores the updated snapshot and pending notice token together in one atomic write.
+- Every `/mcp` request loads fresh device tools and the pending notice in one Durable Object RPC/storage read, so `tools/list`, `list_devices`, `search(...)`, `mcp_instructions`, and tool calls see the updated catalog on the next request without a D1 migration or stateful MCP session.
+- When an online device's tools change, the next `codemode` result appends a short informational hint for up to three changed devices (sorted, sanitized/truncated display names) plus an overflow summary. The hint notes the catalog change and current tool count, and lists available discovery paths (`await tools.list_devices()`, `search({ namespace })`, and conditionally `tools.<namespace>.mcp_instructions({})` when the device snapshot exposes that tool) without dictating steps. Clearing compares the shown notice token so a newer catalog change is not swallowed, and hints never cross device owners.
+- `GATEWAY_CATALOG_NOTICES` (default `true`) disables the hint without disabling catalog updates.
+- The gateway remains stateless legacy Streamable HTTP and does not send MCP protocol `notifications/tools/list_changed`.
+
 ### Runtime configuration
 
 Precedence is package default < environment variable < explicit per-call/method option. Gateway env values are parsed and validated at request/config read time; invalid values fail with a configuration error. There are no per-request query overrides for limits.
@@ -68,6 +76,7 @@ Gateway Worker env vars (`packages/gateway/src/env.ts`, `wrangler.jsonc` vars, `
 - `GATEWAY_DEVICE_CALL_TIMEOUT_MS` (default `120000`): timeout passed from `loadUserDevices` to `DeviceChannel.callTool` and used as the DO fallback. The effective value is derived as `max(configured, CODEMODE_TIMEOUT_MS)` so a device tool call never times out before the enclosing Code Mode script timeout; an explicit per-call `callTool(input, timeoutMs)` argument still overrides it.
 - `GATEWAY_SOCKET_STALE_THRESHOLD_MS` (default `75000`): active-socket staleness threshold read by `DeviceChannel` (`selectActiveSocket`) when checking online state and routing calls. Keep this greater than the host heartbeat `DEVICE_MCP_PING_INTERVAL_MS + DEVICE_MCP_PONG_TIMEOUT_MS` (defaults `30000 + 10000 = 40000 < 75000`).
 - `GATEWAY_ONLINE_PROBE_TIMEOUT_MS` (default `1500`): timeout used by `GET /devices` when probing each device Durable Object for online state.
+- `GATEWAY_CATALOG_NOTICES` (default `true`): controls the ephemeral `codemode` result hint for changed device catalogs.
 
 Host/CLI env vars (read by `device-mcp run` in `packages/cli/src/config.ts`):
 
@@ -92,7 +101,7 @@ Host/CLI env vars (read by `device-mcp run` in `packages/cli/src/config.ts`):
 
 ## Future / not built
 
-- Runtime MCP `notifications/tools/list_changed` delta updates when devices connect, disconnect, or change tool catalogs mid-session.
+- Runtime MCP `notifications/tools/list_changed` protocol delivery to already-connected MCP clients when devices connect, disconnect, or change tool catalogs mid-session (catalog updates and ephemeral `codemode` hints are current behavior; MCP protocol notifications are not built).
 - Durable/resumable long-running script suspension (`program.suspend` / `resume`) across requests.
 - Host-side or per-tool approval hooks and policy gates inside `codemode`.
 

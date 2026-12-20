@@ -8,7 +8,8 @@ import { listActiveDevices } from "../devices";
 import { readGatewayConfig, type Env } from "../env";
 
 interface ChannelStub {
-  describe(): Promise<DeviceInfo | null>;
+  snapshot(): Promise<{ info: DeviceInfo; notice: string | null } | null>;
+  clearNotice(token: string): Promise<void>;
   callTool(
     input: {
       id: string;
@@ -44,9 +45,15 @@ export interface Device {
   ): Promise<ToolCallResult>;
 }
 
+export interface DeviceNotice {
+  readonly device: Device;
+  clear(): Promise<void>;
+}
+
 export interface UserDevices {
   list(): Device[];
   resolve(identifier: string): Device;
+  notices?(): readonly DeviceNotice[];
 }
 
 export interface LoadUserDevicesOptions {
@@ -81,16 +88,18 @@ export async function loadUserDevices(
   const channels = env.DEVICE_CHANNEL as unknown as ChannelNamespace;
   const callTimeoutMs =
     options.callTimeoutMs ?? readGatewayConfig(env).deviceCallTimeoutMs;
-  const devices: Device[] = await Promise.all(
+  const loaded = await Promise.all(
     rows.map(async (row) => {
       const stub = channels.getByName(row.id);
-      const info = await stub.describe().catch(() => null);
+      const state = await stub.snapshot().catch(() => null);
+      const info = state?.info ?? null;
+      const notice = state?.notice ?? null;
       const id = row.id;
       const name = info?.name ?? row.name;
       const platform = info?.platform ?? row.platform;
       const online = info !== null;
       const tools = info?.tools ?? [];
-      return {
+      const device: Device = {
         id,
         name,
         platform,
@@ -134,11 +143,24 @@ export async function loadUserDevices(
           }
         },
       };
+      const noticeEntry: DeviceNotice | null =
+        online && notice
+          ? {
+              device,
+              clear: () => stub.clearNotice(notice),
+            }
+          : null;
+      return { device, notice: noticeEntry };
     }),
+  );
+  const devices = loaded.map((entry) => entry.device);
+  const notices = loaded.flatMap((entry) =>
+    entry.notice ? [entry.notice] : [],
   );
 
   return {
     list: () => devices,
     resolve: (identifier: string) => resolveDevice(devices, identifier),
+    notices: () => notices,
   };
 }

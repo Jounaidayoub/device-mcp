@@ -7,6 +7,7 @@ import {
   DEVICE_REPLACED_CLOSE_CODE,
   DeviceAuthRejectedError,
 } from "@device-mcp/core";
+import type { DeviceInfo } from "@device-mcp/core";
 import { connectDevice } from "../dist/index.js";
 import type { ConnectDeviceOptions, DeviceHost } from "../dist/index.js";
 
@@ -28,19 +29,40 @@ async function waitFor(
 
 interface Harness {
   gatewayUrl: string;
+  deviceId: string;
   connections: number;
   hellos: unknown[];
+  hostChanged: unknown[];
   fatals: Error[];
   opens: number;
   resultMessages: unknown[];
+  setHostInfo: (info: DeviceInfo) => void;
   close: () => Promise<void>;
 }
 
-function stubHost(deviceId: string): DeviceHost {
-  return {
-    info: { id: deviceId, name: "host", platform: "linux", tools: [] },
+function stubHost(deviceId: string): {
+  host: DeviceHost;
+  setInfo: (info: DeviceInfo) => void;
+} {
+  let info: DeviceInfo = {
+    id: deviceId,
+    name: "host",
+    platform: "linux",
+    tools: [],
+  };
+  const listeners = new Set<(next: DeviceInfo) => void>();
+  const host: DeviceHost = {
+    get info() {
+      return info;
+    },
     async describe() {
-      return this.info;
+      return info;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     async execute(input) {
       return {
@@ -48,6 +70,11 @@ function stubHost(deviceId: string): DeviceHost {
       };
     },
   };
+  const setInfo = (next: DeviceInfo): void => {
+    info = next;
+    for (const listener of [...listeners]) listener(info);
+  };
+  return { host, setInfo };
 }
 
 async function startGateway(
@@ -66,6 +93,7 @@ async function startGateway(
   const wss = new WebSocketServer({ noServer: true });
   let connections = 0;
   const hellos: unknown[] = [];
+  const hostChanged: unknown[] = [];
   const resultMessages: unknown[] = [];
   server.on("upgrade", (req, socket, head) => {
     connections += 1;
@@ -89,6 +117,7 @@ async function startGateway(
       const parsed: unknown = JSON.parse(text);
       const type = (parsed as { type?: unknown }).type;
       if (type === "hello") hellos.push(parsed);
+      if (type === "hostChanged") hostChanged.push(parsed);
       if (type === "result") resultMessages.push(parsed);
     });
     onConnection(ws, index);
@@ -100,13 +129,14 @@ async function startGateway(
   const port =
     typeof address === "object" && address !== null ? address.port : 0;
   const deviceId = crypto.randomUUID();
+  const stub = stubHost(deviceId);
   const fatals: Error[] = [];
   let opens = 0;
   const handle = connectDevice({
     gatewayUrl: `http://127.0.0.1:${port}`,
     deviceId,
     token: "device-token",
-    host: stubHost(deviceId),
+    host: stub.host,
     onFatal: (error) => {
       fatals.push(error);
     },
@@ -118,15 +148,18 @@ async function startGateway(
   const getOpens = () => opens;
   return {
     gatewayUrl: `http://127.0.0.1:${port}`,
+    deviceId,
     get connections() {
       return connections;
     },
     hellos,
+    hostChanged,
     fatals,
     get opens() {
       return getOpens();
     },
     resultMessages,
+    setHostInfo: stub.setInfo,
     close: async () => {
       handle.close();
       for (const client of wss.clients) client.terminate();
@@ -322,6 +355,77 @@ describe("connectDevice", () => {
         /ran bash/,
       );
       assert.notEqual(result.result?.isError, true);
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("sends hello on open then hostChanged with full info on host change", async () => {
+    const gateway = await startGateway(() => {});
+    try {
+      await waitFor(() => gateway.hellos.length === 1, "hello");
+      const nextInfo: DeviceInfo = {
+        id: gateway.deviceId,
+        name: "host",
+        platform: "linux",
+        tools: [
+          {
+            name: "dynamic_tool",
+            description: "Dynamic",
+            inputSchema: { type: "object", properties: {} },
+          },
+        ],
+      };
+      gateway.setHostInfo(nextInfo);
+      await waitFor(() => gateway.hostChanged.length === 1, "hostChanged");
+      assert.deepEqual(gateway.hostChanged[0], {
+        type: "hostChanged",
+        info: nextInfo,
+      });
+      const hello = gateway.hellos[0] as { info?: { tools?: unknown[] } };
+      assert.equal(hello.info?.tools?.length, 0);
+    } finally {
+      await gateway.close();
+    }
+  });
+
+  it("does not send while offline and sends latest info in reconnect hello", async () => {
+    let firstClosed = false;
+    const gateway = await startGateway((ws, index) => {
+      if (index !== 1) return;
+      ws.on("close", () => {
+        firstClosed = true;
+      });
+      ws.on("message", (data) => {
+        const parsed = JSON.parse(data.toString()) as { type?: unknown };
+        if (parsed.type === "hello") ws.terminate();
+      });
+    });
+    try {
+      await waitFor(
+        () => gateway.hellos.length === 1 && firstClosed,
+        "first connection offline",
+      );
+      const nextInfo: DeviceInfo = {
+        id: gateway.deviceId,
+        name: "host",
+        platform: "linux",
+        tools: [
+          {
+            name: "offline_tool",
+            description: "Offline",
+            inputSchema: { type: "object", properties: {} },
+          },
+        ],
+      };
+      gateway.setHostInfo(nextInfo);
+      assert.equal(gateway.hostChanged.length, 0);
+      await waitFor(() => gateway.hellos.length >= 2, "reconnect hello");
+      assert.equal(gateway.hostChanged.length, 0);
+      const hello = gateway.hellos[1] as { info?: DeviceInfo };
+      assert.deepEqual(hello.info, nextInfo);
+      await sleep(120);
+      assert.equal(gateway.hostChanged.length, 0);
     } finally {
       await gateway.close();
     }
