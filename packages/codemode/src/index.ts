@@ -134,11 +134,11 @@ function normalizeToolResult(
 ): unknown {
   if (result.isError) {
     const text = extractText(result);
-    if (result.structuredContent !== undefined) {
-      const details = serializeValue(result.structuredContent);
-      throw toolError(text ? text + "\n" + details : details || "Tool execution failed.");
-    }
-    throw toolError(text || "Tool execution failed.");
+    const details =
+      result.structuredContent !== undefined
+        ? serializeValue(result.structuredContent)
+        : "";
+    throw toolError(text || details || "Tool execution failed.");
   }
 
   const imageRefs: CapturedImageRef[] = [];

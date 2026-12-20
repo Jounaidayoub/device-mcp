@@ -5,7 +5,6 @@ import { isDeepStrictEqual } from "node:util";
 import { createCodingTools } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/index.js";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
-  isJsonObject,
   ToolExecutionError,
   ToolNotFoundError,
 } from "@device-mcp/core";
@@ -67,14 +66,8 @@ function toToolCallResult(result: AgentToolResult): ToolCallResult {
       ? { type: "image", data: item.data, mimeType: item.mimeType }
       : { type: "text", text: item.text },
   );
-  const structuredContent =
-    result.structuredContent !== undefined &&
-    isJsonObject(result.structuredContent)
-      ? (result.structuredContent as Record<string, unknown>)
-      : undefined;
   return {
     content,
-    ...(structuredContent !== undefined ? { structuredContent } : {}),
     ...(result.isError !== undefined ? { isError: result.isError } : {}),
   };
 }
@@ -230,7 +223,10 @@ function readInstructions(
         ...(instructions ? { summary } : {}),
       }),
     );
-    return { content: [{ type: "text", text: JSON.stringify(items) }] };
+    return {
+      content: [{ type: "text", text: JSON.stringify(items) }],
+      structuredContent: { servers: items },
+    };
   }
   const server = servers.find(({ executor }) => executor.name === requested);
   if (!server) {
