@@ -744,7 +744,7 @@ describe("@device-mcp/codemode", () => {
     assert.equal(res.isError, true);
     const out = res.content[0]?.type === "text" ? res.content[0].text : "";
     assert.match(out, /Command exited with code 1/);
-    assert.match(out, /stdout-here/);
+    assert.doesNotMatch(out, /stdout-here/);
   });
 
   it("includes partial completed tool results when outer timeout fires", async () => {

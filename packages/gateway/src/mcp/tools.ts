@@ -200,7 +200,13 @@ export function buildTools(
         if (!notice) return result;
         return {
           ...result,
-          content: [...result.content, { type: "text", text: notice }],
+          content: [
+            ...result.content,
+            {
+              type: "text",
+              text: `<device-mcp-notice type="catalog_changed">\n${notice}\n</device-mcp-notice>`,
+            },
+          ],
         };
       },
     },
