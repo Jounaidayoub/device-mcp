@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { DaemonAlreadyRunningError, DaemonUnavailableError, errorCode } from "./errors.js";
 import { WINDOWS_PIPE_HELPER_SOURCE } from "./windows-helper.js";
 
-const READY = 1, OPEN = 2, DATA = 3, CLOSE = 4, READ = 5, ERROR = 6, SHUTDOWN = 7;
+const READY = 1, OPEN = 2, DATA = 3, CLOSE = 4, READ = 5, ERROR = 6, SHUTDOWN = 7, DRAIN = 8;
 const CHUNK = 16 * 1024, MAX_FRAME = 64 * 1024, MAX_CLIENTS = 32;
 const SOURCE_ENV = "DEVICE_MCP_WINDOWS_PIPE_HELPER_SOURCE";
 const MODE_ENV = "DEVICE_MCP_HELPER_MODE";
@@ -35,6 +35,7 @@ interface DuplexCallbacks {
   read(): Promise<void>;
   write(data: Buffer): Promise<void>;
   close(): Promise<void>;
+  drain?(): Promise<void>;
   destroyed(): void;
 }
 
@@ -264,7 +265,13 @@ class PipeDuplex extends Duplex {
     };
     if (this.remoteEnded) return finish();
     this.remoteEnded = true;
-    this.callbacks.close().catch(() => {}).then(finish, finish);
+    void this.callbacks.close().catch(() => {});
+    finish();
+  }
+
+  _final(callback: (error?: Error | null) => void): void {
+    if (this.remoteEnded || !this.callbacks.drain) return callback();
+    this.callbacks.drain().then(() => callback(), (error: unknown) => callback(toError(error)));
   }
 
   receiveData(data: Buffer): void {
@@ -373,6 +380,8 @@ export async function listenWindows(accept: (socket: Duplex) => void): Promise<{
   return new Promise((resolve, reject) => {
     const connections = new Map<number, PipeDuplex>();
     let ready = false, rejected = false, closing = false, closedSettled = false, helper: HelperProcess | undefined;
+    let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
+    let startTimer: ReturnType<typeof setTimeout> | undefined;
     let resolveClosed!: () => void, rejectClosed!: (error: Error) => void;
     const closed = new Promise<void>((res, rej) => {
       resolveClosed = res;
@@ -382,18 +391,20 @@ export async function listenWindows(accept: (socket: Duplex) => void): Promise<{
     const settleClosed = (error?: Error): void => {
       if (closedSettled) return;
       closedSettled = true;
+      clearTimeout(shutdownTimer);
       if (error) rejectClosed(error);
       else resolveClosed();
     };
     const rejectStart = (error: Error): void => {
       if (ready || rejected) return;
       rejected = true;
+      clearTimeout(startTimer);
       helper?.kill();
       reject(error);
     };
     const failSession = (error: Error): void => {
       if (closedSettled) return;
-      helper?.end();
+      helper?.kill();
       for (const connection of connections.values()) {
         if (!connection.destroyed) connection.destroy(error);
       }
@@ -406,6 +417,7 @@ export async function listenWindows(accept: (socket: Duplex) => void): Promise<{
         read: () => current.writeId(READ, id),
         write: (data) => current.writeData(id, data),
         close: () => current.writeId(CLOSE, id),
+        drain: () => current.writeId(DRAIN, id),
         destroyed: () => { connections.delete(id); },
       });
       connections.set(id, connection);
@@ -423,12 +435,14 @@ export async function listenWindows(accept: (socket: Duplex) => void): Promise<{
           if (ready || rejected || !helper) return;
           const current = helper;
           ready = true;
+          clearTimeout(startTimer);
           resolve({
             closed,
             async close(): Promise<void> {
               if (closing) return closed;
               closing = true;
-              try { await current.write(SHUTDOWN, EMPTY); } catch {}
+              shutdownTimer = setTimeout(() => current.kill(), 5000);
+              void current.write(SHUTDOWN, EMPTY).catch(() => current.kill());
               return closed;
             },
           });
@@ -464,7 +478,7 @@ export async function listenWindows(accept: (socket: Duplex) => void): Promise<{
       onExit(code: number | null, signal: NodeJS.Signals | null, error?: Error): void {
         if (!ready) return rejectStart(helperStartError(code, signal, error));
         if (closedSettled) return;
-        if (closing) {
+        if (closing && code === 0 && !signal && !error) {
           for (const connection of connections.values()) {
             if (!connection.destroyed) connection.receiveClose();
           }
@@ -473,5 +487,6 @@ export async function listenWindows(accept: (socket: Duplex) => void): Promise<{
         failSession(helperStartError(code, signal, error));
       },
     });
+    startTimer = setTimeout(() => rejectStart(new Error("Windows named pipe helper did not become ready")), 30_000);
   });
 }
