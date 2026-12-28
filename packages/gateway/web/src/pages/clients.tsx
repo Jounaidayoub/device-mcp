@@ -1,3 +1,7 @@
+import claudeLogo from "@lobehub/icons-static-svg/icons/claude-color.svg?no-inline"
+import geminiLogo from "@lobehub/icons-static-svg/icons/gemini-color.svg?no-inline"
+import googleLogo from "@lobehub/icons-static-svg/icons/google-color.svg?no-inline"
+import openAiLogo from "@lobehub/icons-static-svg/icons/openai.svg?no-inline"
 import {
   AppWindowIcon,
   CheckIcon,
@@ -25,6 +29,14 @@ import {
   request,
   signInForCurrentPage,
 } from "@/lib/api"
+import { cn } from "@/lib/utils"
+
+const reportedNameLogos = new Map([
+  ["chatgpt", openAiLogo],
+  ["claude", claudeLogo],
+  ["gemini", geminiLogo],
+  ["google", googleLogo],
+])
 
 const authorizedApps = z.array(
   z.object({
@@ -193,6 +205,7 @@ export function ClientsPage() {
             <ul className="divide-y">
               {apps.map((app) => {
                 const name = clientNames.get(app.clientId)
+                const logo = name && reportedNameLogos.get(name.toLowerCase())
                 const result = copy?.id === app.clientId ? copy : null
                 return (
                   <li
@@ -201,7 +214,18 @@ export function ClientsPage() {
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground">
-                        <AppWindowIcon aria-hidden="true" />
+                        {logo ? (
+                          <img
+                            src={logo}
+                            alt=""
+                            className={cn(
+                              "size-5",
+                              logo === openAiLogo && "invert"
+                            )}
+                          />
+                        ) : (
+                          <AppWindowIcon aria-hidden="true" />
+                        )}
                       </span>
                       <div className="min-w-0 grow">
                         <p className="font-medium wrap-anywhere">
