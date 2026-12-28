@@ -41,6 +41,7 @@ export interface RunDaemonOptions {
   onEvent?: (event: DaemonLog) => void;
   resume?: boolean;
   onReady?: () => void;
+  signal?: AbortSignal;
 }
 
 const MAX_LOGS = 200;
