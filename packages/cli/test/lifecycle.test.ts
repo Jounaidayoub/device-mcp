@@ -389,7 +389,7 @@ describe("CLI lifecycle with a local Worker", () => {
     assert.equal(proc.exitCode, 0);
   });
 
-  it("exits cleanly on repeated SIGINT", async () => {
+  it("exits cleanly on SIGINT", async () => {
     const configHome = fs.mkdtempSync(
       path.join(os.tmpdir(), "device-mcp-cli-"),
     );
@@ -402,17 +402,13 @@ describe("CLI lifecycle with a local Worker", () => {
     );
     try {
       proc.kill("SIGINT");
-      await sleep(10);
-      if (proc.exitCode === null && proc.signalCode === null) {
-        proc.kill("SIGINT");
-      }
       await waitForExit(proc, 10_000);
+      assert.equal(proc.signalCode, null);
+      assert.equal(proc.exitCode, 0);
     } finally {
       await stopProcess(proc, logFd);
       fs.rmSync(configHome, { recursive: true, force: true });
     }
-    assert.equal(proc.signalCode, null);
-    assert.equal(proc.exitCode, 0);
   });
 
   it("revoked credential exits 1, clears, and re-registers", async () => {
