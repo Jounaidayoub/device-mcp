@@ -23,9 +23,7 @@
   },
   "dependencies": {
     "@device-mcp/client": "workspace:*",
-    "@device-mcp/daemon": "workspace:*"
-  },
-  "devDependencies": {
+    "@device-mcp/daemon": "workspace:*",
     "zod": "^4.6.7"
   }
 }

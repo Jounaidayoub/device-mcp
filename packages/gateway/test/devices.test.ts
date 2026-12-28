@@ -51,6 +51,22 @@ async function waitForNotice(
 }
 
 describe("device registration and lookup", () => {
+  it("rejects malformed registration bodies without creating a device", async () => {
+    const user = await createUser("invalid-register");
+    for (const body of ["not-json", JSON.stringify(null), JSON.stringify({ name: 1, platform: "linux" })]) {
+      const response = await SELF.fetch(`${BASE}/devices/register`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${user.sessionToken}`,
+          "Content-Type": "application/json",
+        },
+        body,
+      });
+      expect(response.status).toBe(400);
+    }
+    expect(await listDevices(user.sessionToken)).toEqual([]);
+  });
+
   it("stores token hash and active row", async () => {
     const user = await createUser("register");
     const device = await registerDevice(user.sessionToken);
@@ -171,6 +187,28 @@ describe("device channel", () => {
     expect(
       after.find((entry) => entry.id === device.id)?.online,
     ).toBe(false);
+  });
+
+  it("ignores malformed persisted device metadata", async () => {
+    const user = await createUser("malformed-storage");
+    const device = await registerDevice(user.sessionToken);
+    const client = await connectDeviceChannel(device.id, {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [],
+    });
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    await waitForOnline(stub, true);
+    await runInDurableObject(stub, async (instance) => {
+      const ctx = (instance as unknown as {
+        ctx: { storage: { put(key: string, value: unknown): Promise<void> } };
+      }).ctx;
+      await ctx.storage.put("deviceInfo", { id: device.id, tools: "invalid" });
+    });
+    expect(await runInDurableObject(stub, (instance) => instance.describe())).toBeNull();
+    expect(await runInDurableObject(stub, (instance) => instance.snapshot())).toBeNull();
+    client.close();
   });
 
   it("replaces the old socket with 4000 and fails pending calls", async () => {
@@ -301,7 +339,7 @@ describe("device channel", () => {
       readyState: WebSocket.CLOSING,
       deserializeAttachment: () => ({
         deviceId: "d1",
-        connectionId: "c2",
+        connectionId: "00000000-0000-4000-8000-000000000002",
         acceptedAt: now - 100,
       }),
     };
@@ -309,7 +347,7 @@ describe("device channel", () => {
       readyState: WebSocket.OPEN,
       deserializeAttachment: () => ({
         deviceId: "d1",
-        connectionId: "c1",
+        connectionId: "00000000-0000-4000-8000-000000000001",
         acceptedAt: now - 80_000,
       }),
     };
@@ -319,13 +357,20 @@ describe("device channel", () => {
       readyState: WebSocket.OPEN,
       deserializeAttachment: () => ({
         deviceId: "d1",
-        connectionId: "c3",
+        connectionId: "00000000-0000-4000-8000-000000000003",
         acceptedAt: now - 1_000,
       }),
     };
     expect(
       selectActiveSocket([stale, fresh, closing], () => null, now),
     ).toBe(fresh);
+    expect(selectActiveSocket([{
+      ...fresh,
+      deserializeAttachment: () => ({ ...fresh.deserializeAttachment(), acceptedAt: "invalid" }),
+    }], () => null, now)).toBeUndefined();
+    const { acceptedAt, ...legacyAttachment } = fresh.deserializeAttachment();
+    const legacy = { ...fresh, deserializeAttachment: () => legacyAttachment };
+    expect(selectActiveSocket([legacy], () => new Date(acceptedAt), now)).toBe(legacy);
   });
 
   it("fails pending calls with 4001 on revoke", async () => {
@@ -466,7 +511,7 @@ describe("device channel", () => {
           readyState: WebSocket.OPEN,
           deserializeAttachment: () => ({
             deviceId: device.id,
-            connectionId: "inactive",
+            connectionId: "00000000-0000-4000-8000-000000000004",
             acceptedAt: Date.now() - 1_000,
           }),
           close(code?: number, reason?: string) {

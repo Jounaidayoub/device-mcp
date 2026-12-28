@@ -16,10 +16,10 @@ export const mcpRouter = new Hono<{ Bindings: Env }>();
 
 mcpRouter.all("/mcp", async (c) => {
   const origin = new URL(c.req.url).origin;
-  const base = publicGatewayUrl(c.env, origin);
-  const resource = `${base}/mcp`;
+  let base: string;
   let config: ReturnType<typeof readGatewayConfig>;
   try {
+    base = publicGatewayUrl(c.env, origin);
     config = readGatewayConfig(c.env);
   } catch (error) {
     if (error instanceof GatewayConfigError) {
@@ -27,6 +27,7 @@ mcpRouter.all("/mcp", async (c) => {
     }
     throw error;
   }
+  const resource = `${base}/mcp`;
   const handler = requireMcpAuthInProcess(
     createAuth(c.env, origin),
     async (request, claims) => {

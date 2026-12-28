@@ -5,11 +5,17 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { DaemonUnavailableError, RpcError, requestDaemon, type DaemonStatus } from "@device-mcp/client";
+import { z } from "zod";
 
 const SIGNAL_PREFIX = "@@device-mcp-daemon@@";
 export const DAEMON_CHILD_ENV = "DEVICE_MCP_DAEMON_CHILD";
 export const DAEMON_RESUME_ENV = "DEVICE_MCP_DAEMON_RESUME";
-export type DaemonChildSignal = { type: "ready" } | { type: "already-running" } | { type: "error"; message: string };
+const daemonChildSignalSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("ready") }),
+  z.object({ type: z.literal("already-running") }),
+  z.object({ type: z.literal("error"), message: z.string().min(1) }),
+]);
+export type DaemonChildSignal = z.infer<typeof daemonChildSignalSchema>;
 
 let entryUrl = new URL("./index.js", import.meta.url).href;
 
@@ -84,9 +90,8 @@ function firstSignal(child: ChildProcess): Promise<DaemonChildSignal> {
   rl.on("line", (line) => {
     if (!line.startsWith(SIGNAL_PREFIX)) return;
     try {
-      const s = JSON.parse(line.slice(SIGNAL_PREFIX.length)) as { type?: unknown; message?: unknown };
-      if (s.type === "ready" || s.type === "already-running") return finish(null, s.type === "ready" ? { type: "ready" } : { type: "already-running" });
-      if (s.type === "error" && typeof s.message === "string" && s.message) return finish(null, { type: "error", message: s.message });
+      const signal = daemonChildSignalSchema.parse(JSON.parse(line.slice(SIGNAL_PREFIX.length)));
+      return finish(null, signal);
     } catch {}
     finish(new Error("invalid daemon readiness"));
   });

@@ -69,6 +69,14 @@ interface CatalogEntry {
   deadError: unknown;
 }
 
+function parseMcpServers(value: unknown): McpServers {
+  const parsed = mcpServersSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new Error("Invalid MCP server configuration");
+  }
+  return parsed.data;
+}
+
 function compareNames(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;
@@ -86,7 +94,7 @@ export async function startMcpServers(
   servers: McpServers,
   options: StartMcpOptions = {},
 ): Promise<McpExecutor[]> {
-  const entries = Object.entries(servers).filter(
+  const entries = Object.entries(parseMcpServers(servers)).filter(
     ([, config]) => config.enabled !== false,
   );
   const started = await Promise.all(
@@ -203,9 +211,7 @@ export async function startMcpCatalog(
     if (closing || options.signal?.aborted) return;
     let servers: McpServers;
     try {
-      const parsed = mcpServersSchema.safeParse(await options.readConfig());
-      if (!parsed.success) throw new Error("Invalid MCP server configuration");
-      servers = parsed.data;
+      servers = parseMcpServers(await options.readConfig());
     } catch (error) {
       emitHostActivity(options.activity, {
         type: "host.config_reload_failed",

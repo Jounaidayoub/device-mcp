@@ -194,7 +194,7 @@ function buildOpenCodeTools(
   runCompleted: Map<string, CompletedCallSummary[]>,
   pathPrefix = "",
 ): OpenCodeTools {
-  const out: OpenCodeTools = {};
+  const out: OpenCodeTools = Object.create(null);
   for (const entry of entries) {
     if (isToolNamespace(entry)) {
       out[entry.name] = Namespace.make({

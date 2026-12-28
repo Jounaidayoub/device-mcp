@@ -1,7 +1,24 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { z } from "zod";
 import { normalizeGatewayUrl, stripTrailingSlash } from "./config.js";
 
 export const DEFAULT_CLIENT_ID = "device-mcp-cli";
+
+const positiveSecondsSchema = z.number().positive().optional().catch(undefined);
+const deviceCodeSchema = z.object({
+  device_code: z.string().min(1).refine((value) => value.length <= 2048),
+  user_code: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
+  verification_uri: z.string().min(1),
+  verification_uri_complete: z.string().min(1).optional().catch(undefined),
+  expires_in: positiveSecondsSchema,
+  interval: positiveSecondsSchema,
+});
+const errorCodeSchema = z.string().nullish().catch("");
+const tokenSchema = z.object({
+  access_token: z.string().min(1).refine((value) => value.length <= 8192).optional().catch(undefined),
+  error: errorCodeSchema,
+  code: errorCodeSchema,
+});
 
 export interface DeviceCodeResponse {
   deviceCode: string;
@@ -34,7 +51,7 @@ export async function readGatewayJson(response: Response): Promise<unknown> {
     reader.releaseLock();
   }
   try {
-    return JSON.parse(Buffer.concat(chunks, bytes).toString("utf8")) as unknown;
+    return JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
   } catch {
     return null;
   }
@@ -97,48 +114,25 @@ export async function requestDeviceCode(input: {
   if (!response.ok) {
     throw safeStatusError(response.status);
   }
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+  const parsed = deviceCodeSchema.safeParse(body);
+  if (!parsed.success) {
     throw new Error("invalid device code response");
   }
-  const record = body as Record<string, unknown>;
-  const deviceCode = record.device_code;
-  const userCode = record.user_code;
-  const verificationUri = record.verification_uri;
-  const verificationUriComplete = record.verification_uri_complete;
-  if (
-    typeof deviceCode !== "string" ||
-    !deviceCode ||
-    deviceCode.length > 2048 ||
-    typeof userCode !== "string" ||
-    !/^[A-Za-z0-9-]{1,64}$/.test(userCode) ||
-    typeof verificationUri !== "string" ||
-    !verificationUri
-  ) {
-    throw new Error("invalid device code response");
-  }
-  const complete =
-    typeof verificationUriComplete === "string" && verificationUriComplete
-      ? verificationUriComplete
-      : verificationUri;
-  assertVerificationUrl(verificationUri, input.gatewayUrl);
-  const validatedComplete = assertVerificationUrl(complete, input.gatewayUrl);
+  const {
+    device_code: deviceCode,
+    user_code: userCode,
+    verification_uri: verificationUri,
+    verification_uri_complete: complete,
+    expires_in: expiresIn,
+    interval,
+  } = parsed.data;
   return {
     deviceCode,
     userCode,
-    verificationUri,
-    verificationUriComplete: validatedComplete,
-    expiresIn:
-      typeof record.expires_in === "number" &&
-      Number.isFinite(record.expires_in) &&
-      record.expires_in > 0
-        ? Math.min(record.expires_in, 900)
-        : 600,
-    interval:
-      typeof record.interval === "number" &&
-      Number.isFinite(record.interval) &&
-      record.interval > 0
-        ? Math.max(1, Math.min(record.interval, 60))
-        : 5,
+    verificationUri: assertVerificationUrl(verificationUri, input.gatewayUrl),
+    verificationUriComplete: assertVerificationUrl(complete ?? verificationUri, input.gatewayUrl),
+    expiresIn: Math.min(expiresIn ?? 600, 900),
+    interval: Math.max(1, Math.min(interval ?? 5, 60)),
   };
 }
 
@@ -195,9 +189,10 @@ export async function pollForSessionToken(input: {
       },
     );
     const body = await readGatewayJson(response);
-    if (typeof body === "object" && body !== null && !Array.isArray(body)) {
-      const record = body as Record<string, unknown>;
-      if (response.ok && typeof record.access_token === "string" && record.access_token && record.access_token.length <= 8192) {
+    const parsed = tokenSchema.safeParse(body);
+    if (parsed.success) {
+      const record = parsed.data;
+      if (response.ok && record.access_token) {
         return record.access_token;
       }
       const code = record.error ?? record.code;
@@ -216,7 +211,7 @@ export async function pollForSessionToken(input: {
       if (code === "expired_token") {
         throw new Error("device code expired");
       }
-      if (typeof code === "string" && code) {
+      if (code) {
         throw new Error("device authorization failed");
       }
     }

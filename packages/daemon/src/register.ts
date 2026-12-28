@@ -1,12 +1,16 @@
+import { z } from "zod";
 import { normalizeGatewayUrl, stripTrailingSlash } from "./config.js";
 import { readGatewayJson, requestSignal } from "./auth.js";
 
-export interface RegisteredDevice {
-  id: string;
-  name: string;
-  platform: string;
-  token: string;
-}
+const boundedString = (max: number) => z.string().min(1).refine((value) => value.length <= max);
+const registeredDeviceSchema = z.object({
+  id: boundedString(256),
+  name: boundedString(512),
+  platform: boundedString(64),
+  token: boundedString(8192).refine((value) => !/\s/.test(value)),
+});
+
+export type RegisteredDevice = z.infer<typeof registeredDeviceSchema>;
 
 export async function registerDevice(input: {
   gatewayUrl: string;
@@ -33,29 +37,11 @@ export async function registerDevice(input: {
   if (!response.ok) {
     throw new Error(`device registration failed with status ${response.status}`);
   }
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+  const parsed = registeredDeviceSchema.safeParse(body);
+  if (!parsed.success) {
     throw new Error("invalid device registration response");
   }
-  const record = body as Record<string, unknown>;
-  const { id, name, platform, token } = record;
-  if (
-    typeof id !== "string" ||
-    !id ||
-    id.length > 256 ||
-    typeof name !== "string" ||
-    !name ||
-    name.length > 512 ||
-    typeof platform !== "string" ||
-    !platform ||
-    platform.length > 64 ||
-    typeof token !== "string" ||
-    !token ||
-    token.length > 8192 ||
-    /\s/.test(token)
-  ) {
-    throw new Error("invalid device registration response");
-  }
-  return { id, name, platform, token };
+  return parsed.data;
 }
 
 export async function revokeSelf(input: {

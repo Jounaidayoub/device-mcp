@@ -3,7 +3,8 @@ import { execFile } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
-import { DaemonAlreadyRunningError, DaemonUnavailableError, requestDaemon, type DaemonLog, type DaemonStatus } from "@device-mcp/client";
+import { DaemonAlreadyRunningError, DaemonUnavailableError, daemonStatusSchema, requestDaemon, type DaemonLog, type DaemonStatus } from "@device-mcp/client";
+import { z } from "zod";
 import manifest from "../package.json" with { type: "json" };
 import { readLoginSettings, setAutostart } from "./autostart.js";
 import {
@@ -41,17 +42,19 @@ Options:
   -h, --help           show help
   --version            show version`;
 
-interface CommandValues {
-  help?: boolean;
-  "gateway-url"?: string;
-  name?: string;
-  after?: string;
-}
+const commandValuesSchema = z.object({
+  help: z.boolean().optional(),
+  "gateway-url": z.string().optional(),
+  name: z.string().optional(),
+  after: z.string().optional(),
+});
+const logSequenceSchema = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().nonnegative());
+type CommandValues = z.infer<typeof commandValuesSchema>;
 
 function parseCommand(args: string[], allow: Array<"gateway-url" | "name" | "after"> = []): CommandValues | null {
   const options: Record<string, { type: "string" | "boolean"; short?: string }> = { help: { type: "boolean", short: "h" } };
   for (const key of allow) options[key] = { type: "string" };
-  const values = parseArgs({ args, options, strict: true, allowPositionals: false }).values as unknown as CommandValues;
+  const values = commandValuesSchema.parse(parseArgs({ args, options, strict: true, allowPositionals: false }).values);
   if (!values.help) return values;
   console.log(usage);
   return null;
@@ -140,15 +143,9 @@ async function stoppedStatusViaChild(): Promise<DaemonStatus> {
   let value: unknown;
   try { value = JSON.parse(String(result.stdout)); }
   catch { throw new Error("stopped status returned invalid JSON"); }
-  const s = (value && typeof value === "object" && !Array.isArray(value) ? value : null) as Record<string, unknown> | null;
-  const valid = s &&
-    Object.keys(s).length === 6 &&
-    typeof s.running === "boolean" &&
-    typeof s.registered === "boolean" &&
-    typeof s.connected === "boolean" &&
-    [s.gatewayUrl, s.deviceId, s.name].every((field) => field === null || typeof field === "string");
-  if (!valid) throw new Error("stopped status returned invalid data");
-  return s as unknown as DaemonStatus;
+  const status = daemonStatusSchema.safeParse(value);
+  if (!status.success) throw new Error("stopped status returned invalid data");
+  return status.data;
 }
 
 async function connectCommand(args: string[]): Promise<void> {
@@ -308,8 +305,9 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
     if (!values) return;
     const params: { after?: number } = {};
     if (values.after !== undefined) {
-      if (!/^\d+$/.test(values.after) || !Number.isSafeInteger(Number(values.after))) throw new Error("--after must be a non-negative integer");
-      params.after = Number(values.after);
+      const after = logSequenceSchema.safeParse(values.after);
+      if (!after.success) throw new Error("--after must be a non-negative integer");
+      params.after = after.data;
     }
     for (const event of await requestDaemon("logs", params)) console.log(`[${event.sequence}] ${event.timestamp} ${event.event}`);
   },

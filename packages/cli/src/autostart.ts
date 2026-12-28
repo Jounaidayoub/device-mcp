@@ -5,6 +5,7 @@ import { constants } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { lockUnixAutostart } from "@device-mcp/client";
+import { z } from "zod";
 
 export interface AutostartSetup {
   command: string;
@@ -36,6 +37,13 @@ const ALLOWED_ENV_KEYS = new Set<string>([
   "DEVICE_MCP_CWD",
   ...SOURCE_ENV_KEYS,
 ]);
+
+const loginSettingsObjectSchema = z.object({
+  cwd: z.unknown(),
+  env: z.unknown(),
+}).passthrough();
+
+const loginEnvironmentObjectSchema = z.record(z.string(), z.unknown());
 
 interface LoginLaunch {
   command: string;
@@ -310,7 +318,6 @@ async function removeOwnedSymlink(linkPath: string, unitPath: string): Promise<v
 }
 
 async function setLinuxAutostart(enabled: boolean, setup: AutostartSetup): Promise<void> {
-  validateSetup(setup, (value) => isPathAbsolute(posix, value));
   const unitDir = systemdUnitDirectory();
   const unitPath = join(unitDir, SYSTEMD_UNIT);
   const wantsLinkPath = join(unitDir, "default.target.wants", SYSTEMD_UNIT);
@@ -406,7 +413,6 @@ function launchAgentPath(): string {
 }
 
 async function setDarwinAutostart(enabled: boolean, setup: AutostartSetup): Promise<void> {
-  validateSetup(setup, (value) => isPathAbsolute(posix, value));
   const plistPath = launchAgentPath();
   const previous = await readExistingFile(plistPath);
   if (previous && !previous.toString().includes(`\n  <string>${LAUNCH_AGENT_LABEL}</string>\n`)) {
@@ -713,7 +719,6 @@ Write-Output 'owned'`, {
 }
 
 async function setWindowsAutostart(enabled: boolean, setup: AutostartSetup, sid: string): Promise<void> {
-  validateSetup(setup, (value) => isPathAbsolute(win32, value));
   const settingsPath = windowsSettingsPath(setup);
   if (!win32.isAbsolute(settingsPath)) {
     throw new Error("autostart Windows settings path must be absolute");
@@ -779,10 +784,11 @@ export async function readLoginSettings(
   } catch (error) {
     throw new Error(`${pathValue}: invalid login settings JSON: ${errorMessage(error)}`);
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  const settings = loginSettingsObjectSchema.safeParse(parsed);
+  if (!settings.success) {
     throw new Error(`${pathValue}: login settings must be an object`);
   }
-  const record = parsed as Record<string, unknown>;
+  const record = settings.data;
   if (typeof record.cwd !== "string" || record.cwd.length === 0) {
     throw new Error(`${pathValue}: login settings cwd must be a non-empty string`);
   }
@@ -790,15 +796,12 @@ export async function readLoginSettings(
   if (!isPathAbsolute(win32, record.cwd)) {
     throw new Error(`${pathValue}: login settings cwd must be an absolute Windows path`);
   }
-  if (
-    typeof record.env !== "object" ||
-    record.env === null ||
-    Array.isArray(record.env)
-  ) {
+  const loginEnv = loginEnvironmentObjectSchema.safeParse(record.env);
+  if (!loginEnv.success) {
     throw new Error(`${pathValue}: login settings env must be an object`);
   }
   const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(record.env as Record<string, unknown>)) {
+  for (const [key, value] of Object.entries(loginEnv.data)) {
     if (!ALLOWED_ENV_KEYS.has(key)) {
       throw new Error(`${pathValue}: unsupported login environment variable ${key}`);
     }
@@ -820,6 +823,11 @@ export async function setAutostart(
   }
   if (typeof setup !== "object" || setup === null) {
     throw new Error("autostart setup is required");
+  }
+  if (process.platform === "linux" || process.platform === "darwin") {
+    validateSetup(setup, (value) => isPathAbsolute(posix, value));
+  } else if (process.platform === "win32") {
+    validateSetup(setup, (value) => isPathAbsolute(win32, value));
   }
   if (enabled) {
     await access(setup.command, constants.X_OK);

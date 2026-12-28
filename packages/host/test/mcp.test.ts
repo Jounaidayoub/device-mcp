@@ -18,6 +18,7 @@ function serverScript(options: {
   title?: string;
   description?: string;
   toolName?: string;
+  inputSchema?: unknown;
 }): string {
   const metadata = [
     options.title ? `title: ${JSON.stringify(options.title)},` : "",
@@ -61,7 +62,7 @@ rl.on("line", (line) => {
           {
             name: ${JSON.stringify(toolName)},
             description: "Test tool",
-            inputSchema: { type: "object", properties: {} }
+            inputSchema: ${JSON.stringify(options.inputSchema ?? { type: "object", properties: {} })}
           }
         ]
       }
@@ -429,5 +430,24 @@ describe("proxied MCP server instructions", () => {
     } finally {
       await host.close?.();
     }
+  });
+
+  it("rejects MCP tools with invalid JSON input schemas", async () => {
+    const errors: unknown[] = [];
+    const executors = await startMcpServers(
+      {
+        invalid: {
+          command: [
+            process.execPath,
+            "--input-type=module",
+            "-e",
+            serverScript({ inputSchema: "invalid" }),
+          ],
+        },
+      },
+      { onError: (_name, error) => errors.push(error) },
+    );
+    assert.deepEqual(executors, []);
+    assert.equal(errors.length, 1);
   });
 });

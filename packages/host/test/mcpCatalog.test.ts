@@ -32,11 +32,13 @@ if (options.triggerFile) {
     triggered = true;
     clearInterval(timer);
     timer = null;
-    tools.splice(0, tools.length, {
+    const updated = {
       name: options.nextToolName ?? "pong",
       description: "Updated tool",
       inputSchema: { type: "object", properties: {} }
-    });
+    };
+    tools.splice(0, tools.length, updated);
+    if (options.duplicateUpdatedTool) tools.push(updated);
     write({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
   }, 15);
 }
@@ -623,6 +625,61 @@ describe("live MCP catalog", () => {
       if (fs.existsSync(pidFile)) {
         const pid = readPid(pidFile);
         await waitFor(() => !processAlive(pid), "live stopped after close");
+      }
+      f.cleanup();
+    }
+  });
+
+  it("keeps the last good tools when a list_changed update is malformed", async () => {
+    const f = fixture();
+    const pidFile = f.pidFile("live");
+    const triggerFile = path.join(f.dir, "trigger");
+    writeConfig(f.configPath, {
+      live: {
+        command: f.command({
+          pidFile,
+          triggerFile,
+          toolName: "ping",
+          nextToolName: "broken",
+          duplicateUpdatedTool: true,
+        }),
+      },
+    });
+    const errors: Array<{ name: string; error: unknown }> = [];
+    let catalog: McpCatalog | null = null;
+    try {
+      catalog = await startMcpCatalog({
+        readConfig: f.readConfig,
+        configPath: f.configPath,
+        pollIntervalMs: 30,
+        debounceMs: 20,
+        listChangedDebounceMs: 10,
+        onError: (name, error) => errors.push({ name, error }),
+      });
+      const executor = catalog.executors()[0];
+      assert.ok(executor);
+      const pid = readPid(pidFile);
+      fs.writeFileSync(triggerFile, "go", "utf8");
+      await waitFor(
+        () => errors.some(({ name, error }) =>
+          name === "live" && error instanceof Error && error.message.includes("duplicate MCP tool name")),
+        "malformed list update error",
+      );
+      assert.equal(catalog.executors()[0], executor);
+      assert.deepEqual(
+        executor.tools.map((tool) => tool.name),
+        ["live_ping"],
+      );
+      assert.equal(processAlive(pid), true);
+      assert.equal(
+        resultText(await executor.execute("live_ping", {})),
+        "called:ping",
+      );
+    } finally {
+      await catalog?.close();
+      if (fs.existsSync(pidFile)) {
+        const pid = readPid(pidFile);
+        await waitFor(() => !processAlive(pid), "malformed update server stopped");
       }
       f.cleanup();
     }

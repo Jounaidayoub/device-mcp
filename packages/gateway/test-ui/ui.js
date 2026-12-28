@@ -1,13 +1,22 @@
 const status = document.querySelector("[data-status]");
 
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 async function request(path, options = {}) {
   const response = await fetch(path, {
     credentials: "same-origin",
     ...options,
     headers: { "content-type": "application/json", ...options.headers },
   });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.message ?? data.error_description ?? data.error ?? `Request failed (${response.status})`);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = isRecord(data)
+      ? data.message ?? data.error_description ?? data.error
+      : undefined;
+    throw new Error(typeof message === "string" ? message : `Request failed (${response.status})`);
+  }
   return data;
 }
 
@@ -17,7 +26,12 @@ function showError(error) {
 
 async function requireSession() {
   const session = await request("/api/auth/get-session");
-  if (session) return true;
+  if (session !== null) {
+    if (!isRecord(session) || !isRecord(session.user) || !isRecord(session.session)) {
+      throw new Error("Invalid session response.");
+    }
+    return true;
+  }
   const callbackURL = `${location.pathname}${location.search}`;
   const signInUrl = new URL("/sign-in", location.origin);
   signInUrl.searchParams.set("callbackURL", callbackURL);
@@ -39,6 +53,9 @@ if (authForm) {
     const endpoint = signUp ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email";
     try {
       const result = await request(endpoint, { method: "POST", body: JSON.stringify(payload) });
+      if (!isRecord(result) || (result.url != null && typeof result.url !== "string")) {
+        throw new Error("Invalid sign-in response.");
+      }
       if (result.url) {
         location.assign(result.url);
         return;
@@ -69,8 +86,11 @@ if (consentForm) {
         method: "POST",
         body: JSON.stringify({ oauth_query: oauthQuery, accept: decision }),
       });
+      if (!isRecord(result) || (result.url != null && typeof result.url !== "string")) {
+        throw new Error("Invalid consent response.");
+      }
       if (result.url) location.assign(result.url);
-      else if (result.redirect) location.reload();
+      else if (result.redirect === true) location.reload();
       else status.textContent = decision ? "Access approved." : "Access denied.";
     } catch (error) {
       showError(error);
@@ -88,8 +108,16 @@ if (deviceForm) {
     if (!userCode) throw new Error("Enter the code shown by your CLI.");
     const query = new URLSearchParams({ user_code: userCode });
     const data = await request(`/api/auth/device?${query}`);
+    if (!isRecord(data) || typeof data.status !== "string") {
+      throw new Error("Invalid device authorization response.");
+    }
     if (data.status !== "pending") throw new Error(`This code is ${data.status}.`);
-    document.querySelector("[data-device-info]").textContent = `Code ${data.user_code}${data.client_id ? ` · Client ${data.client_id}` : ""}${data.scope ? ` · Permissions ${data.scope}` : ""}`;
+    if (typeof data.user_code !== "string") {
+      throw new Error("Invalid device authorization response.");
+    }
+    const clientId = typeof data.client_id === "string" ? data.client_id : "";
+    const scope = typeof data.scope === "string" ? data.scope : "";
+    document.querySelector("[data-device-info]").textContent = `Code ${data.user_code}${clientId ? ` · Client ${clientId}` : ""}${scope ? ` · Permissions ${scope}` : ""}`;
     document.querySelector("[data-device-details]").hidden = false;
     document.querySelector("[data-approve]").dataset.userCode = userCode;
   };
@@ -105,10 +133,13 @@ if (deviceForm) {
   if (codeField.value) deviceForm.requestSubmit();
   document.querySelector("[data-approve]").addEventListener("click", async (event) => {
     try {
-      await request("/api/auth/device/approve", {
+      const result = await request("/api/auth/device/approve", {
         method: "POST",
         body: JSON.stringify({ userCode: event.currentTarget.dataset.userCode }),
       });
+      if (!isRecord(result) || result.success !== true) {
+        throw new Error("Invalid device approval response.");
+      }
       status.textContent = "Device approved. You can return to your CLI.";
       document.querySelector("[data-device-details]").hidden = true;
     } catch (error) {
@@ -121,6 +152,17 @@ const devicesList = document.querySelector("[data-devices]");
 if (devicesList) {
   const loadDevices = async () => {
     const devices = await request("/devices");
+    if (!Array.isArray(devices) || devices.some((device) =>
+      !isRecord(device) ||
+      typeof device.id !== "string" ||
+      typeof device.name !== "string" ||
+      typeof device.platform !== "string" ||
+      typeof device.online !== "boolean" ||
+      (typeof device.createdAt !== "string" && typeof device.createdAt !== "number") ||
+      !Number.isFinite(new Date(device.createdAt).getTime())
+    )) {
+      throw new Error("Invalid devices response.");
+    }
     devicesList.replaceChildren();
     for (const device of devices) {
       const item = document.createElement("li");

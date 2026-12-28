@@ -86,6 +86,14 @@ describe("daemon rpc", () => {
   });
 
   it("validates params and results and redacts unknown errors", async () => {
+    const [undefinedClient, undefinedServer] = duplexPair();
+    await assert.rejects(
+      requestOverConnection(undefinedClient, "logs", { after: undefined }),
+      (error: unknown) => error instanceof RpcError && error.code === -32602,
+    );
+    undefinedClient.destroy();
+    undefinedServer.destroy();
+
     const [client, server] = duplexPair();
     serveConnection(
       server,
@@ -205,6 +213,32 @@ describe("daemon rpc", () => {
     assert.equal(invalidUtf8.error.code, -32700);
     binaryClient.destroy();
     binaryServer.destroy();
+
+    const [envelopeClient, envelopeServer] = duplexPair();
+    const readEnvelope = lineReader(envelopeClient);
+    let invoked = false;
+    serveConnection(envelopeServer, handlers({
+      status: () => {
+        invoked = true;
+        return status;
+      },
+    }));
+    envelopeClient.write(`${JSON.stringify({ jsonrpc: "2.0", id: "bad-envelope", method: "status", extra: true })}\n`);
+    const invalidEnvelope = JSON.parse(await readEnvelope()) as { id: string; error: { code: number } };
+    assert.equal(invalidEnvelope.error.code, -32600);
+    assert.equal(invalidEnvelope.id, "bad-envelope");
+    assert.equal(invoked, false);
+    envelopeClient.destroy();
+    envelopeServer.destroy();
+
+    const [protoClient, protoServer] = duplexPair();
+    const readProto = lineReader(protoClient);
+    serveConnection(protoServer, handlers());
+    protoClient.write('{"jsonrpc":"2.0","id":"proto","method":"status","__proto__":null}\n');
+    const invalidProto = JSON.parse(await readProto()) as { error: { code: number } };
+    assert.equal(invalidProto.error.code, -32600);
+    protoClient.destroy();
+    protoServer.destroy();
   });
 
   it("honors disconnect abort and preserves response writes under backpressure", async () => {
