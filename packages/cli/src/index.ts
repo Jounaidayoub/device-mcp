@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
+import { createInterface } from "node:readline/promises";
+import { resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { DaemonAlreadyRunningError, DaemonUnavailableError, requestDaemon, type DaemonLog, type DaemonStatus } from "@device-mcp/client";
 import manifest from "../package.json" with { type: "json" };
+import { readLoginSettings, setAutostart } from "./autostart.js";
 import {
   daemonChildResume,
   daemonLaunchCommand,
@@ -28,6 +31,7 @@ Commands:
   disconnect                                     disconnect this device from the gateway
   logout                                         revoke this device and log out
   daemon                                         run the daemon in the foreground
+  autostart <enable|disable>                     manage startup at login
 Options:
   --gateway-url <url>  gateway URL (default: GATEWAY_URL or configured default)
   --name <name>        device name
@@ -152,6 +156,17 @@ async function connectCommand(args: string[]): Promise<void> {
   await ensureDaemon(false);
   const result = await requestDaemon("connect", connectInput(values), { onAuthorization: authorize });
   printConnected(result.status);
+  if (result.firstSetup && process.stdin.isTTY && process.stdout.isTTY && !process.env.CI) {
+    const terminal = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      const answer = await terminal.question("Start Device MCP automatically at login? [y/N] ");
+      if (/^y(?:es)?$/i.test(answer.trim())) await configureAutostart(true);
+    } catch (error) {
+      console.error(`autostart was not enabled: ${sanitizeErrorMessage(error)}`);
+    } finally {
+      terminal.close();
+    }
+  }
 }
 
 async function runCommand(args: string[]): Promise<void> {
@@ -206,17 +221,40 @@ async function daemonCommand(args: string[]): Promise<void> {
     const { readStoppedStatus } = await import("@device-mcp/daemon");
     return void process.stdout.write(`${JSON.stringify(await readStoppedStatus())}\n`);
   }
-  if (!parseCommand(args)) return;
+  const login = args[0] === "--login";
+  if (login) {
+    if (process.platform === "win32") {
+      if (args.length !== 3 || args[1] !== "--settings" || !args[2]) {
+        throw new Error("Windows login startup requires a settings file");
+      }
+      const { cwd, env } = await readLoginSettings(args[2]);
+      process.chdir(cwd);
+      Object.assign(process.env, env);
+    } else if (args.length !== 1) {
+      throw new Error("Unexpected arguments for login startup");
+    }
+  } else if (!parseCommand(args)) return;
   if (isDaemonChild()) return detachedDaemon();
   const control = signals();
   const daemon = await foregroundDaemon({ resume: true, onEvent: (event) => console.log(`[${event.sequence}] ${event.timestamp} ${event.event}`) });
   try {
     const outcome = await Promise.race([settle(daemon.done), control.interrupted.then(() => "signal" as const)]);
     if (outcome === "signal") await daemon.stop();
-    else if (typeof outcome === "object") throw outcome.error;
+    else if (typeof outcome === "object" && !(login && outcome.error instanceof DaemonAlreadyRunningError)) throw outcome.error;
   } finally {
     control.dispose();
   }
+}
+
+async function configureAutostart(enabled: boolean): Promise<void> {
+  const { daemonConfigDir } = await import("@device-mcp/daemon");
+  const launch = daemonLaunchCommand();
+  await setAutostart(enabled, {
+    ...launch,
+    configDir: daemonConfigDir(),
+    cwd: resolve(process.env.DEVICE_MCP_CWD?.trim() || process.cwd()),
+  });
+  console.log(enabled ? "autostart enabled" : "autostart disabled");
 }
 
 function logoutCommand(args: string[]): Promise<void> {
@@ -233,6 +271,16 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
   daemon: daemonCommand,
   logout: logoutCommand,
   revoke: logoutCommand,
+  async autostart(args) {
+    if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+      console.log("Usage: device-mcp autostart <enable|disable>");
+      return;
+    }
+    if (args.length !== 1 || (args[0] !== "enable" && args[0] !== "disable")) {
+      throw new Error("Usage: device-mcp autostart <enable|disable>");
+    }
+    await configureAutostart(args[0] === "enable");
+  },
   async start(args) {
     if (parseCommand(args)) console.log((await ensureDaemon(true)).started ? "daemon started" : "daemon already running");
   },
