@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
@@ -219,15 +220,16 @@ function listDevicesViaMcpjam(
   return parsed.devices;
 }
 
-function callReadHostnameViaMcpjam(
+function callReadFileViaMcpjam(
   authArgs: string[],
   cwd: string,
   namespace: string,
+  filePath: string,
 ): string {
   return callCodeModeViaMcpjam(
     authArgs,
     cwd,
-    `return await tools[${JSON.stringify(namespace)}].read({ path: "/etc/hostname" });`,
+    `return await tools[${JSON.stringify(namespace)}].read({ path: ${JSON.stringify(filePath)} });`,
   );
 }
 
@@ -272,7 +274,7 @@ async function main() {
   const startTime = Date.now();
   const { values } = parseArgs({
     options: {
-      target: { type: "string", default: "prod" },
+      target: { type: "string", default: "local" },
       "gateway-url": { type: "string" },
       home: { type: "string", default: "/tmp/device-mcp-e2e" },
       "create-user": { type: "boolean", default: false },
@@ -290,7 +292,7 @@ async function main() {
     console.log(`Usage: node scripts/e2e.ts [options]
 
 Options:
-  --target <local|prod>        Target environment (default: prod)
+  --target <local|prod>        Target environment (default: local)
   --gateway-url <url>          Explicit gateway URL override
   --home <dir>                 Working directory for test credentials (default: /tmp/device-mcp-e2e)
   --create-user                Force creation of a new test user account
@@ -304,7 +306,7 @@ Options:
   }
 
   const isJson = Boolean(values.json);
-  const target = String(values.target ?? "prod");
+  const target = String(values.target ?? "local");
   const baseUrl = resolveGatewayUrl(target, values["gateway-url"] as string | undefined);
   const home = path.resolve(String(values.home ?? "/tmp/device-mcp-e2e"));
   const deviceName = String(values["device-name"] ?? "e2e-host");
@@ -312,12 +314,16 @@ Options:
 
   const repoRoot = path.resolve(import.meta.dirname, "..");
   const cliDist = path.join(repoRoot, "packages/cli/dist/index.js");
+  const binary = process.env.DEVICE_MCP_E2E_BINARY?.trim();
+  const cliExecutable = binary ? path.resolve(binary) : process.execPath;
+  const cliPrefix = binary ? [] : [cliDist];
 
-  if (!fs.existsSync(cliDist)) {
-    spawnSync("pnpm", ["--filter", "@device-mcp/cli", "build"], {
+  if (!binary && !fs.existsSync(cliDist)) {
+    const build = spawnSync("pnpm", ["--filter", "@device-mcp/cli...", "build"], {
       cwd: repoRoot,
       stdio: isJson ? "ignore" : "inherit",
     });
+    requireCondition(build.status === 0, "CLI build failed");
   }
 
   if (values.clean && fs.existsSync(home)) {
@@ -332,7 +338,7 @@ Options:
   const clientPath = path.join(home, "mcp-credentials.json");
   const safeHost = deviceName.replace(/[^A-Za-z0-9_.-]/g, "_");
   const hostHome = path.join(home, "hosts", safeHost);
-  const configHome = path.join(hostHome, "config");
+  const configHome = path.join(hostHome, "config", "device-mcp");
   fs.mkdirSync(configHome, { recursive: true, mode: 0o700 });
 
   const jar = new CookieJar();
@@ -351,21 +357,37 @@ Options:
   const spawnedProcs: ChildProcess[] = [];
   const openLogFds: number[] = [];
   let registeredDeviceId: string | undefined;
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "dmcp-e2e-"));
+  const cliEnv = {
+    ...process.env,
+    GATEWAY_URL: baseUrl,
+    DEVICE_MCP_CONFIG_DIR: configHome,
+    DEVICE_MCP_RUNTIME_DIR: runtimeDir,
+    DEVICE_MCP_CWD: repoRoot,
+  };
+  const cliCwd = binary ? path.dirname(runtimeDir) : repoRoot;
 
   function spawnHost(logPath: string): ChildProcess {
     const fd = fs.openSync(logPath, "w", 0o600);
     openLogFds.push(fd);
-    const proc = spawn(process.execPath, [cliDist, "run", "--name", deviceName], {
-      cwd: repoRoot,
-      env: {
-        ...process.env,
-        GATEWAY_URL: baseUrl,
-        XDG_CONFIG_HOME: configHome,
-      },
+    const proc = spawn(cliExecutable, [...cliPrefix, "run", "--name", deviceName], {
+      cwd: cliCwd,
+      env: cliEnv,
       stdio: ["ignore", fd, fd],
     });
     spawnedProcs.push(proc);
     return proc;
+  }
+
+  function command(...args: string[]): string {
+    const result = spawnSync(cliExecutable, [...cliPrefix, ...args], {
+      cwd: cliCwd,
+      env: cliEnv,
+      encoding: "utf8",
+      timeout: 20_000,
+    });
+    requireCondition(result.status === 0, `CLI ${args[0]} failed: ${result.stderr?.trim()}`);
+    return result.stdout;
   }
 
   try {
@@ -599,7 +621,9 @@ Options:
 
     const authArgs = ["--url", `${baseUrl}/mcp`, "--credentials-file", clientPath];
     const expectedTools = ["codemode"];
-    const expectedHostname = fs.readFileSync("/etc/hostname", "utf8").trim();
+    const hostReadPath = path.join(repoRoot, "packages/cli/package.json");
+    const hostReadDisplayPath = path.relative(repoRoot, hostReadPath);
+    const expectedReadContent = fs.readFileSync(hostReadPath, "utf8").trim();
 
     const probe = runMcpjam(["server", "probe", ...authArgs], repoRoot) as Record<string, unknown>;
     requireCondition(probe.status === "ready", "MCPJam probe was not ready");
@@ -621,9 +645,9 @@ Options:
     const namespace = activeDevice!.namespace!;
     logStep("codemode tools.list_devices reports online", namespace);
 
-    const readText = callReadHostnameViaMcpjam(authArgs, repoRoot, namespace);
-    requireCondition(readText === expectedHostname, "real host read did not match");
-    logStep("codemode read /etc/hostname", readText);
+    const readText = callReadFileViaMcpjam(authArgs, repoRoot, namespace, hostReadPath);
+    requireCondition(readText === expectedReadContent, "real host read did not match");
+    logStep("codemode read repository file", `${hostReadDisplayPath} (${readText.length} chars)`);
 
     const initialMarker = `e2e-initial-${crypto.randomBytes(4).toString("hex")}`;
     const initialBash = callBashViaMcpjam(authArgs, repoRoot, namespace, `printf %s ${initialMarker}`);
@@ -632,29 +656,22 @@ Options:
 
     const cliLog2 = path.join(hostHome, "cli-2.log");
     const cliProc2 = spawnHost(cliLog2);
-    await waitForCliOutput(cliProc2, cliLog2, new RegExp(`connected as ${deviceId}`), 20000);
-
-    const firstHostExitCode = await waitForProcessExit(cliProc, 10000);
-    const firstHostLog = fs.readFileSync(cliLog, "utf8");
+    const competingExitCode = await waitForProcessExit(cliProc2, 10000);
     requireCondition(
-      firstHostExitCode === 1,
-      `expected replaced host exit code 1, got ${String(firstHostExitCode)}`,
+      competingExitCode === 1 && /already running/.test(fs.readFileSync(cliLog2, "utf8")),
+      `competing daemon was not rejected (exit ${String(competingExitCode)})`,
     );
     requireCondition(
-      firstHostLog.includes("4000"),
-      `replaced host log missing 4000 close code: ${firstHostLog.slice(-600)}`,
+      cliProc.exitCode === null,
+      `existing daemon exited unexpectedly with code ${String(cliProc.exitCode)}`,
     );
-    requireCondition(
-      cliProc2.exitCode === null,
-      `replacement host exited unexpectedly with code ${String(cliProc2.exitCode)}`,
-    );
-    logStep("competing host replacement (4000)", "first host stopped cleanly; second host active");
+    logStep("competing daemon rejected", "first daemon remains active");
 
     const devicesAfterReplace = listDevicesViaMcpjam(authArgs, repoRoot);
     const replacedDevice = devicesAfterReplace.find((d) => d.id === deviceId && d.online);
     requireCondition(
       Boolean(replacedDevice && replacedDevice.namespace),
-      "device was not online after host replacement",
+      "device was not online after competing daemon was rejected",
     );
     const replacedMarker = `e2e-replaced-${crypto.randomBytes(4).toString("hex")}`;
     const replacedBash = callBashViaMcpjam(
@@ -667,21 +684,22 @@ Options:
       replacedBash.includes(replacedMarker),
       `bash output after replacement mismatch: ${replacedBash}`,
     );
-    const readAfterReplace = callReadHostnameViaMcpjam(
+    const readAfterReplace = callReadFileViaMcpjam(
       authArgs,
       repoRoot,
       replacedDevice!.namespace!,
+      hostReadPath,
     );
     requireCondition(
-      readAfterReplace === expectedHostname,
+      readAfterReplace === expectedReadContent,
       "read after host replacement did not match",
     );
-    logStep("codemode execution after host replacement", replacedMarker);
+    logStep("codemode execution on the original daemon", replacedMarker);
 
-    const secondHostExitCode = await stopProcess(cliProc2, 5000);
+    const firstHostExitCode = await stopProcess(cliProc, 10000);
     requireCondition(
-      secondHostExitCode === 0,
-      `expected clean SIGTERM exit code 0 for second host, got ${String(secondHostExitCode)}`,
+      firstHostExitCode === 0,
+      `expected clean SIGTERM exit code 0, got ${String(firstHostExitCode)}`,
     );
 
     const devicesOffline = listDevicesViaMcpjam(authArgs, repoRoot);
@@ -696,10 +714,14 @@ Options:
     );
     logStep("clean disconnect", "device offline; codemode remains exposed");
 
-    const cliLog3 = path.join(hostHome, "cli-3.log");
-    const cliProc3 = spawnHost(cliLog3);
-    await waitForCliOutput(cliProc3, cliLog3, new RegExp(`connected as ${deviceId}`), 20000);
-    await sleep(250);
+    command("start");
+    const connectDeadline = Date.now() + 20_000;
+    for (;;) {
+      const status = JSON.parse(command("status")) as { connected: boolean; deviceId: string };
+      if (status.connected && status.deviceId === deviceId) break;
+      requireCondition(Date.now() < connectDeadline, "background daemon did not reconnect");
+      await sleep(150);
+    }
 
     const devicesReconnected = listDevicesViaMcpjam(authArgs, repoRoot);
     const reconnectedDevice = devicesReconnected.find((d) => d.id === deviceId && d.online);
@@ -723,22 +745,19 @@ Options:
       reconnectedBash.includes(reconnectedMarker),
       `bash output after reconnect mismatch: ${reconnectedBash}`,
     );
-    const readAfterReconnect = callReadHostnameViaMcpjam(
+    const readAfterReconnect = callReadFileViaMcpjam(
       authArgs,
       repoRoot,
       reconnectedDevice!.namespace!,
+      hostReadPath,
     );
     requireCondition(
-      readAfterReconnect === expectedHostname,
+      readAfterReconnect === expectedReadContent,
       "read after reconnect did not match",
     );
     logStep("clean reconnect recovery", reconnectedMarker);
 
-    const thirdHostExitCode = await stopProcess(cliProc3, 5000);
-    requireCondition(
-      thirdHostExitCode === 0,
-      `expected clean SIGTERM exit code 0 for third host, got ${String(thirdHostExitCode)}`,
-    );
+    command("stop");
 
     const devicesAfter = listDevicesViaMcpjam(authArgs, repoRoot);
     requireCondition(
@@ -752,6 +771,15 @@ Options:
       `offline tools/list did not keep codemode on final shutdown: ${toolNamesAfter.join(", ")}`,
     );
     logStep("final shutdown", "device offline; codemode remains exposed");
+
+    if (binary && target === "local") {
+      command("logout");
+      const loggedOut = JSON.parse(command("status")) as { registered: boolean; connected: boolean };
+      requireCondition(!loggedOut.registered && !loggedOut.connected, "packaged daemon kept logged-out registration");
+      requireCondition(!listDevicesViaMcpjam(authArgs, repoRoot).some((device) => device.id === deviceId), "packaged logout did not revoke the device");
+      command("stop");
+      logStep("packaged logout revoked the device");
+    }
 
     const durationMs = Date.now() - startTime;
     if (isJson) {
@@ -768,8 +796,9 @@ Options:
       console.log(`Saved test state retained at ${home}; remove that directory to discard credentials.`);
     }
   } catch (error) {
+    try { command("stop"); } catch {}
     for (const proc of spawnedProcs) {
-      if (proc.exitCode === null) {
+      if (proc.exitCode === null && proc.signalCode === null) {
         proc.kill("SIGKILL");
       }
     }
@@ -789,13 +818,14 @@ Options:
     } else {
       console.error(`FAIL: ${errorMsg}`);
     }
-    process.exit(1);
+    process.exitCode = 1;
   } finally {
     for (const fd of openLogFds) {
       try {
         fs.closeSync(fd);
       } catch {}
     }
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
   }
 }
 

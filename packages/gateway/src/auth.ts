@@ -7,7 +7,8 @@ import * as schema from "./db/schema";
 import type { Env } from "./env";
 
 export function publicGatewayUrl(env: Env, origin: string) {
-  return (env.PUBLIC_GATEWAY_URL ?? origin).replace(/\/$/, "");
+  const configured = env.PUBLIC_GATEWAY_URL?.trim();
+  return configured ? configured.replace(/\/$/, "") : origin;
 }
 
 export function createAuth(env: Env, origin: string) {

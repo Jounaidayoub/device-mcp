@@ -14,6 +14,8 @@ import type { McpExecutor, McpServerConfig } from "./mcp.js";
 export interface StartMcpServerOptions {
   drainTimeoutMs?: number;
   listChangedDebounceMs?: number;
+  stderr?: "ignore" | "inherit";
+  signal?: AbortSignal;
   onToolsChanged?(): void;
   onDead?(error: unknown): void;
   onError?(error: unknown): void;
@@ -145,16 +147,19 @@ export async function startMcpServer(
   const transport = new ManagedStdioTransport({
     command,
     args,
+    stderr: options.stderr,
     ...(config.env ? { env: config.env } : {}),
     ...(config.cwd ? { cwd: config.cwd } : {}),
   });
   try {
-    await client.connect(transport);
+    options.signal?.throwIfAborted();
+    await client.connect(transport, { signal: options.signal });
     const instructions = client.getInstructions()?.trim();
     const server = client.getServerVersion();
     const title = server?.title?.trim();
     const description = server?.description?.trim();
-    const listed = await client.listTools();
+    const listed = await client.listTools(undefined, { signal: options.signal });
+    options.signal?.throwIfAborted();
     const mapped = mapTools(name, listed.tools);
     tools = mapped.tools;
     originals = mapped.originals;

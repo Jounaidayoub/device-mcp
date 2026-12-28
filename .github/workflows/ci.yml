@@ -30,6 +30,53 @@ jobs:
       - run: pnpm check:tests
       - run: pnpm test
 
+  daemon-platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter '@device-mcp/cli...' build
+      - name: Exercise native daemon IPC
+        shell: bash
+        env:
+          DEVICE_MCP_CONFIG_DIR: ${{ runner.temp }}/dmcp-config
+          DEVICE_MCP_RUNTIME_DIR: ${{ runner.temp }}/dmcp-runtime
+          GATEWAY_URL: http://localhost:9
+        run: |
+          set -euo pipefail
+          entry="$PWD/packages/cli/dist/index.js"
+          binary="$RUNNER_TEMP/device-mcp"
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          bun build --compile "$entry" --outfile "$binary"
+          cd "$RUNNER_TEMP"
+          exercise() {
+            cli=("$@")
+            trap '"${cli[@]}" stop' EXIT
+            "${cli[@]}" start
+            "${cli[@]}" status | node -e 'const s = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (!s.running || s.connected || s.registered) process.exitCode = 1'
+            "${cli[@]}" restart
+            "${cli[@]}" stop
+            "${cli[@]}" status | node -e 'if (JSON.parse(require("node:fs").readFileSync(0, "utf8")).running) process.exitCode = 1'
+            trap - EXIT
+          }
+          exercise node "$entry"
+          exercise "$binary"
+
   local-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -48,7 +95,7 @@ jobs:
         run: |
           mkdir -p /tmp/wrangler-state
           pnpm --filter @device-mcp/gateway exec wrangler d1 migrations apply device-mcp-gateway --local --persist-to /tmp/wrangler-state
-          nohup pnpm --filter @device-mcp/gateway exec wrangler dev --local --port 8787 --var "BETTER_AUTH_SECRET=vitest-only-secret-32-characters-long!" --persist-to /tmp/wrangler-state > /tmp/wrangler.log 2>&1 &
+          BETTER_AUTH_SECRET='vitest-only-secret-32-characters-long!' nohup pnpm --filter @device-mcp/gateway exec wrangler dev --local --port 8787 --persist-to /tmp/wrangler-state > /tmp/wrangler.log 2>&1 &
           for i in $(seq 1 45); do
             if curl -sf http://localhost:8787/health > /dev/null; then
               exit 0

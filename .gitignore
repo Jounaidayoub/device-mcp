@@ -6,3 +6,4 @@ dist/
 !.dev.vars.example
 .data/
 .wrangler/
+packages/gateway/wrangler.selfhost.jsonc

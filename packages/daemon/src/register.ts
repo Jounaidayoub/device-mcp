@@ -1,4 +1,5 @@
-import { stripTrailingSlash } from "./config.js";
+import { normalizeGatewayUrl, stripTrailingSlash } from "./config.js";
+import { readGatewayJson, requestSignal } from "./auth.js";
 
 export interface RegisteredDevice {
   id: string;
@@ -12,9 +13,11 @@ export async function registerDevice(input: {
   sessionToken: string;
   name: string;
   platform: string;
+  signal?: AbortSignal;
 }): Promise<RegisteredDevice> {
+  input.signal?.throwIfAborted();
   const response = await fetch(
-    `${stripTrailingSlash(input.gatewayUrl)}/devices/register`,
+    `${stripTrailingSlash(normalizeGatewayUrl(input.gatewayUrl))}/devices/register`,
     {
       method: "POST",
       headers: {
@@ -22,38 +25,33 @@ export async function registerDevice(input: {
         authorization: `Bearer ${input.sessionToken}`,
       },
       body: JSON.stringify({ name: input.name, platform: input.platform }),
+      redirect: "error",
+      signal: requestSignal(input.signal),
     },
   );
-  const text = await response.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text) as unknown;
-    } catch {
-      body = null;
-    }
-  }
+  const body = await readGatewayJson(response);
   if (!response.ok) {
-    let message = `device registration failed with status ${response.status}`;
-    if (typeof body === "object" && body !== null) {
-      const record = body as Record<string, unknown>;
-      const detail = record.error ?? record.message;
-      if (typeof detail === "string" && detail) {
-        message = `${response.status}: ${detail}`;
-      }
-    }
-    throw new Error(message);
+    throw new Error(`device registration failed with status ${response.status}`);
   }
-  if (typeof body !== "object" || body === null) {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
     throw new Error("invalid device registration response");
   }
   const record = body as Record<string, unknown>;
   const { id, name, platform, token } = record;
   if (
     typeof id !== "string" ||
+    !id ||
+    id.length > 256 ||
     typeof name !== "string" ||
+    !name ||
+    name.length > 512 ||
     typeof platform !== "string" ||
-    typeof token !== "string"
+    !platform ||
+    platform.length > 64 ||
+    typeof token !== "string" ||
+    !token ||
+    token.length > 8192 ||
+    /\s/.test(token)
   ) {
     throw new Error("invalid device registration response");
   }
@@ -63,15 +61,20 @@ export async function registerDevice(input: {
 export async function revokeSelf(input: {
   gatewayUrl: string;
   deviceToken: string;
+  signal?: AbortSignal;
 }): Promise<boolean> {
   try {
+    input.signal?.throwIfAborted();
     const response = await fetch(
-      `${stripTrailingSlash(input.gatewayUrl)}/device/self`,
+      `${stripTrailingSlash(normalizeGatewayUrl(input.gatewayUrl))}/device/self`,
       {
         method: "DELETE",
         headers: { authorization: `Bearer ${input.deviceToken}` },
+        redirect: "error",
+        signal: requestSignal(input.signal),
       },
     );
+    await response.body?.cancel().catch(() => {});
     return (
       response.status === 204 ||
       response.status === 401 ||
