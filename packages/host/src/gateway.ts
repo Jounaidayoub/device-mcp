@@ -185,6 +185,7 @@ export function connectDevice(
     helloSent = false;
     const ws = new WebSocket(url, {
       headers: { Authorization: `Bearer ${token}` },
+      handshakeTimeout: 15_000,
     });
     const socketControllers = new Map<string, AbortController>();
     socket = ws;
