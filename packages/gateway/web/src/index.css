@@ -89,6 +89,8 @@
   --success: #b3d0b9;
   --radius: 0.25rem;
   --grid-line: #b6c8bb15;
+  --rail-line: #b6c8bb25;
+  --rail-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M4 .7 7.3 4 4 7.3 .7 4Z' fill='%23131516' stroke='%23748079' stroke-width='.7'/%3E%3C/svg%3E");
 }
 
 @layer base {
@@ -116,6 +118,8 @@
 
 @layer components {
   .workspace-frame {
+    --rail-width: 6px;
+    --rail-overhang: 0px;
     isolation: isolate;
     position: relative;
     border-inline: 1px solid var(--border);
@@ -138,6 +142,39 @@
       0 0,
       0 0;
     mask-image: linear-gradient(to bottom, #000 4%, #0008 38%, transparent);
+  }
+
+  .workspace-frame::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    inset: -4px calc(-1 * var(--rail-overhang)) auto;
+    height: 20rem;
+    background:
+      var(--rail-mark) left top / 8px 8px no-repeat,
+      var(--rail-mark) right top / 8px 8px no-repeat,
+      var(--rail-mark) left max(0px, calc(var(--rail-width) - 4px)) top / 8px
+        8px no-repeat,
+      var(--rail-mark) right max(0px, calc(var(--rail-width) - 4px)) top / 8px
+        8px no-repeat,
+      linear-gradient(var(--rail-line), var(--rail-line)) left 4px top 4px / 1px
+        100% no-repeat,
+      linear-gradient(var(--rail-line), var(--rail-line)) right 4px top 4px /
+        1px 100% no-repeat,
+      repeating-linear-gradient(
+          135deg,
+          var(--grid-line) 0 1px,
+          transparent 1px 5px
+        )
+        left 4px top 4px / var(--rail-width) 100% no-repeat,
+      repeating-linear-gradient(
+          135deg,
+          var(--grid-line) 0 1px,
+          transparent 1px 5px
+        )
+        right 4px top 4px / var(--rail-width) 100% no-repeat;
+    mask-image: linear-gradient(#000 2%, #0007 44%, transparent);
   }
 
   .workspace-title {
@@ -172,6 +209,13 @@
 
   [data-slot="badge"] {
     @apply font-mono tabular-nums;
+  }
+}
+
+@media (min-width: 69rem) {
+  .workspace-frame {
+    --rail-width: 26px;
+    --rail-overhang: 30px;
   }
 }
 
