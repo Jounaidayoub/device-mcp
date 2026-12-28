@@ -314,7 +314,7 @@ Options:
 
   const repoRoot = path.resolve(import.meta.dirname, "..");
   const cliDist = path.join(repoRoot, "packages/cli/dist/index.js");
-  const binary = process.env.DEVICE_MCP_E2E_BINARY;
+  const binary = process.env.DEVICE_MCP_E2E_BINARY?.trim();
   const cliExecutable = binary ? path.resolve(binary) : process.execPath;
   const cliPrefix = binary ? [] : [cliDist];
 
@@ -771,6 +771,15 @@ Options:
       `offline tools/list did not keep codemode on final shutdown: ${toolNamesAfter.join(", ")}`,
     );
     logStep("final shutdown", "device offline; codemode remains exposed");
+
+    if (binary && target === "local") {
+      command("logout");
+      const loggedOut = JSON.parse(command("status")) as { registered: boolean; connected: boolean };
+      requireCondition(!loggedOut.registered && !loggedOut.connected, "packaged daemon kept logged-out registration");
+      requireCondition(!listDevicesViaMcpjam(authArgs, repoRoot).some((device) => device.id === deviceId), "packaged logout did not revoke the device");
+      command("stop");
+      logStep("packaged logout revoked the device");
+    }
 
     const durationMs = Date.now() - startTime;
     if (isJson) {
