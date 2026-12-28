@@ -1,14 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ChildProcess } from "node:child_process";
+import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
 import type { Tool } from "@modelcontextprotocol/client";
+import { contentSchema, jsonObjectSchema, toolCallResultSchema } from "@device-mcp/core";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import type {
-  JsonObject,
-  ToolCallContent,
-  ToolCallResult,
-  ToolDefinition,
-} from "@device-mcp/core";
+import type { ToolCallContent, ToolCallResult, ToolDefinition } from "@device-mcp/core";
 import type { HostActivity } from "./activity/events.js";
 import { emitHostActivity } from "./activity/observe.js";
 import type { McpExecutor, McpServerConfig } from "./mcp.js";
@@ -53,25 +50,17 @@ class ManagedStdioTransport extends StdioClientTransport {
   }
 }
 
-interface RawBlock {
-  type: string;
-  text?: string;
-  data?: string;
-  mimeType?: string;
-}
+const mcpResultSchema = toolCallResultSchema.extend({
+  content: z.array(z.unknown()).catch([]).default([]),
+  structuredContent: toolCallResultSchema.shape.structuredContent.catch(undefined),
+  isError: toolCallResultSchema.shape.isError.catch(undefined),
+});
 
-function toContent(blocks: readonly RawBlock[]): ToolCallContent[] {
+function toContent(blocks: readonly unknown[]): ToolCallContent[] {
   const content: ToolCallContent[] = [];
   for (const block of blocks) {
-    if (block.type === "text" && typeof block.text === "string") {
-      content.push({ type: "text", text: block.text });
-    } else if (
-      block.type === "image" &&
-      typeof block.data === "string" &&
-      typeof block.mimeType === "string"
-    ) {
-      content.push({ type: "image", data: block.data, mimeType: block.mimeType });
-    }
+    const parsed = contentSchema.safeParse(block);
+    if (parsed.success) content.push(parsed.data);
   }
   return content;
 }
@@ -81,15 +70,18 @@ function mapTools(
   list: readonly Tool[],
 ): { tools: ToolDefinition[]; originals: Map<string, string> } {
   const originals = new Map<string, string>();
-  const tools: ToolDefinition[] = list.map((tool) => {
+  const tools: ToolDefinition[] = [];
+  for (const tool of list) {
+    const schema = jsonObjectSchema.safeParse(tool.inputSchema);
+    if (!schema.success) continue;
     const prefixed = `${serverName}_${tool.name}`;
     originals.set(prefixed, tool.name);
-    return {
+    tools.push({
       name: prefixed,
       description: tool.description ?? "",
-      inputSchema: tool.inputSchema as JsonObject,
-    };
-  });
+      inputSchema: schema.data,
+    });
+  }
   return { tools, originals };
 }
 
@@ -237,20 +229,13 @@ export async function startMcpServer(
             { name: original, arguments: toolArgs },
             signal ? { signal } : undefined,
           );
-          const structured = (result as { structuredContent?: unknown })
-            .structuredContent;
+          const parsed = mcpResultSchema.safeParse(result);
+          if (!parsed.success) throw new Error("Invalid MCP tool result");
+          const { content, structuredContent, isError } = parsed.data;
           return {
-            content: toContent(
-              ((result as { content?: unknown }).content ?? []) as RawBlock[],
-            ),
-            ...(structured !== null &&
-            typeof structured === "object" &&
-            !Array.isArray(structured)
-              ? { structuredContent: structured as Record<string, unknown> }
-              : {}),
-            ...((result as { isError?: boolean }).isError !== undefined
-              ? { isError: (result as { isError?: boolean }).isError as boolean }
-              : {}),
+            content: toContent(content),
+            ...(structuredContent !== undefined ? { structuredContent } : {}),
+            ...(isError !== undefined ? { isError } : {}),
           };
         } finally {
           activeCalls -= 1;

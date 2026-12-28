@@ -1,5 +1,7 @@
 import { SELF } from "cloudflare:test";
 import { expect, it } from "vitest";
+import { z } from "zod";
+import { toolCallResultSchema } from "@device-mcp/core";
 import { createUser } from "./helpers.js";
 
 const base = "http://localhost:8787";
@@ -25,7 +27,8 @@ it("records OAuth authorization lifecycle without exposing credentials in owner 
     }),
   });
   expect(registration.status).toBe(201);
-  const { client_id: appId } = await registration.json<{ client_id: string }>();
+  const { client_id: appId } = z.object({ client_id: z.string().min(1) })
+    .parse(await registration.json());
   const base64url = { alphabet: "base64url", omitPadding: true } as const;
   const verifier = crypto.getRandomValues(new Uint8Array(32)).toBase64(base64url);
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
@@ -44,7 +47,7 @@ it("records OAuth authorization lifecycle without exposing credentials in owner 
     redirect: "manual",
   });
   expect(authorize.status).toBe(302);
-  const consentUrl = new URL(authorize.headers.get("Location")!, base);
+  const consentUrl = new URL(z.string().min(1).parse(authorize.headers.get("Location")), base);
   expect(consentUrl.pathname).toBe("/consent");
   const consent = await SELF.fetch(`${base}/api/auth/oauth2/consent`, {
     method: "POST",
@@ -52,9 +55,8 @@ it("records OAuth authorization lifecycle without exposing credentials in owner 
     body: JSON.stringify({ accept: true, oauth_query: consentUrl.search.slice(1) }),
   });
   expect(consent.status).toBe(200);
-  const { url } = await consent.json<{ url: string }>();
-  const authorizationCode = new URL(url).searchParams.get("code");
-  expect(authorizationCode).toBeTruthy();
+  const { url } = z.object({ url: z.string() }).parse(await consent.json());
+  const authorizationCode = z.string().min(1).parse(new URL(url).searchParams.get("code"));
 
   const formHeaders = {
     Origin: base,
@@ -67,15 +69,16 @@ it("records OAuth authorization lifecycle without exposing credentials in owner 
       grant_type: "authorization_code",
       client_id: appId,
       redirect_uri: callback,
-      code: authorizationCode!,
+      code: authorizationCode,
       code_verifier: verifier,
       resource: `${base}/mcp`,
     }),
   });
   expect(token.status).toBe(200);
-  const { access_token: accessToken, refresh_token: refreshToken } =
-    await token.json<{ access_token: string; refresh_token: string }>();
-  expect(refreshToken).toBeTruthy();
+  const { access_token: accessToken, refresh_token: refreshToken } = z.object({
+    access_token: z.string().min(1),
+    refresh_token: z.string().min(1),
+  }).parse(await token.json());
   const rejected = await SELF.fetch(`${base}/activity`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
@@ -97,7 +100,7 @@ it("records OAuth authorization lifecycle without exposing credentials in owner 
     }),
   });
   expect(run.status).toBe(200);
-  const runResult = await run.json<{ result: { isError?: boolean } }>();
+  const runResult = z.object({ result: toolCallResultSchema }).parse(await run.json());
   expect(runResult.result.isError).not.toBe(true);
   expect(JSON.stringify(runResult)).toContain("activity-test-output");
 
@@ -114,24 +117,27 @@ it("records OAuth authorization lifecycle without exposing credentials in owner 
 
   const consents = await SELF.fetch(`${base}/api/auth/oauth2/get-consents`, { headers });
   expect(consents.status).toBe(200);
-  const records = await consents.json<{ id: string; clientId: string }[]>();
+  const records = z.array(z.object({ id: z.string(), clientId: z.string() }))
+    .parse(await consents.json());
   const consentRecord = records.find((record) => record.clientId === appId);
-  expect(consentRecord).toBeDefined();
+  if (!consentRecord) throw new Error("Expected consent for the application");
   const removeConsent = await SELF.fetch(`${base}/api/auth/oauth2/delete-consent`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ id: consentRecord!.id }),
+    body: JSON.stringify({ id: consentRecord.id }),
   });
   expect(removeConsent.ok).toBe(true);
 
   await expect.poll(async () => {
     const response = await SELF.fetch(`${base}/activity`, { headers });
     expect(response.status).toBe(200);
-    const { events } = await response.json<{ events: Record<string, unknown>[] }>();
+    const { events } = z.object({
+      events: z.array(z.looseObject({ type: z.string(), oauthAppId: z.string().optional() })),
+    }).parse(await response.json());
     const stored = JSON.stringify(events);
     for (const value of [
       user.sessionToken,
-      authorizationCode!,
+      authorizationCode,
       accessToken,
       refreshToken,
       "activity-test-output",

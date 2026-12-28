@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import type { DaemonStatus } from "@device-mcp/client";
+import { z } from "zod";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 const cliDist = path.join(repoRoot, "packages/cli/dist/index.js");
@@ -15,6 +16,9 @@ const cliExecutable = binary ? path.resolve(binary) : process.execPath;
 const cliPrefix = binary ? [] : [cliDist];
 const gatewaySecret = "cli-test-secret-32-characters-long!!";
 let baseUrl = "";
+const activityPage = z.object({
+  events: z.array(z.looseObject({ type: z.string(), deviceId: z.string().optional() })),
+});
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -777,9 +781,7 @@ describe("CLI lifecycle with a local Worker", () => {
           owner.cookieHeader,
         );
         assert.equal(history.status, 200);
-        const { events } = history.body as {
-          events: Array<{ type: string; deviceId?: string }>;
-        };
+        const { events } = activityPage.parse(history.body);
         assert.equal(JSON.stringify(events).includes(String(parsedCredential.deviceToken)), false);
         eventTypes = events.filter((event) => event.deviceId === connected.deviceId).map((event) => event.type);
         if (eventTypes.includes("device.registered") && eventTypes.includes("device.connected")) break;

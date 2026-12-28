@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { z } from "zod";
 import { captureValue, protectText } from "./capture";
 import { readActivityConfig, type ActivityLogLevel } from "./config";
 import type {
@@ -10,6 +11,7 @@ import type {
 } from "./events";
 import { persistActivity } from "./history";
 
+const optionalText = z.string().optional().catch(undefined);
 function ownerEvent(
   event: ActivityEvent,
   capture: CaptureFlags,
@@ -27,7 +29,7 @@ function ownerEvent(
   switch (event.type) {
     case "execution.started": {
       const code = capture.code ? captureValue(event.code, secret) : undefined;
-      return { ...event, code: typeof code === "string" ? code : undefined };
+      return { ...event, code: optionalText.parse(code) };
     }
     case "call.started":
       return {
@@ -76,7 +78,7 @@ export function createGatewayActivity(
   telemetry?: OperationalConsumer,
 ): GatewayActivity {
   const { capture, history, logLevel } = readActivityConfig(env);
-  const secret = typeof env.BETTER_AUTH_SECRET === "string" ? env.BETTER_AUTH_SECRET : "";
+  const secret = optionalText.parse(env.BETTER_AUTH_SECRET) ?? "";
   const log = operationalLogger(logLevel);
 
   function submit(consume: () => void | Promise<void>): void {

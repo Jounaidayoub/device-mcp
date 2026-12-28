@@ -1,12 +1,22 @@
 import type { DBAdapter, DBTransactionAdapter, Where } from "better-auth";
+import { z } from "zod";
 import type { ActivityEvent, GatewayActivity } from "./events";
 
 type OAuthEvent = Extract<ActivityEvent, { oauthAppId: string }>;
 
+const consentSelector = z.tuple([z.object({
+  field: z.literal("id"),
+  value: z.string(),
+  operator: z.literal("eq").optional(),
+})]);
+const oauthRecord = z.object({
+  clientId: z.string(),
+  userId: z.string().catch("").default(""),
+});
+const revokedAt = z.date();
+
 function consentId(where: Where[] | undefined): string | undefined {
-  const selector = where?.length === 1 ? where[0] : undefined;
-  if (selector?.field === "id" && typeof selector.value === "string" &&
-    (selector.operator === undefined || selector.operator === "eq")) return selector.value;
+  return consentSelector.safeParse(where).data?.[0].value;
 }
 
 function observeWrites(
@@ -14,11 +24,11 @@ function observeWrites(
   publish: (event: OAuthEvent) => void,
 ): DBTransactionAdapter {
   function project(type: OAuthEvent["type"], record: unknown): OAuthEvent | undefined {
-    if (!record || typeof record !== "object" || !("clientId" in record) ||
-      typeof record.clientId !== "string") return;
-    const ownerId = "userId" in record && typeof record.userId === "string" ? record.userId : "";
+    const parsed = oauthRecord.safeParse(record);
+    if (!parsed.success) return;
+    const { clientId: oauthAppId, userId: ownerId } = parsed.data;
     if (ownerId || type === "oauth.client_registered") {
-      return { type, at: Date.now(), ownerId, oauthAppId: record.clientId };
+      return { type, at: Date.now(), ownerId, oauthAppId };
     }
   }
 
@@ -65,7 +75,7 @@ function observeWrites(
     },
     async incrementOne<T>(input: Parameters<DBAdapter["incrementOne"]>[0]): Promise<T | null> {
       const record = await adapter.incrementOne<T>(input);
-      if (input.model === "oauthRefreshToken" && input.set?.revoked instanceof Date) {
+      if (input.model === "oauthRefreshToken" && revokedAt.safeParse(input.set?.revoked).success) {
         report("oauth.refresh_revoked", record);
       }
       return record;

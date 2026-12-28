@@ -18,6 +18,7 @@
   "dependencies": {
     "@device-mcp/client": "workspace:*",
     "@device-mcp/core": "workspace:*",
-    "@device-mcp/host": "workspace:*"
+    "@device-mcp/host": "workspace:*",
+    "zod": "^4.6.7"
   }
 }

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
 import { createCodingTools } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/index.js";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
@@ -35,6 +36,7 @@ export interface DeviceHostOptions {
 export const DEFAULT_MAX_INLINE_OUTPUT_BYTES = 65_536;
 
 const MCP_INSTRUCTIONS_TOOL = "mcp_instructions";
+const instructionsServer = z.string().trim().optional();
 const MCP_INSTRUCTIONS_MAX_CHARS = 4_000;
 const MCP_INSTRUCTIONS_SUMMARY_MAX_CHARS = 160;
 const MCP_INSTRUCTIONS_TITLE_MAX_CHARS = 80;
@@ -223,14 +225,14 @@ function readInstructions(
   servers: readonly McpServerEntry[],
   args: JsonObject,
 ): ToolCallResult {
-  const serverArg = args.server;
-  if (serverArg !== undefined && typeof serverArg !== "string") {
+  const serverArg = instructionsServer.safeParse(args.server);
+  if (!serverArg.success) {
     return {
       content: [{ type: "text", text: "Expected server to be a string." }],
       isError: true,
     };
   }
-  const requested = serverArg?.trim();
+  const requested = serverArg.data;
   if (!requested) {
     const items = servers.map(
       ({ executor, title, description, summary, instructions }) => ({

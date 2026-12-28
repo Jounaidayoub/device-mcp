@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 import {
   createFileHistory,
   createHostActivity,
@@ -87,8 +88,8 @@ describe("host activity fanout", () => {
       output: { stdout: "device-token" },
       detail: { message: "boom" },
     });
-    const started = recorded[0] as Extract<HostActivityEvent, { type: "call.started" }>;
-    const ended = recorded[1] as Extract<HostActivityEvent, { type: "call.ended" }>;
+    const [started, ended] = recorded;
+    assert.ok(started?.type === "call.started" && ended?.type === "call.ended");
     assert.deepEqual(started.arguments, { command: "[redacted]" });
     assert.deepEqual(ended.output, { stdout: "[redacted]" });
     assert.deepEqual(ended.detail, { message: "boom" });
@@ -179,7 +180,8 @@ describe("file history", () => {
       await history({ type: "host.started", at: Date.now() });
       const lines = fs.readFileSync(filePath, "utf8").trim().split("\n");
       assert.equal(lines.length, 2);
-      const first = JSON.parse(lines[0]!) as { arguments?: unknown; callId?: unknown };
+      const first = z.object({ arguments: z.unknown().optional(), callId: z.string() })
+        .parse(JSON.parse(lines[0]!));
       assert.equal(first.callId, "c1");
       assert.equal(first.arguments, undefined);
       assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);

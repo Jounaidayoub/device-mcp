@@ -1,23 +1,22 @@
+import { z } from "zod";
 import type { Env } from "../env";
 import type { CaptureFlags } from "./events";
 
-export type ActivityLogLevel = "off" | "error" | "info" | "debug";
+const logLevel = z.string().trim().toLowerCase()
+  .pipe(z.enum(["off", "error", "info", "debug"]))
+  .catch("info").default("info");
+export type ActivityLogLevel = z.output<typeof logLevel>;
 
-function normalizeFlag(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value === "string") return value.trim().toLowerCase();
-  if (typeof value === "boolean") return value ? "true" : "false";
-  return "invalid";
-}
+const flag = z.union([
+  z.boolean(),
+  z.string().trim().pipe(z.stringbool({ truthy: ["true", "1"], falsy: ["false", "0"] })),
+]);
+const captureFlag = flag.catch(false).default(false);
+const historyFlag = z.union([z.string().trim().pipe(z.literal("")).transform(() => true), flag])
+  .catch(false).default(true);
 
-export function activityHistoryEnabled(env: Env): boolean {
-  const value = normalizeFlag(env.GATEWAY_ACTIVITY_HISTORY);
-  return value === undefined || value === "" || value === "true" || value === "1";
-}
-
-function captureEnabled(value: unknown): boolean {
-  const normalized = normalizeFlag(value);
-  return normalized === "true" || normalized === "1";
+export function activityHistoryEnabled(env: Pick<Env, "GATEWAY_ACTIVITY_HISTORY">): boolean {
+  return historyFlag.parse(env.GATEWAY_ACTIVITY_HISTORY);
 }
 
 export function readActivityConfig(env: Env): {
@@ -25,18 +24,15 @@ export function readActivityConfig(env: Env): {
   logLevel: ActivityLogLevel;
   capture: CaptureFlags;
 } {
-  const rawLevel = env.GATEWAY_ACTIVITY_LOG_LEVEL;
-  const level = typeof rawLevel === "string" ? rawLevel.trim().toLowerCase() : undefined;
   const history = activityHistoryEnabled(env);
   return {
     history,
-    logLevel:
-      level === "off" || level === "error" || level === "debug" ? level : "info",
+    logLevel: logLevel.parse(env.GATEWAY_ACTIVITY_LOG_LEVEL),
     capture: {
-      code: history && captureEnabled(env.GATEWAY_ACTIVITY_CAPTURE_CODE),
-      arguments: history && captureEnabled(env.GATEWAY_ACTIVITY_CAPTURE_ARGUMENTS),
-      output: history && captureEnabled(env.GATEWAY_ACTIVITY_CAPTURE_OUTPUT),
-      errors: history && captureEnabled(env.GATEWAY_ACTIVITY_CAPTURE_ERRORS),
+      code: history && captureFlag.parse(env.GATEWAY_ACTIVITY_CAPTURE_CODE),
+      arguments: history && captureFlag.parse(env.GATEWAY_ACTIVITY_CAPTURE_ARGUMENTS),
+      output: history && captureFlag.parse(env.GATEWAY_ACTIVITY_CAPTURE_OUTPUT),
+      errors: history && captureFlag.parse(env.GATEWAY_ACTIVITY_CAPTURE_ERRORS),
     },
   };
 }

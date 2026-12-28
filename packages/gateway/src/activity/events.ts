@@ -1,77 +1,54 @@
-import type { JsonValue } from "@device-mcp/core";
+import { jsonValueSchema } from "@device-mcp/core";
+import { z } from "zod";
 
-export type ActivityOutcome =
-  | "succeeded"
-  | "tool_error"
-  | "failed"
-  | "timed_out"
-  | "cancelled"
-  | "disconnected"
-  | "unavailable";
+const outcome = z.enum([
+  "succeeded", "tool_error", "failed", "timed_out", "cancelled", "disconnected", "unavailable",
+]);
+export type ActivityOutcome = z.infer<typeof outcome>;
 
-interface OwnerEvent {
-  readonly at: number;
-  readonly ownerId: string;
-}
+const common = z.object({ at: z.int().nonnegative() });
+const device = common.extend({
+  deviceId: z.string(),
+  deviceName: z.string().optional(),
+  platform: z.string().optional(),
+});
+const execution = common.extend({
+  executionId: z.string(),
+  oauthAppId: z.string().optional(),
+});
+const call = device.extend({
+  deviceName: z.string(),
+  platform: z.string(),
+  callId: z.string(),
+  executionId: z.string().optional(),
+  oauthAppId: z.string().optional(),
+  toolName: z.string(),
+  operation: z.enum(["device", "discovery"]),
+});
+const completion = {
+  durationMs: z.number(),
+  outcome,
+  output: z.unknown().optional(),
+  detail: z.unknown().optional(),
+};
 
-interface ExecutionEvent extends OwnerEvent {
-  readonly executionId: string;
-  readonly oauthAppId?: string;
-}
-
-interface DeviceCallEvent extends OwnerEvent {
-  readonly callId: string;
-  readonly executionId?: string;
-  readonly oauthAppId?: string;
-  readonly deviceId: string;
-  readonly deviceName: string;
-  readonly platform: string;
-  readonly toolName: string;
-  readonly operation: "device" | "discovery";
-}
-
-interface DeviceLifecycleEvent extends OwnerEvent {
-  readonly type:
-    | "device.registered"
-    | "device.revoked"
-    | "device.connected"
-    | "device.disconnected"
-    | "device.catalog_changed";
-  readonly deviceId: string;
-  readonly deviceName?: string;
-  readonly platform?: string;
-  readonly connectionId?: string;
-  readonly toolCount?: number;
-}
-
-interface Completed {
-  readonly durationMs: number;
-  readonly outcome: ActivityOutcome;
-  readonly output?: unknown;
-  readonly detail?: unknown;
-}
-
-export type ActivityEvent =
-  | (ExecutionEvent & {
-      readonly type: "execution.started";
-      readonly code?: string;
-    })
-  | (ExecutionEvent & Completed & { readonly type: "execution.ended" })
-  | (DeviceCallEvent & {
-      readonly type: "call.started";
-      readonly arguments?: JsonValue;
-    })
-  | (DeviceCallEvent & Completed & { readonly type: "call.ended" })
-  | DeviceLifecycleEvent
-  | (OwnerEvent & {
-      readonly type:
-        | "oauth.consent_stored"
-        | "oauth.consent_updated"
-        | "oauth.consent_removed"
-        | "oauth.client_registered"
-        | "oauth.refresh_revoked";
-      readonly oauthAppId: string;
-    });
+export const activityDataSchema = z.discriminatedUnion("type", [
+  execution.extend({ type: z.literal("execution.started"), code: z.string().optional() }),
+  execution.extend({ type: z.literal("execution.ended"), ...completion }),
+  call.extend({ type: z.literal("call.started"), arguments: jsonValueSchema.optional() }),
+  call.extend({ type: z.literal("call.ended"), ...completion }),
+  device.extend({
+    type: z.enum(["device.registered", "device.revoked", "device.connected", "device.disconnected", "device.catalog_changed"]),
+    connectionId: z.string().optional(),
+    toolCount: z.int().nonnegative().optional(),
+  }),
+  common.extend({
+    type: z.enum(["oauth.consent_stored", "oauth.consent_updated", "oauth.consent_removed", "oauth.client_registered", "oauth.refresh_revoked"]),
+    oauthAppId: z.string(),
+  }),
+]);
+export type ActivityData = z.infer<typeof activityDataSchema>;
+export type ActivityEvent = ActivityData & { readonly ownerId: string };
 
 export interface CaptureFlags {
   readonly code: boolean;

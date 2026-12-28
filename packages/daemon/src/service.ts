@@ -1,8 +1,9 @@
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 import { RpcError, type AuthorizationDetails, type ConnectOptions, type DaemonHandlers, type DaemonLog, type DaemonStatus } from "@device-mcp/client";
 import { DeviceAuthRejectedError } from "@device-mcp/core";
-import { connectDevice, createDeviceHost, createFileHistory, createHostActivity, startMcpCatalog, type DeviceConnectionHandle, type DeviceHost, type McpCatalog } from "@device-mcp/host";
+import { connectDevice, createDeviceHost, createFileHistory, createHostActivity, hostActivityLevelSchema, startMcpCatalog, type DeviceConnectionHandle, type DeviceHost, type McpCatalog } from "@device-mcp/host";
 import { assertVerificationUrl, DEFAULT_CLIENT_ID, pollForSessionToken, requestDeviceCode, signOut } from "./auth.js";
 import {
   defaultGatewayUrl, deviceRuntimeConfigFromEnv, isRegisteredCredential, mcpConfigPath, normalizeGatewayUrl,
@@ -49,6 +50,11 @@ const CONNECT_WAIT_MS = 5000;
 const CLEANUP_CALL_TIMEOUT_MS = 3000;
 const ABORTED = -32001;
 const INVALID_PARAMS = -32602;
+const activityLogLevel = z.string().trim().toLowerCase()
+  .pipe(hostActivityLevelSchema).catch("info").default("info");
+const activityFlag = z.string().trim()
+  .pipe(z.stringbool({ truthy: ["true", "1"], falsy: ["false", "0"] }))
+  .catch(false).default(false);
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
@@ -271,16 +277,14 @@ export class DaemonService {
   private async initConnection(conn: Connection, credential: RegisteredCredential): Promise<void> {
     try {
       const historyPath = process.env.DEVICE_MCP_ACTIVITY_HISTORY_PATH?.trim();
-      const level = process.env.DEVICE_MCP_ACTIVITY_LOG_LEVEL?.trim().toLowerCase();
-      const enabled = (value: string | undefined) => /^(?:true|1)$/i.test(value?.trim() ?? "");
       const activity = createHostActivity({
-        level: level === "off" || level === "error" || level === "debug" ? level : "info",
+        level: activityLogLevel.parse(process.env.DEVICE_MCP_ACTIVITY_LOG_LEVEL),
         history: historyPath ? createFileHistory(historyPath) : undefined,
         secrets: [credential.deviceToken],
         capture: {
-          arguments: enabled(process.env.DEVICE_MCP_ACTIVITY_CAPTURE_ARGUMENTS),
-          output: enabled(process.env.DEVICE_MCP_ACTIVITY_CAPTURE_OUTPUT),
-          errors: enabled(process.env.DEVICE_MCP_ACTIVITY_CAPTURE_ERRORS),
+          arguments: activityFlag.parse(process.env.DEVICE_MCP_ACTIVITY_CAPTURE_ARGUMENTS),
+          output: activityFlag.parse(process.env.DEVICE_MCP_ACTIVITY_CAPTURE_OUTPUT),
+          errors: activityFlag.parse(process.env.DEVICE_MCP_ACTIVITY_CAPTURE_ERRORS),
         },
         diagnostic: ({ type, at, outcome }) => this.emit(outcome ? `${type}: ${outcome}` : type, at),
       });

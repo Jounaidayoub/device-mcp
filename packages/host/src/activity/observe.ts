@@ -31,7 +31,7 @@ export function emitHostActivity(
 }
 
 function stamp(event: PublishActivityEvent): HostActivityEvent {
-  return { ...event, at: event.at ?? Date.now() } as HostActivityEvent;
+  return { ...event, at: event.at ?? Date.now() };
 }
 
 function deliver(run: (() => void | Promise<void>) | undefined): void {

@@ -1,6 +1,8 @@
 import type { JsonValue } from "@device-mcp/core";
+import { z } from "zod";
 
-export type HostActivityLevel = "off" | "error" | "info" | "debug";
+export const hostActivityLevelSchema = z.enum(["off", "error", "info", "debug"]);
+export type HostActivityLevel = z.infer<typeof hostActivityLevelSchema>;
 
 export type CallOperation = "device" | "discovery";
 
@@ -27,7 +29,7 @@ export interface CaptureFlags {
 }
 
 interface Timestamped {
-  readonly at: number;
+  readonly at?: number;
 }
 
 interface CallEvent extends Timestamped {
@@ -41,7 +43,7 @@ interface Completed {
   readonly outcome: CallOutcome;
 }
 
-export type HostActivityEvent =
+export type PublishActivityEvent =
   | (CallEvent & {
       readonly type: "call.started";
       readonly arguments?: JsonValue;
@@ -88,11 +90,7 @@ export type HostActivityEvent =
       readonly toolCount: number;
     });
 
-type WithOptionalAt<E> = E extends { readonly at: number }
-  ? Omit<E, "at"> & { readonly at?: number }
-  : E;
-
-export type PublishActivityEvent = WithOptionalAt<HostActivityEvent>;
+export type HostActivityEvent = PublishActivityEvent & { readonly at: number };
 
 export type OperationalActivityType = HostActivityEvent["type"];
 

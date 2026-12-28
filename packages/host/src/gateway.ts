@@ -4,7 +4,7 @@ import {
   coreErrorToResult,
   DeviceAuthRejectedError,
   DeviceIdentityMismatchError,
-  isProtocolMessage,
+  protocolMessageSchema,
   toCoreError,
 } from "@device-mcp/core";
 import type { GatewayOutcome, HostActivity } from "./activity/events.js";
@@ -141,15 +141,15 @@ export function connectDevice(
     calls: Map<string, AbortController>,
   ): Promise<void> {
     if (raw === "pong") return;
-    let value: unknown;
+    let decoded: unknown;
     try {
-      value = JSON.parse(raw);
+      decoded = JSON.parse(raw);
     } catch {
       return;
     }
-    if (!isProtocolMessage(value)) {
-      return;
-    }
+    const parsed = protocolMessageSchema.safeParse(decoded);
+    if (!parsed.success) return;
+    const value = parsed.data;
     switch (value.type) {
       case "call": {
         const controller = new AbortController();

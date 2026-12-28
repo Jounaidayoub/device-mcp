@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@device-mcp/core";
+import { jsonValueSchema, type JsonObject, type JsonValue } from "@device-mcp/core";
 
 const maxCaptureBytes = 8_192;
 const credentialKey =
@@ -48,7 +48,7 @@ export function redactValue(
     ) {
       return "[capture omitted: exceeds size limit]";
     }
-    return JSON.parse(serialized) as JsonValue;
+    return jsonValueSchema.parse(JSON.parse(serialized));
   } catch (error) {
     return error instanceof RangeError ? "[capture omitted: exceeds size limit]" : undefined;
   }

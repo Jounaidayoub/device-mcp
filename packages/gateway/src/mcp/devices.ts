@@ -1,31 +1,15 @@
 import {
-  type DeviceInfo,
   type JsonObject,
   type ToolCallResult,
   type ToolDefinition,
 } from "@device-mcp/core";
 import type { ActivityOutcome, GatewayActivity } from "../activity/events";
-import type { DeviceCallReply } from "../deviceChannel";
+import type { DeviceChannel } from "../deviceChannel";
 import { listActiveDevices } from "../devices";
 import { readGatewayConfig, type Env } from "../env";
 
-interface ChannelStub {
-  snapshot(): Promise<{ info: DeviceInfo; notice: string | null } | null>;
-  clearNotice(token: string): Promise<void>;
-  callToolOutcome(
-    input: {
-      id: string;
-      name: string;
-      arguments: JsonObject;
-    },
-    timeoutMs?: number,
-  ): Promise<DeviceCallReply>;
-  cancelCall(id: string): Promise<void>;
-}
-
-interface ChannelNamespace {
-  getByName(id: string): ChannelStub;
-}
+type ChannelStub = Pick<DeviceChannel, "snapshot" | "clearNotice" | "callToolOutcome" | "cancelCall">;
+type ChannelNamespace = { getByName(id: string): ChannelStub };
 
 export class DeviceUnavailableError extends Error {
   constructor(

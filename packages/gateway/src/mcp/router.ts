@@ -30,8 +30,7 @@ mcpRouter.all("/mcp", async (c) => {
   const handler = requireMcpAuthInProcess(
     createAuth(c.env, origin),
     async (request, claims) => {
-      const { userId, authInfo } = identify(request, claims, resource);
-      const oauthAppId = typeof claims.azp === "string" ? claims.azp : undefined;
+      const { userId, oauthAppId, authInfo } = identify(request, claims, resource);
       const activity = createGatewayActivity(c.env, (task) =>
         c.executionCtx.waitUntil(task),
       );

@@ -14,7 +14,7 @@ import { CODE_MODE_USAGE_HINT } from "./guide";
 export interface ToolSpec {
   name: string;
   description: string;
-  inputSchema: z.ZodType;
+  inputSchema: z.ZodType<JsonObject>;
   handler(args: JsonObject, signal: AbortSignal): Promise<ToolCallResult>;
 }
 
@@ -221,7 +221,7 @@ export function buildTools(
       description: `${tool.definition.description}\n\n${CODE_MODE_USAGE_HINT}`,
       inputSchema: codeModeInputSchema,
       async handler(args, signal) {
-        const code = typeof args.code === "string" ? args.code : "";
+        const code = codeModeInputSchema.safeParse(args).data?.code ?? "";
         const executionId = crypto.randomUUID();
         const startedAt = Date.now();
         activity?.publish({

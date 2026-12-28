@@ -1,26 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { z } from "zod";
 import { createDb } from "../src/db.js";
 import { activity } from "../src/db/schema.js";
 import { activityHistoryEnabled } from "../src/activity/config.js";
 import { persistActivity } from "../src/activity/history.js";
-import type { Env } from "../src/env.js";
 import { createUser } from "./helpers.js";
 
 const BASE = "http://localhost:8787";
 
-interface ActivityResponse {
-  enabled: boolean;
-  events: Array<Record<string, unknown>>;
-  nextCursor: string | null;
-}
+const activityResponse = z.object({
+  enabled: z.boolean(),
+  events: z.array(z.record(z.string(), z.unknown())),
+  nextCursor: z.string().nullable(),
+});
 
 async function userIdByEmail(email: string): Promise<string> {
   const row = await env.DB.prepare("SELECT id FROM user WHERE email = ?")
     .bind(email)
     .first();
-  return (row as { id: string }).id;
+  return z.object({ id: z.string() }).parse(row).id;
 }
 
 function authHeader(sessionToken: string): HeadersInit {
@@ -30,14 +30,14 @@ function authHeader(sessionToken: string): HeadersInit {
 async function getActivity(
   sessionToken: string,
   query = "",
-): Promise<{ status: number; headers: Headers; body: ActivityResponse }> {
+) {
   const response = await SELF.fetch(`${BASE}/activity${query}`, {
     headers: authHeader(sessionToken),
   });
   return {
     status: response.status,
     headers: response.headers,
-    body: (await response.json()) as ActivityResponse,
+    body: await response.json(),
   };
 }
 
@@ -59,13 +59,17 @@ async function insertActivityRow(
 
 describe("activity persistence config", () => {
   it("enables history by default and honors explicit values", () => {
-    expect(activityHistoryEnabled({} as Env)).toBe(true);
+    expect(activityHistoryEnabled({})).toBe(true);
     expect(
-      activityHistoryEnabled({ GATEWAY_ACTIVITY_HISTORY: "true" } as Env),
+      activityHistoryEnabled({ GATEWAY_ACTIVITY_HISTORY: "true" }),
     ).toBe(true);
     expect(
-      activityHistoryEnabled({ GATEWAY_ACTIVITY_HISTORY: "false" } as Env),
+      activityHistoryEnabled({ GATEWAY_ACTIVITY_HISTORY: "false" }),
     ).toBe(false);
+    expect(activityHistoryEnabled({ GATEWAY_ACTIVITY_HISTORY: " TRUE " })).toBe(true);
+    expect(activityHistoryEnabled({ GATEWAY_ACTIVITY_HISTORY: " " })).toBe(true);
+    expect(activityHistoryEnabled({ GATEWAY_ACTIVITY_HISTORY: false })).toBe(false);
+    expect(activityHistoryEnabled({ GATEWAY_ACTIVITY_HISTORY: "invalid" })).toBe(false);
   });
 });
 
@@ -87,7 +91,8 @@ describe("activity API", () => {
       deviceId: "dev-1",
     });
 
-    const { status, headers, body } = await getActivity(user.sessionToken);
+    const { status, headers, body: raw } = await getActivity(user.sessionToken);
+    const body = activityResponse.parse(raw);
     expect(status).toBe(200);
     expect(headers.get("cache-control")).toBe("no-store");
     expect(body.enabled).toBe(true);
@@ -116,7 +121,7 @@ describe("activity API", () => {
     });
 
     const { body } = await getActivity(other.sessionToken);
-    expect(body.events).toHaveLength(0);
+    expect(activityResponse.parse(body).events).toHaveLength(0);
   });
 
   it("paginates newest-first by at and id keyset without dup or skip", async () => {
@@ -143,7 +148,8 @@ describe("activity API", () => {
       const query = cursor
         ? `?limit=2&cursor=${encodeURIComponent(cursor)}`
         : "?limit=2";
-      const { body } = await getActivity(user.sessionToken, query);
+      const { body: raw } = await getActivity(user.sessionToken, query);
+      const body = activityResponse.parse(raw);
       for (const event of body.events) collected.push(String(event.id));
       cursor = body.nextCursor;
     }
@@ -164,7 +170,10 @@ describe("activity API", () => {
       "?limit=0",
       "?limit=101",
       "?limit=abc",
+      "?limit=1e1",
       "?cursor=not-valid",
+      `?cursor=${"a".repeat(129)}`,
+      `?cursor=${btoa("8640000000000001:00000000-0000-4000-8000-000000000001")}`,
     ]) {
       const { status, headers } = await getActivity(user.sessionToken, query);
       expect(status).toBe(400);

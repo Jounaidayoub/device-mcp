@@ -3,7 +3,6 @@ import {
   McpServer,
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
-import type { JsonObject } from "@device-mcp/core";
 import { GATEWAY_INSTRUCTIONS } from "./guide";
 import type { ToolSpec } from "./tools";
 
@@ -23,7 +22,7 @@ export async function serveMcp(
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: tool.inputSchema },
-      async (args) => tool.handler((args ?? {}) as JsonObject, request.signal),
+      async (args) => tool.handler(args ?? {}, request.signal),
     );
   }
   const transport = new WebStandardStreamableHTTPServerTransport({

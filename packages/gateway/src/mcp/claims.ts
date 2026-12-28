@@ -1,24 +1,29 @@
 import type { JWTPayload } from "jose";
+import { z } from "zod";
+
+const optionalString = z.string().optional().catch(undefined);
+const mcpClaims = z.object({
+  sub: optionalString,
+  scope: optionalString,
+  azp: optionalString,
+  client_id: optionalString,
+  exp: z.number().optional().catch(undefined),
+});
 
 export function identify(request: Request, claims: JWTPayload, resource: string) {
   const authorization = request.headers.get("authorization") ?? "";
   const token = authorization.startsWith("Bearer ")
     ? authorization.slice(7)
     : "";
-  const scope = typeof claims.scope === "string" ? claims.scope : "";
-  const clientId =
-    typeof claims.azp === "string"
-      ? claims.azp
-      : typeof claims.client_id === "string"
-        ? claims.client_id
-        : "";
+  const { sub, scope, azp, client_id, exp } = mcpClaims.parse(claims);
   return {
-    userId: typeof claims.sub === "string" ? claims.sub : "",
+    userId: sub ?? "",
+    oauthAppId: azp,
     authInfo: {
       token,
-      clientId,
+      clientId: azp ?? client_id ?? "",
       scopes: scope ? scope.split(" ") : [],
-      expiresAt: typeof claims.exp === "number" ? claims.exp : undefined,
+      expiresAt: exp,
       resource: new URL(resource),
     },
   };

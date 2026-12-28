@@ -1,10 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
+import { z } from "zod";
 import {
   DEVICE_REPLACED_CLOSE_CODE,
   DeviceIdentityMismatchError,
   DeviceOfflineError,
   InvalidWireError,
   ToolExecutionError,
+  deviceInfoSchema,
   parseProtocolMessage,
 } from "@device-mcp/core";
 import type {
@@ -22,22 +24,25 @@ import {
   type Env,
 } from "./env";
 
-interface Attachment {
-  deviceId: string;
-  connectionId: string;
-  acceptedAt: number;
-}
+const socketTimeSchema = z.object({ acceptedAt: z.number() });
+const attachmentSchema = socketTimeSchema.extend({
+  deviceId: z.string(),
+  connectionId: z.string(),
+});
+type Attachment = z.infer<typeof attachmentSchema>;
 
 interface Pending {
   resolve: (result: ToolCallResult) => void;
   reject: (error: Error) => void;
 }
 
-interface ConnectionRecord {
-  connectionId: string;
-  catalogSignature: string;
-  connected: boolean;
-}
+const connectionRecordSchema = z.object({
+  connectionId: z.string(),
+  catalogSignature: z.string(),
+  connected: z.boolean(),
+});
+type ConnectionRecord = z.infer<typeof connectionRecordSchema>;
+const noticeSchema = z.string();
 
 type LifecycleType =
   | "device.connected"
@@ -90,7 +95,7 @@ export function selectActiveSocket<T extends SocketLike>(
   let newestAcceptedAt = -1;
   for (const ws of sockets) {
     if (ws.readyState !== WebSocket.OPEN) continue;
-    const attachment = ws.deserializeAttachment() as Attachment | null;
+    const attachment = socketTimeSchema.safeParse(ws.deserializeAttachment()).data;
     const acceptedAt = attachment?.acceptedAt ?? 0;
     const lastSeen = getAutoResponseTimestamp(ws)?.getTime() ?? acceptedAt;
     if (now - lastSeen > staleThresholdMs) continue;
@@ -156,15 +161,19 @@ export class DeviceChannel extends DurableObject<Env> {
     this.pending.clear();
   }
 
+  private async storedDeviceInfo(): Promise<DeviceInfo | undefined> {
+    return deviceInfoSchema.safeParse(await this.ctx.storage.get(DEVICE_INFO_KEY)).data;
+  }
+
   private async markDisconnected(): Promise<void> {
     const previous = await this.ctx.storage.transaction(async (transaction) => {
-      const current = await transaction.get<ConnectionRecord>(CONNECTION_KEY);
+      const current = connectionRecordSchema.safeParse(await transaction.get(CONNECTION_KEY)).data;
       if (!current?.connected) return;
       await transaction.put(CONNECTION_KEY, { ...current, connected: false });
       return current;
     });
     if (!previous) return;
-    const info = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
+    const info = await this.storedDeviceInfo();
     this.publishLifecycle("device.disconnected", {
       deviceId: this.deviceId(),
       deviceName: info?.name,
@@ -188,7 +197,7 @@ export class DeviceChannel extends DurableObject<Env> {
     const connectionId = attachment?.connectionId ?? "";
     const signature = await catalogSignature(info);
     if (this.activeSocket() !== ws) return;
-    const previous = await this.ctx.storage.get<ConnectionRecord>(CONNECTION_KEY);
+    const previous = connectionRecordSchema.safeParse(await this.ctx.storage.get(CONNECTION_KEY)).data;
     const isNewConnection = !previous || previous.connectionId !== connectionId;
     const catalogChanged = !!previous && previous.catalogSignature !== signature;
     await this.ctx.storage.put(CONNECTION_KEY, {
@@ -215,7 +224,7 @@ export class DeviceChannel extends DurableObject<Env> {
     const deviceId = this.deviceId();
     const signature = await catalogSignature(info);
     if (this.activeSocket() !== ws) return;
-    const previous = await this.ctx.storage.get<ConnectionRecord>(CONNECTION_KEY);
+    const previous = connectionRecordSchema.safeParse(await this.ctx.storage.get(CONNECTION_KEY)).data;
     const changed = !!previous && previous.catalogSignature !== signature;
     if (previous) {
       await this.ctx.storage.put(CONNECTION_KEY, {
@@ -259,7 +268,7 @@ export class DeviceChannel extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
-    const attachment = ws.deserializeAttachment() as Attachment | null;
+    const attachment = attachmentSchema.safeParse(ws.deserializeAttachment()).data ?? null;
     const expected = attachment?.deviceId ?? this.deviceId();
     let parsed: ReturnType<typeof parseProtocolMessage>;
     try {
@@ -309,7 +318,7 @@ export class DeviceChannel extends DurableObject<Env> {
           );
           return;
         }
-        const current = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
+        const current = await this.storedDeviceInfo();
         if (
           !current ||
           current.id !== parsed.info.id ||
@@ -367,7 +376,7 @@ export class DeviceChannel extends DurableObject<Env> {
 
   async describe(): Promise<DeviceInfo | null> {
     if (!this.activeSocket()) return null;
-    const info = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
+    const info = await this.storedDeviceInfo();
     if (!info || info.id !== this.deviceId()) return null;
     return info;
   }
@@ -381,10 +390,9 @@ export class DeviceChannel extends DurableObject<Env> {
       DEVICE_INFO_KEY,
       CATALOG_NOTICE_KEY,
     ]);
-    const info = values.get(DEVICE_INFO_KEY) as DeviceInfo | undefined;
+    const info = deviceInfoSchema.safeParse(values.get(DEVICE_INFO_KEY)).data;
     if (!info || info.id !== this.deviceId()) return null;
-    const notice = values.get(CATALOG_NOTICE_KEY);
-    return { info, notice: typeof notice === "string" ? notice : null };
+    return { info, notice: noticeSchema.safeParse(values.get(CATALOG_NOTICE_KEY)).data ?? null };
   }
 
   async clearNotice(token: string): Promise<void> {
