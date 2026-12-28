@@ -15,7 +15,6 @@
     "@base-ui/react": "^1.10.0",
     "@better-auth/core": "1.7.18",
     "@fontsource-variable/geist": "^6.0.1",
-    "@lobehub/icons-static-svg": "1.107.0",
     "@tailwindcss/vite": "^4",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",

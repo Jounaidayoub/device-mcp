@@ -1,7 +1,3 @@
-import claudeLogo from "@lobehub/icons-static-svg/icons/claude-color.svg?no-inline"
-import geminiLogo from "@lobehub/icons-static-svg/icons/gemini-color.svg?no-inline"
-import googleLogo from "@lobehub/icons-static-svg/icons/google-color.svg?no-inline"
-import openAiLogo from "@lobehub/icons-static-svg/icons/openai.svg?no-inline"
 import {
   AppWindowIcon,
   CheckIcon,
@@ -12,9 +8,12 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react"
 import { z } from "zod"
 
+import claudeLogo from "@/assets/models-dev/anthropic.svg?no-inline"
+import geminiLogo from "@/assets/models-dev/gemini.svg?no-inline"
+import googleLogo from "@/assets/models-dev/google.svg?no-inline"
+import openAiLogo from "@/assets/models-dev/openai.svg?no-inline"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Empty,
   EmptyDescription,
@@ -29,7 +28,6 @@ import {
   request,
   signInForCurrentPage,
 } from "@/lib/api"
-import { cn } from "@/lib/utils"
 
 const reportedNameLogos = new Map([
   ["chatgpt", openAiLogo],
@@ -37,6 +35,10 @@ const reportedNameLogos = new Map([
   ["gemini", geminiLogo],
   ["google", googleLogo],
 ])
+
+const authorizationDate = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+})
 
 const authorizedApps = z.array(
   z.object({
@@ -171,139 +173,110 @@ export function ClientsPage() {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      <Card frame="inset">
-        <CardHeader>
-          <CardTitle>
-            <h2>
-              {apps
-                ? `${apps.length} ${apps.length === 1 ? "app" : "apps"}`
-                : "Apps"}
-            </h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {pending && !apps && (
-            <div
-              className="flex items-center gap-2 text-sm text-muted-foreground"
-              role="status"
-            >
-              <Spinner aria-hidden="true" />
-              Loading authorizations…
-            </div>
-          )}
-          {apps?.length === 0 && (
-            <Empty>
-              <EmptyHeader>
-                <EmptyTitle>No authorized apps</EmptyTitle>
-                <EmptyDescription>
-                  Clients you authorize through OAuth will appear here.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
-          {!!apps?.length && (
-            <ul className="divide-y">
-              {apps.map((app) => {
-                const name = clientNames.get(app.clientId)
-                const logo = name && reportedNameLogos.get(name.toLowerCase())
-                const result = copy?.id === app.clientId ? copy : null
-                return (
-                  <li
-                    key={app.id}
-                    className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground">
-                        {logo ? (
-                          <img
-                            src={logo}
-                            alt=""
-                            className={cn(
-                              "size-5",
-                              logo === openAiLogo && "invert"
-                            )}
-                          />
-                        ) : (
-                          <AppWindowIcon aria-hidden="true" />
+      {pending && !apps && (
+        <div
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+          role="status"
+        >
+          <Spinner aria-hidden="true" />
+          Loading authorizations…
+        </div>
+      )}
+      {apps?.length === 0 && (
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>No authorized apps</EmptyTitle>
+            <EmptyDescription>
+              Clients you authorize through OAuth will appear here.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+      {!!apps?.length && (
+        <ul aria-label="Authorized apps" className="divide-y divide-border/70">
+          {apps.map((app) => {
+            const name = clientNames.get(app.clientId)
+            const logo = name && reportedNameLogos.get(name.toLowerCase())
+            const result = copy?.id === app.clientId ? copy : null
+            return (
+              <li key={app.id}>
+                <details className="group">
+                  <summary className="grid min-h-12 cursor-pointer list-none grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-3 rounded-sm py-3 text-foreground">
+                    {logo ? (
+                      <span
+                        aria-hidden="true"
+                        className="size-5 bg-current mask-contain mask-center mask-no-repeat"
+                        style={{ maskImage: `url("${logo}")` }}
+                      />
+                    ) : (
+                      <AppWindowIcon
+                        aria-hidden="true"
+                        className="size-5 text-muted-foreground"
+                      />
+                    )}
+                    <span className="flex min-w-0 flex-col gap-1">
+                      <bdi className="font-medium wrap-anywhere">
+                        {name ?? "Unnamed app"}
+                      </bdi>
+                      <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                        {name && <span>Unverified name</span>}
+                        {app.createdAt && (
+                          <time dateTime={app.createdAt}>
+                            Authorized{" "}
+                            {authorizationDate.format(new Date(app.createdAt))}
+                          </time>
                         )}
                       </span>
-                      <div className="min-w-0 grow">
-                        <p className="font-medium wrap-anywhere">
-                          <bdi>{name ?? "Unnamed app"}</bdi>
-                        </p>
-                        {name && (
-                          <p className="text-xs text-muted-foreground">
-                            Unverified name
-                          </p>
-                        )}
-                        {app.createdAt && (
-                          <p className="text-xs text-muted-foreground">
-                            Authorized{" "}
-                            <time dateTime={app.createdAt}>
-                              {new Date(app.createdAt).toLocaleDateString()}
-                            </time>
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <details className="group pl-12">
-                      <summary className="flex min-h-8 w-fit cursor-pointer list-none items-center gap-1 text-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2">
-                        <ChevronDownIcon
+                    </span>
+                    <span className="flex items-center gap-1 text-xs whitespace-nowrap text-muted-foreground group-hover:text-foreground">
+                      Client ID
+                      <ChevronDownIcon
+                        aria-hidden="true"
+                        className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+                      />
+                    </span>
+                  </summary>
+                  <div className="flex flex-col gap-2 pb-3 pl-8">
+                    <p className="font-mono text-xs wrap-anywhere">
+                      {app.clientId}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="self-start"
+                      onClick={() => void copyClientId(app.clientId)}
+                    >
+                      {result?.ok ? (
+                        <CheckIcon
+                          data-icon="inline-start"
                           aria-hidden="true"
-                          className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none"
                         />
-                        Client ID
-                      </summary>
-                      <div className="mt-2 flex flex-col gap-2">
-                        <p className="font-mono text-xs wrap-anywhere">
-                          {app.clientId}
-                        </p>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="self-start"
-                          onClick={() => void copyClientId(app.clientId)}
-                        >
-                          {result?.ok ? (
-                            <CheckIcon
-                              data-icon="inline-start"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <CopyIcon
-                              data-icon="inline-start"
-                              aria-hidden="true"
-                            />
-                          )}
-                          {result?.ok ? "Copied" : "Copy ID"}
-                        </Button>
-                        {result && !result.ok && (
-                          <Input
-                            ref={fallbackInput}
-                            aria-label="Client ID to copy"
-                            readOnly
-                            value={app.clientId}
-                            onFocus={(event) => event.currentTarget.select()}
-                            className="font-mono"
-                          />
-                        )}
-                      </div>
-                    </details>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-          <p
-            className="text-sm text-muted-foreground empty:sr-only"
-            role="status"
-          >
-            {copy &&
-              (copy.ok ? "Client ID copied." : "Select and copy the ID.")}
-          </p>
-        </CardContent>
-      </Card>
+                      ) : (
+                        <CopyIcon data-icon="inline-start" aria-hidden="true" />
+                      )}
+                      {result?.ok ? "Copied" : "Copy ID"}
+                    </Button>
+                    {result && !result.ok && (
+                      <Input
+                        ref={fallbackInput}
+                        aria-label="Client ID to copy"
+                        readOnly
+                        value={app.clientId}
+                        onFocus={(event) => event.currentTarget.select()}
+                        className="font-mono"
+                      />
+                    )}
+                  </div>
+                </details>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <p className="sr-only" role="status">
+        {copy && (copy.ok ? "Client ID copied." : "Select and copy the ID.")}
+      </p>
     </section>
   )
 }
