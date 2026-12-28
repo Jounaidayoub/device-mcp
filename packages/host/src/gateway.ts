@@ -16,6 +16,7 @@ export interface ConnectDeviceOptions {
   host: DeviceHost;
   onFatal?: (error: Error) => void;
   onOpen?: () => void;
+  onDisconnected?: () => void;
   pingIntervalMs?: number;
   pongTimeoutMs?: number;
 }
@@ -184,6 +185,7 @@ export function connectDevice(
     helloSent = false;
     const ws = new WebSocket(url, {
       headers: { Authorization: `Bearer ${token}` },
+      handshakeTimeout: 15_000,
     });
     const socketControllers = new Map<string, AbortController>();
     socket = ws;
@@ -209,6 +211,7 @@ export function connectDevice(
           }
         }, pongTimeoutMs);
       }, pingIntervalMs);
+      ws.once("close", () => options.onDisconnected?.());
       onOpen?.();
     });
     ws.on("message", (data: WebSocket.RawData) => {

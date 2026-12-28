@@ -6,7 +6,7 @@ Status: current implementation.
 
 `startMcpCatalog` in `packages/host/src/mcp.ts` keeps local MCP servers as a live catalog instead of a startup snapshot.
 
-- Configured servers come from the existing validated config reader. The catalog watches the config path with debounced content-snapshot polling; the CLI also reloads on `SIGHUP` instead of exiting.
+- The device daemon reads `mcp.json` and owns the local catalog and gateway connection. The catalog watches the config path with debounced content-snapshot polling; on Linux and macOS the daemon also reloads on `SIGHUP`.
 - A reload reads and validates the whole config. A malformed config reports an error and keeps the current catalog untouched.
 - Servers are diffed by name and config. Unchanged servers stay running, added servers start, changed servers start a replacement and swap only after connect and `tools/list` succeed, and removed or disabled servers close. Failed replacements keep the old server; failed new servers are skipped and reported.
 - When an upstream server advertises `tools.listChanged`, the MCP client refreshes that server's tool list in place and the catalog publishes the update without restarting the process. Refresh errors keep the previous tools.

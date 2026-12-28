@@ -49,6 +49,8 @@ export interface StartMcpCatalogOptions {
   debounceMs?: number;
   drainTimeoutMs?: number;
   listChangedDebounceMs?: number;
+  stderr?: "ignore" | "inherit";
+  signal?: AbortSignal;
   onError?(serverName: string, error: unknown): void;
   onConfigError?(error: unknown): void;
 }
@@ -179,6 +181,7 @@ export async function startMcpCatalog(
   };
 
   const reconcile = async (): Promise<void> => {
+    if (closing || options.signal?.aborted) return;
     const servers = validateServers(await options.readConfig());
     const desired = Object.entries(servers)
       .filter(([, config]) => config.enabled !== false)
@@ -192,6 +195,7 @@ export async function startMcpCatalog(
       await closeExecutor(existing.executor);
     }
     for (const [name, config] of desired) {
+      if (closing || options.signal?.aborted) break;
       const existing = current.get(name);
       if (existing && isDeepStrictEqual(existing.config, config)) continue;
       const entry: CatalogEntry = {
@@ -209,6 +213,8 @@ export async function startMcpCatalog(
           ...(options.listChangedDebounceMs !== undefined
             ? { listChangedDebounceMs: options.listChangedDebounceMs }
             : {}),
+          stderr: options.stderr,
+          signal: options.signal,
           onToolsChanged: () => {
             if (!entry.dead && current.get(name) === entry) notify();
           },
@@ -216,6 +222,10 @@ export async function startMcpCatalog(
           onDead: (error) => handleDead(entry, error),
         });
         entry.executor = executor;
+        if (closing || options.signal?.aborted) {
+          await closeExecutor(executor);
+          break;
+        }
         if (entry.dead) {
           await closeExecutor(executor);
           options.onError?.(
