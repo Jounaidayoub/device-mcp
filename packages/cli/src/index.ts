@@ -85,20 +85,18 @@ function signals(): { signal: AbortSignal; interrupted: Promise<void>; dispose: 
 
 async function foregroundDaemon(options: { resume: boolean; onEvent?: (event: DaemonLog) => void }) {
   const { runDaemon } = await import("@device-mcp/daemon");
+  const controller = new AbortController();
   const ready = Promise.withResolvers<void>();
   ready.promise.catch(() => {});
-  let doneSettled = false;
-  const done = runDaemon({ ...options, onReady: () => ready.resolve() });
+  const done = runDaemon({ ...options, signal: controller.signal, onReady: () => ready.resolve() });
   done.then(
-    () => { doneSettled = true; ready.reject(new Error("daemon stopped before it was ready")); },
-    (error: unknown) => { doneSettled = true; ready.reject(error); },
-  ).catch(() => {});
-  let stopping: Promise<void> | undefined;
-  const stop = (): Promise<void> => (stopping ??= (async () => {
-    if (!doneSettled) await Promise.race([ready.promise.catch(() => {}), done.catch(() => {})]);
-    if (!doneSettled) await requestDaemon("stop", undefined).catch(() => {});
-    await done.catch(() => {});
-  })());
+    () => ready.reject(new Error("daemon stopped before it was ready")),
+    ready.reject,
+  );
+  const stop = () => {
+    controller.abort();
+    return done.catch(() => {});
+  };
   return { ready: ready.promise, done, stop };
 }
 
@@ -153,8 +151,14 @@ async function stoppedStatusViaChild(): Promise<DaemonStatus> {
 async function connectCommand(args: string[]): Promise<void> {
   const values = parseCommand(args, ["gateway-url", "name"]);
   if (!values) return;
-  await ensureDaemon(false);
-  const result = await requestDaemon("connect", connectInput(values), { onAuthorization: authorize });
+  const connect = async () => {
+    await ensureDaemon(false);
+    return requestDaemon("connect", connectInput(values), { onAuthorization: authorize });
+  };
+  const result = await connect().catch((error: unknown) => {
+    if (error instanceof DaemonUnavailableError) return connect();
+    throw error;
+  });
   printConnected(result.status);
   if (result.firstSetup && process.stdin.isTTY && process.stdout.isTTY && !process.env.CI) {
     const terminal = createInterface({ input: process.stdin, output: process.stdout });

@@ -13,12 +13,12 @@ namespace DeviceMcp
 {
     public static class PipeHelper
     {
-        private const int READY = 1, OPEN = 2, DATA = 3, CLOSE = 4, READ = 5, ERROR = 6, SHUTDOWN = 7;
+        private const int READY = 1, OPEN = 2, DATA = 3, CLOSE = 4, READ = 5, ERROR = 6, SHUTDOWN = 7, DRAIN = 8;
         private const int CHUNK = 16 * 1024, MAX_FRAME = 64 * 1024, MAX_CLIENTS = 32, MAX_QUEUE = 1024 * 1024;
-        private const uint PIPE_ACCESS_DUPLEX = 3, FILE_FLAG_FIRST_PIPE_INSTANCE = 0x80000, PIPE_REJECT_REMOTE_CLIENTS = 8;
+        private const uint PIPE_ACCESS_DUPLEX = 3, FILE_FLAG_FIRST_PIPE_INSTANCE = 0x80000, PIPE_REJECT_REMOTE_CLIENTS = 8, FILE_FLAG_OVERLAPPED = 0x40000000;
         private const uint GENERIC_READ = 0x80000000, GENERIC_WRITE = 0x40000000, OPEN_EXISTING = 3;
-        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000, TOKEN_QUERY = 8, THREAD_TERMINATE = 1;
-        private const int TOKEN_USER_CLASS = 1;
+        private const uint SECURITY_IDENTIFICATION = 0x00110000, MUTEX_ALL_ACCESS = 0x1F0001;
+        private const uint OWNER_SECURITY_INFORMATION = 1, SE_FILE_OBJECT = 1, THREAD_TERMINATE = 1;
         private static readonly IntPtr InvalidHandle = new IntPtr(-1);
         private static readonly object stateLock = new object(), outputLock = new object();
         private static readonly Dictionary<int, Connection> connections = new Dictionary<int, Connection>();
@@ -42,14 +42,8 @@ namespace DeviceMcp
         private static extern IntPtr CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool WaitNamedPipeW(string lpNamedPipeName, uint nTimeOut);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint serverProcessId);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool ReadFile(SafePipeHandle hFile, byte[] buffer, uint count, out uint read, IntPtr overlapped);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool WriteFile(SafePipeHandle hFile, byte[] buffer, uint count, out uint written, IntPtr overlapped);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr CreateMutexExW(ref SECURITY_ATTRIBUTES attributes, string name, uint flags, uint desiredAccess);
         [DllImport("kernel32.dll")]
         private static extern IntPtr LocalFree(IntPtr hMem);
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -63,46 +57,32 @@ namespace DeviceMcp
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string stringSecurityDescriptor, uint stringSdRevision, out IntPtr securityDescriptor, out uint securityDescriptorSize);
         [DllImport("advapi32.dll", SetLastError = true)]
-        private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
-        [DllImport("advapi32.dll", SetLastError = true)]
-        private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, IntPtr tokenInformation, uint tokenInformationLength, out uint returnLength);
-        [DllImport("advapi32.dll", SetLastError = true)]
-        private static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr stringSid);
+        private static extern uint GetSecurityInfo(IntPtr handle, uint objectType, uint securityInfo, out IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl, out IntPtr descriptor);
 
         private abstract class Channel : IDisposable
         {
-            public abstract int Read(byte[] buffer);
-            public abstract void Write(byte[] data);
+            private readonly PipeStream stream;
+            private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
+            protected Channel(PipeStream stream) { this.stream = stream; }
+            public int Read(byte[] buffer) { return stream.ReadAsync(buffer, 0, buffer.Length, cancellation.Token).GetAwaiter().GetResult(); }
+            public void Write(byte[] data) { stream.WriteAsync(data, 0, data.Length, cancellation.Token).GetAwaiter().GetResult(); }
+            public void Cancel() { cancellation.Cancel(); }
             public virtual void Disconnect() { }
-            public abstract void Dispose();
+            public virtual void Drain() { }
+            public void Dispose() { stream.Dispose(); cancellation.Dispose(); }
         }
 
         private sealed class ServerChannel : Channel
         {
             private readonly NamedPipeServerStream stream;
-            public ServerChannel(NamedPipeServerStream stream) { this.stream = stream; }
-            public override int Read(byte[] buffer) { return stream.Read(buffer, 0, buffer.Length); }
-            public override void Write(byte[] data) { stream.Write(data, 0, data.Length); }
+            public ServerChannel(NamedPipeServerStream stream) : base(stream) { this.stream = stream; }
             public override void Disconnect() { stream.Disconnect(); }
-            public override void Dispose() { stream.Dispose(); }
+            public override void Drain() { stream.WaitForPipeDrain(); }
         }
 
         private sealed class ClientChannel : Channel
         {
-            private readonly SafePipeHandle handle;
-            public ClientChannel(IntPtr rawHandle) { handle = new SafePipeHandle(rawHandle, true); }
-            public override int Read(byte[] buffer)
-            {
-                uint read;
-                if (!ReadFile(handle, buffer, (uint)buffer.Length, out read, IntPtr.Zero)) return 0;
-                return (int)read;
-            }
-            public override void Write(byte[] data)
-            {
-                uint written;
-                if (!WriteFile(handle, data, (uint)data.Length, out written, IntPtr.Zero) || written != data.Length) throw new IOException();
-            }
-            public override void Dispose() { handle.Dispose(); }
+            public ClientChannel(IntPtr rawHandle) : base(new NamedPipeClientStream(PipeDirection.InOut, true, true, new SafePipeHandle(rawHandle, true))) { }
         }
 
         private sealed class Connection
@@ -112,8 +92,8 @@ namespace DeviceMcp
             private readonly object sync = new object();
             private readonly Queue<byte[]> queue = new Queue<byte[]>();
             private int queued, credits, threads = 2;
-            private bool closing;
-            private uint readerThread, writerThread;
+            private bool closing, draining;
+            private IntPtr readerThread, writerThread;
 
             public Connection(int id, Channel channel) { this.id = id; this.channel = channel; }
 
@@ -137,35 +117,38 @@ namespace DeviceMcp
                 bool overflow = false;
                 lock (sync)
                 {
-                    if (closing || data.Length == 0) return;
+                    if (closing || draining || data.Length == 0) return;
                     if (queued + data.Length > MAX_QUEUE) overflow = true;
                     else { queue.Enqueue(data); queued += data.Length; Monitor.PulseAll(sync); }
                 }
                 if (overflow) Close(true);
             }
 
+            public void Drain()
+            {
+                lock (sync) { draining = true; Monitor.PulseAll(sync); }
+            }
+
             public void Close(bool notifyParent)
             {
-                bool notify = false;
-                uint reader, writer;
                 lock (sync)
                 {
-                    if (!closing) { closing = true; notify = notifyParent; }
+                    if (closing) return;
+                    closing = true;
                     queue.Clear();
                     queued = 0;
-                    reader = readerThread;
-                    writer = writerThread;
+                    if (readerThread != IntPtr.Zero) CancelSynchronousIo(readerThread);
+                    if (writerThread != IntPtr.Zero) CancelSynchronousIo(writerThread);
                     Monitor.PulseAll(sync);
                 }
-                CancelThread(reader);
-                CancelThread(writer);
+                try { channel.Cancel(); } catch (Exception) { }
                 try { channel.Disconnect(); } catch (Exception) { }
-                if (notify) WriteId(CLOSE, id);
+                if (notifyParent) WriteId(CLOSE, id);
             }
 
             private void ReaderLoop()
             {
-                lock (sync) { readerThread = GetCurrentThreadId(); }
+                lock (sync) { readerThread = OpenThread(THREAD_TERMINATE, false, GetCurrentThreadId()); }
                 byte[] buffer = new byte[CHUNK];
                 try
                 {
@@ -191,7 +174,7 @@ namespace DeviceMcp
 
             private void WriterLoop()
             {
-                lock (sync) { writerThread = GetCurrentThreadId(); }
+                lock (sync) { writerThread = OpenThread(THREAD_TERMINATE, false, GetCurrentThreadId()); }
                 try
                 {
                     while (true)
@@ -199,14 +182,18 @@ namespace DeviceMcp
                         byte[] data;
                         lock (sync)
                         {
-                            while (!closing && queue.Count == 0) Monitor.Wait(sync);
+                            while (!closing && !draining && queue.Count == 0) Monitor.Wait(sync);
                             if (closing) break;
+                            if (queue.Count == 0) break;
                             data = queue.Dequeue();
                             queued -= data.Length;
                             Monitor.PulseAll(sync);
                         }
                         try { channel.Write(data); } catch (Exception) { break; }
                     }
+                    bool flush;
+                    lock (sync) { flush = draining && !closing; }
+                    if (flush) channel.Drain();
                 }
                 catch (Exception) { }
                 Finish(true);
@@ -214,12 +201,12 @@ namespace DeviceMcp
 
             private void Finish(bool notifyParent)
             {
-                bool shouldClose;
-                lock (sync) { shouldClose = !closing; }
-                if (shouldClose) Close(notifyParent);
+                Close(notifyParent);
                 bool done;
                 lock (sync) { threads--; done = threads == 0; }
                 if (!done) return;
+                if (readerThread != IntPtr.Zero) CloseHandle(readerThread);
+                if (writerThread != IntPtr.Zero) CloseHandle(writerThread);
                 try { channel.Dispose(); } catch (Exception) { }
                 bool exit = !serverMode;
                 lock (stateLock)
@@ -230,14 +217,6 @@ namespace DeviceMcp
                 }
                 if (exit) Environment.Exit(0);
             }
-        }
-
-        private static void CancelThread(uint threadId)
-        {
-            if (threadId == 0) return;
-            IntPtr handle = OpenThread(THREAD_TERMINATE, false, threadId);
-            if (handle == IntPtr.Zero) return;
-            try { CancelSynchronousIo(handle); } finally { CloseHandle(handle); }
         }
 
         public static int Run()
@@ -264,6 +243,20 @@ namespace DeviceMcp
         {
             serverMode = true;
             IntPtr descriptor = CreateSecurityDescriptor();
+            SECURITY_ATTRIBUTES attributes = SecurityAttributes(descriptor);
+            IntPtr mutex = CreateMutexExW(ref attributes, @"Global\" + pipeName, 1, MUTEX_ALL_ACCESS);
+            int lockError = Marshal.GetLastWin32Error();
+            if (mutex == IntPtr.Zero)
+            {
+                WriteError(3, "could not acquire Device MCP daemon mutex (Win32 error " + lockError + ")");
+                return 1;
+            }
+            if (lockError == 183)
+            {
+                CloseHandle(mutex);
+                WriteError(2, "Device MCP daemon is already running");
+                return 1;
+            }
             NamedPipeServerStream first = CreateServerStream(pipeName, true, descriptor);
             if (first == null)
             {
@@ -298,6 +291,11 @@ namespace DeviceMcp
                     Connection connection = FindConnection(ReadId(payload));
                     if (connection != null) connection.Close(false);
                 }
+                else if (type == DRAIN)
+                {
+                    Connection connection = FindConnection(ReadId(payload));
+                    if (connection != null) connection.Drain();
+                }
                 else if (type == SHUTDOWN)
                 {
                     bool exit;
@@ -315,18 +313,18 @@ namespace DeviceMcp
             IntPtr rawHandle = InvalidHandle;
             for (int attempt = 0; attempt < 20; attempt++)
             {
-                rawHandle = CreateFileW(fullName, GENERIC_READ | GENERIC_WRITE, 0, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+                rawHandle = CreateFileW(fullName, GENERIC_READ | GENERIC_WRITE, 0, IntPtr.Zero, OPEN_EXISTING, SECURITY_IDENTIFICATION | FILE_FLAG_OVERLAPPED, IntPtr.Zero);
                 if (rawHandle != InvalidHandle) break;
                 int error = Marshal.GetLastWin32Error();
                 if (error == 2 || error == 3) { WriteError(1, "Device MCP daemon named pipe was not found"); return 1; }
                 if (error == 5) { WriteError(3, "Device MCP named pipe denied access; another user may own the endpoint"); return 1; }
                 if (error == 231 && attempt < 19) { WaitNamedPipeW(fullName, 100); continue; }
-                if (error == 231) { WriteError(1, "Device MCP daemon named pipe is busy"); return 1; }
+                if (error == 231) { WriteError(3, "Device MCP daemon named pipe is busy; retry shortly"); return 1; }
                 WriteError(0, "could not open Device MCP named pipe (Win32 error " + error + ")");
                 return 1;
             }
             if (rawHandle == InvalidHandle || rawHandle == IntPtr.Zero) { WriteError(1, "Device MCP daemon named pipe is unavailable"); return 1; }
-            string verification = VerifyServerUser(rawHandle);
+            string verification = VerifyPipeOwner(rawHandle);
             if (verification != null) { CloseHandle(rawHandle); WriteError(3, verification); return 1; }
             Connection connection = new Connection(0, new ClientChannel(rawHandle));
             lock (stateLock) { connections[0] = connection; }
@@ -361,10 +359,20 @@ namespace DeviceMcp
                 while (true)
                 {
                     try { pending.WaitForConnection(); }
+                    catch (IOException)
+                    {
+                        pending.Dispose();
+                        if (stopping) return;
+                        Thread.Sleep(20);
+                        pending = CreateServerStream(pipeName, false, descriptor);
+                        if (pending != null) continue;
+                        throw;
+                    }
                     catch (Exception)
                     {
                         pending.Dispose();
-                        if (!stopping) WriteError(3, "Device MCP named pipe accept failed");
+                        if (stopping) return;
+                        WriteError(3, "Device MCP named pipe accept failed");
                         Environment.Exit(1);
                     }
                     if (stopping) { pending.Dispose(); return; }
@@ -390,21 +398,34 @@ namespace DeviceMcp
             }
             catch (Exception error)
             {
-                if (!stopping) { try { WriteError(3, "Device MCP named pipe accept failed: " + error.Message); } catch (Exception) { } }
+                if (stopping) return;
+                try { WriteError(3, "Device MCP named pipe accept failed: " + error.Message); } catch (Exception) { }
                 Environment.Exit(1);
             }
         }
 
         private static NamedPipeServerStream CreateServerStream(string pipeName, bool first, IntPtr descriptor)
         {
+            SECURITY_ATTRIBUTES attributes = SecurityAttributes(descriptor);
+            uint openMode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0);
+            IntPtr handle = CreateNamedPipeW(@"\\.\pipe\" + pipeName, openMode, PIPE_REJECT_REMOTE_CLIENTS, MAX_CLIENTS + 1, 65536, 65536, 0, ref attributes);
+            if (handle == InvalidHandle || handle == IntPtr.Zero) return null;
+            string verification = VerifyPipeOwner(handle);
+            if (verification != null)
+            {
+                CloseHandle(handle);
+                throw new InvalidOperationException(verification);
+            }
+            return new NamedPipeServerStream(PipeDirection.InOut, true, false, new SafePipeHandle(handle, true));
+        }
+
+        private static SECURITY_ATTRIBUTES SecurityAttributes(IntPtr descriptor)
+        {
             SECURITY_ATTRIBUTES attributes = new SECURITY_ATTRIBUTES();
             attributes.nLength = (uint)Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES));
             attributes.lpSecurityDescriptor = descriptor;
             attributes.bInheritHandle = false;
-            uint openMode = PIPE_ACCESS_DUPLEX | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0);
-            IntPtr handle = CreateNamedPipeW(@"\\.\pipe\" + pipeName, openMode, PIPE_REJECT_REMOTE_CLIENTS, MAX_CLIENTS + 1, 65536, 65536, 0, ref attributes);
-            if (handle == InvalidHandle || handle == IntPtr.Zero) return null;
-            return new NamedPipeServerStream(PipeDirection.InOut, false, false, new SafePipeHandle(handle, true));
+            return attributes;
         }
 
         private static Connection FindConnection(int id)
@@ -440,38 +461,19 @@ namespace DeviceMcp
             return builder.ToString();
         }
 
-        private static string VerifyServerUser(IntPtr pipeHandle)
+        private static string VerifyPipeOwner(IntPtr pipeHandle)
         {
-            uint processId;
-            if (!GetNamedPipeServerProcessId(pipeHandle, out processId) || processId == 0)
-                return "could not verify Device MCP named pipe server process (Win32 error " + Marshal.GetLastWin32Error() + ")";
-            IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
-            if (process == IntPtr.Zero)
-                return "could not open Device MCP named pipe server process for verification (Win32 error " + Marshal.GetLastWin32Error() + ")";
-            IntPtr token = IntPtr.Zero, buffer = IntPtr.Zero, sidString = IntPtr.Zero;
+            IntPtr owner;
+            IntPtr descriptor;
+            uint error = GetSecurityInfo(pipeHandle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, out owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out descriptor);
+            if (error != 0) return "could not verify Device MCP named pipe owner (Win32 error " + error + ")";
             try
             {
-                if (!OpenProcessToken(process, TOKEN_QUERY, out token))
-                    return "could not open Device MCP named pipe server token (Win32 error " + Marshal.GetLastWin32Error() + ")";
-                uint needed;
-                if (!GetTokenInformation(token, TOKEN_USER_CLASS, IntPtr.Zero, 0, out needed) && needed == 0)
-                    return "could not query Device MCP named pipe server token (Win32 error " + Marshal.GetLastWin32Error() + ")";
-                buffer = Marshal.AllocHGlobal((int)needed);
-                if (!GetTokenInformation(token, TOKEN_USER_CLASS, buffer, needed, out needed))
-                    return "could not query Device MCP named pipe server token (Win32 error " + Marshal.GetLastWin32Error() + ")";
-                if (!ConvertSidToStringSidW(Marshal.ReadIntPtr(buffer), out sidString))
-                    return "could not read Device MCP named pipe server SID (Win32 error " + Marshal.GetLastWin32Error() + ")";
-                if (!String.Equals(Marshal.PtrToStringUni(sidString), CurrentSid(), StringComparison.OrdinalIgnoreCase))
+                if (owner == IntPtr.Zero || !String.Equals(new SecurityIdentifier(owner).Value, CurrentSid(), StringComparison.OrdinalIgnoreCase))
                     return "Device MCP named pipe server is not owned by the current user";
                 return null;
             }
-            finally
-            {
-                if (sidString != IntPtr.Zero) LocalFree(sidString);
-                if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
-                if (token != IntPtr.Zero) CloseHandle(token);
-                CloseHandle(process);
-            }
+            finally { if (descriptor != IntPtr.Zero) LocalFree(descriptor); }
         }
 
         private static int ReadId(byte[] payload)
