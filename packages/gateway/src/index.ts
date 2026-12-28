@@ -9,7 +9,7 @@ import { DeviceChannel } from "./deviceChannel";
 import type { Env } from "./env";
 import { activityRoutes } from "./routes/activity";
 import { deviceRoutes } from "./routes/devices";
-import { testUi } from "./testUi";
+import { webUi } from "./webUi";
 
 export { DeviceChannel };
 
@@ -24,7 +24,7 @@ app.get("/health", (c) => c.json({ ok: true }));
 
 app.route("/", deviceRoutes);
 app.route("/", activityRoutes);
-app.route("/", testUi);
+app.route("/", webUi);
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => {
   const activity = createGatewayActivity(c.env, (task) =>

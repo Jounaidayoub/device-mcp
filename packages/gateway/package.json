@@ -5,11 +5,11 @@
   "type": "module",
   "packageManager": "pnpm@12.18.0",
   "scripts": {
-    "build": "tsc -p tsconfig.json --noEmit",
-    "check": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json --noEmit && pnpm run build-web",
+    "check": "tsc -p tsconfig.json --noEmit && pnpm --dir web install --frozen-lockfile && pnpm --dir web exec tsc -b",
     "check:tests": "tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run --no-isolate --max-workers=1",
-    "dev": "wrangler dev",
+    "dev": "pnpm run build-web && wrangler dev",
     "selfhost:config": "node scripts/selfhost-config.mjs",
     "deploy": "wrangler deploy --minify",
     "cf-typegen": "wrangler types --env-interface CloudflareBindings",
@@ -17,7 +17,8 @@
     "db:list:local": "wrangler d1 migrations list device-mcp-gateway --local",
     "db:list:remote": "wrangler d1 migrations list device-mcp-gateway --remote",
     "db:apply:local": "wrangler d1 migrations apply device-mcp-gateway --local",
-    "db:apply:remote": "wrangler d1 migrations apply device-mcp-gateway --remote"
+    "db:apply:remote": "wrangler d1 migrations apply device-mcp-gateway --remote",
+    "build-web": "pnpm --dir web install --frozen-lockfile && pnpm --dir web run build --base /dist/ --outDir ../test-ui/dist --emptyOutDir"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.7.18",
