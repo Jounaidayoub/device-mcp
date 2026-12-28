@@ -12,6 +12,7 @@ import {
 import { Field, FieldGroup } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, request, requireSession } from "@/lib/api"
+import { authRedirect, consentDecision } from "@/lib/schemas"
 
 export function ConsentPage() {
   const [checkingSession, setCheckingSession] = useState(true)
@@ -43,23 +44,23 @@ export function ConsentPage() {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (disabled || !oauthQuery) return
-    const submitter = (event.nativeEvent as SubmitEvent).submitter
+    if (!(event.nativeEvent instanceof SubmitEvent)) return
+    const { submitter } = event.nativeEvent
     if (!(submitter instanceof HTMLButtonElement)) return
-    const decision = submitter.value === "yes"
+    const parsed = consentDecision.safeParse(submitter.value)
+    if (!parsed.success) return
+    const decision = parsed.data === "yes"
     setError(null)
     setStatus(null)
     setPending(decision ? "allow" : "deny")
     try {
       if (!(await requireSession())) return
-      const result = await request<{ url?: string; redirect?: boolean }>(
-        "/api/auth/oauth2/consent",
-        {
-          method: "POST",
-          body: JSON.stringify({ oauth_query: oauthQuery, accept: decision }),
-        }
-      )
+      const result = await request("/api/auth/oauth2/consent", authRedirect, {
+        method: "POST",
+        body: JSON.stringify({ oauth_query: oauthQuery, accept: decision }),
+      })
       if (result.url) {
-        location.assign(result.url)
+        location.assign(result.url.href)
         return
       }
       if (result.redirect) {

@@ -1,18 +1,49 @@
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import type { ActivityEntry, ActivityOutcome } from "@/lib/activity"
 
-const outcomes: Record<ActivityOutcome, { label: string; detail?: string }> = {
+export const outcomes: Record<
+  ActivityOutcome,
+  { label: string; detail?: string }
+> = {
   succeeded: { label: "Succeeded" },
-  tool_error: { label: "Tool error", detail: "The device returned an error for this tool call." },
-  failed: { label: "Failed", detail: "The gateway could not complete this operation." },
-  timed_out: { label: "Timed out", detail: "The gateway stopped waiting. The device may have continued running the tool." },
-  cancelled: { label: "Cancelled", detail: "The gateway cancelled its wait. This does not confirm that the device stopped." },
-  disconnected: { label: "Disconnected", detail: "The connection closed before the gateway received a result." },
-  unavailable: { label: "Unavailable", detail: "The gateway could not reach the requested device or tool." },
+  tool_error: {
+    label: "Tool error",
+    detail: "The device returned an error for this tool call.",
+  },
+  failed: {
+    label: "Failed",
+    detail: "The gateway could not complete this operation.",
+  },
+  timed_out: {
+    label: "Timed out",
+    detail:
+      "The gateway stopped waiting. The device may have continued running the tool.",
+  },
+  cancelled: {
+    label: "Cancelled",
+    detail:
+      "The gateway cancelled its wait. This does not confirm that the device stopped.",
+  },
+  disconnected: {
+    label: "Disconnected",
+    detail: "The connection closed before the gateway received a result.",
+  },
+  unavailable: {
+    label: "Unavailable",
+    detail: "The gateway could not reach the requested device or tool.",
+  },
 }
 
-const eventTitles: Partial<Record<NonNullable<ActivityEntry["eventType"]>, string>> = {
+const eventTitles: Partial<
+  Record<NonNullable<ActivityEntry["eventType"]>, string>
+> = {
   "device.registered": "Device paired",
   "device.revoked": "Device revoked",
   "device.connected": "Device connected",
@@ -32,18 +63,14 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
 })
 
 function dateTime(at: number) {
-  return <time dateTime={new Date(at).toISOString()}>{dateFormat.format(at)}</time>
+  return (
+    <time dateTime={new Date(at).toISOString()}>{dateFormat.format(at)}</time>
+  )
 }
 
 function formatDuration(milliseconds: number) {
   if (milliseconds < 1000) return `${milliseconds} ms`
   return `${(milliseconds / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 })} s`
-}
-
-function timeoutDetail(value: unknown) {
-  if (typeof value !== "string") return null
-  const match = value.match(/\btool call timed out after (\d{1,9})ms\b/i)
-  return match ? `Timeout limit: ${formatDuration(Number(match[1]))}.` : null
 }
 
 export function ActivityEntryCard({
@@ -58,19 +85,28 @@ export function ActivityEntryCard({
   const { kind, outcome, deviceId, executionId, oauthAppId, eventType } = entry
   const isCall = kind === "call"
   const isRun = kind === "run"
-  const deviceResult = isCall && (outcome === "succeeded" || outcome === "tool_error")
+  const deviceResult =
+    isCall && (outcome === "succeeded" || outcome === "tool_error")
   const title = isCall
-    ? entry.toolName ?? "Tool call"
+    ? (entry.toolName ?? "Tool call")
     : isRun
       ? "Code Mode run"
-      : (eventType && eventTitles[eventType]) ?? "Activity event"
+      : ((eventType && eventTitles[eventType]) ?? "Activity event")
   const label = isCall
-    ? entry.operation === "discovery" ? "Discovery call" : "Tool call"
-    : isRun ? "Run" : kind === "device" ? "Device event" : "OAuth event"
-  const outcomeDetail = outcome === "tool_error" && isRun
-    ? "Code Mode returned an error for this run."
-    : outcome && (isCall || outcome === "failed") ? outcomes[outcome].detail : null
-  const knownDetail = isCall && outcome === "timed_out" ? timeoutDetail(entry.detail) : null
+    ? entry.operation === "discovery"
+      ? "Discovery call"
+      : "Tool call"
+    : isRun
+      ? "Run"
+      : kind === "device"
+        ? "Device event"
+        : "OAuth event"
+  const outcomeDetail =
+    outcome === "tool_error" && isRun
+      ? "Code Mode returned an error for this run."
+      : outcome && (isCall || outcome === "failed")
+        ? outcomes[outcome].detail
+        : null
   const runHref = executionId
     ? `/dashboard?${new URLSearchParams({ view: "activity", runId: executionId })}`
     : null
@@ -89,37 +125,72 @@ export function ActivityEntryCard({
             <Badge variant="secondary">No completion recorded</Badge>
           )}
         </div>
-        <CardTitle><h2 className="wrap-anywhere">{title}</h2></CardTitle>
+        <CardTitle>
+          <h2 className="wrap-anywhere">{title}</h2>
+        </CardTitle>
         <CardDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs">
           {dateTime(entry.startedAt ?? entry.at)}
-          {entry.durationMs !== undefined && <span>· {formatDuration(entry.durationMs)}</span>}
-          <span>· {deviceResult ? "Device result" : "Gateway observation"}</span>
+          {entry.durationMs !== undefined && (
+            <span>· {formatDuration(entry.durationMs)}</span>
+          )}
+          <span>
+            · {deviceResult ? "Device result" : "Gateway observation"}
+          </span>
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-2 text-sm text-muted-foreground">
         {deviceId && (
           <p className="wrap-anywhere">
-            Device: <a href={`/dashboard?${new URLSearchParams({ device: deviceId })}`} className={links}>{entry.deviceName ?? deviceId}</a>
+            Device:{" "}
+            <a
+              href={`/dashboard?${new URLSearchParams({ view: "activity", deviceId })}`}
+              aria-label={`Filter activity for ${entry.deviceName ?? deviceId}`}
+              className={links}
+            >
+              {entry.deviceName ?? deviceId}
+            </a>
             {entry.platform && <> · {entry.platform}</>}
           </p>
         )}
-        {oauthAppId && <p className="wrap-anywhere">OAuth application ID: {oauthAppId}</p>}
+        {oauthAppId && (
+          <p className="wrap-anywhere">OAuth application ID: {oauthAppId}</p>
+        )}
         {isCall && (
           <p className="wrap-anywhere">
-            {runHref ? <a href={runHref} className={links}>View parent run and related calls</a> : "Standalone call"}
+            {runHref ? (
+              <a href={runHref} className={links}>
+                View parent run and related calls
+              </a>
+            ) : (
+              "Standalone call"
+            )}
           </p>
         )}
         {isRun && runHref && (
           <p>
-            <a href={runHref} className={links}>View run and calls</a>
-            {relatedCallCount !== undefined && <> · {relatedCallCount} recorded {relatedCallCount === 1 ? "call" : "calls"} loaded</>}
+            <a href={runHref} className={links}>
+              View run and calls
+            </a>
+            {relatedCallCount !== undefined && (
+              <>
+                {" "}
+                · {relatedCallCount} recorded{" "}
+                {relatedCallCount === 1 ? "call" : "calls"} loaded
+              </>
+            )}
             {!!failedCallCount && <> · {failedCallCount} unsuccessful</>}
           </p>
         )}
-        {entry.endedAt !== undefined && entry.startedAt === undefined && <p>Start record not loaded or unavailable.</p>}
+        {entry.endedAt !== undefined && entry.startedAt === undefined && (
+          <p>Start record not loaded or unavailable.</p>
+        )}
         {outcomeDetail && <p>{outcomeDetail}</p>}
-        {knownDetail && <p>{knownDetail}</p>}
-        {entry.toolCount !== undefined && <p>{entry.toolCount} tools reported</p>}
+        {entry.timeoutLimitMs !== undefined && (
+          <p>Timeout limit: {formatDuration(entry.timeoutLimitMs)}.</p>
+        )}
+        {entry.toolCount !== undefined && (
+          <p>{entry.toolCount} tools reported</p>
+        )}
       </CardContent>
     </Card>
   )

@@ -1,0 +1,85 @@
+import { isNativePrivateUseRedirectUri } from "@better-auth/core/utils/redirect-uri"
+import { z } from "zod"
+
+const optionalMessage = z.string().min(1).optional().catch(undefined)
+
+export const errorResponse = z.object({
+  message: optionalMessage,
+  error_description: optionalMessage,
+  error: optionalMessage,
+})
+
+const device = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  platform: z.string().min(1),
+  createdAt: z.iso.datetime({ offset: true }),
+  online: z.boolean(),
+})
+
+export const deviceList = z.array(device)
+export type Device = z.infer<typeof device>
+
+export const sessionResponse = z
+  .object({
+    user: z.object({ id: z.string().min(1) }),
+  })
+  .nullable()
+
+export const emptyResponse = z.undefined()
+export const successResponse = z.object({ success: z.literal(true) })
+
+export const signInForm = z.object({
+  email: z.email(),
+  password: z.string().min(1),
+})
+
+export const signUpForm = signInForm.extend({
+  name: z.string().min(1),
+  password: z.string().min(8),
+})
+
+export const browserUrl = z
+  .string()
+  .min(1)
+  .transform((value) => URL.parse(value, window.location.origin))
+  .pipe(z.instanceof(URL))
+  .refine(
+    (url) =>
+      url.protocol === "https:" ||
+      url.protocol === "http:" ||
+      isNativePrivateUseRedirectUri(url)
+  )
+
+export const authRedirect = z.object({
+  url: browserUrl.nullish(),
+  redirect: z.boolean().optional(),
+})
+
+export const deviceCode = z.object({
+  status: z.enum(["pending", "approved", "denied"]),
+  user_code: z.string().min(1),
+  client_id: z.string().optional(),
+})
+export type DeviceCode = z.infer<typeof deviceCode>
+export const pairingCode = z.string().trim().min(1)
+
+const publicMcpAddress = z
+  .url({
+    protocol: /^https?$/,
+    normalize: true,
+  })
+  .transform((value) => new URL(value))
+  .refine(
+    (url) =>
+      url.pathname.endsWith("/mcp") &&
+      !url.search &&
+      !url.hash &&
+      !url.username &&
+      !url.password,
+    "The gateway did not publish a valid MCP address."
+  )
+
+export const resourceMetadata = z.object({ resource: publicMcpAddress })
+
+export const consentDecision = z.enum(["yes", "no"])

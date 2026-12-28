@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, request } from "@/lib/api"
+import { successResponse } from "@/lib/schemas"
 import { cn } from "@/lib/utils"
 import { ActivityPage } from "@/pages/activity"
 import { AuthPage } from "@/pages/auth"
@@ -14,16 +15,18 @@ import { DeviceDetailPage } from "@/pages/device-detail"
 import { PairPage } from "@/pages/pair"
 import { SetupPage } from "@/pages/setup"
 
-const pages = {
-  "/dashboard": { title: "Devices", Page: DashboardPage },
-  "/device": { title: "Pair a device", Page: PairPage },
-  "/sign-in": { title: "Sign in", Page: () => <AuthPage mode="sign-in" /> },
-  "/sign-up": {
-    title: "Create an account",
-    Page: () => <AuthPage mode="sign-up" />,
-  },
-  "/consent": { title: "Authorize access", Page: ConsentPage },
-}
+const pages = new Map(
+  Object.entries({
+    "/dashboard": { title: "Devices", Page: DashboardPage },
+    "/device": { title: "Pair a device", Page: PairPage },
+    "/sign-in": { title: "Sign in", Page: () => <AuthPage mode="sign-in" /> },
+    "/sign-up": {
+      title: "Create an account",
+      Page: () => <AuthPage mode="sign-up" />,
+    },
+    "/consent": { title: "Authorize access", Page: ConsentPage },
+  })
+)
 
 const dashboardLinks = [
   { name: "Devices", href: "/dashboard" },
@@ -62,7 +65,10 @@ function SignOut() {
     setPending(true)
     setError("")
     try {
-      await request("/api/auth/sign-out", { method: "POST", body: "{}" })
+      await request("/api/auth/sign-out", successResponse, {
+        method: "POST",
+        body: "{}",
+      })
       window.location.assign("/sign-in")
     } catch (error) {
       setError(errorMessage(error))
@@ -99,21 +105,28 @@ export default function App() {
   const isDashboard = path === "/dashboard"
   const device = query.get("device")
   const view = query.get("view")
-  const current = view === "activity" ? "Activity" : view === "setup" ? "Setup" : "Devices"
-  const page = Object.hasOwn(pages, path)
-    ? pages[path as keyof typeof pages]
-    : null
+  const current =
+    view === "activity" ? "Activity" : view === "setup" ? "Setup" : "Devices"
+  const page = pages.get(path)
   const Page = page?.Page
 
   useEffect(() => {
-    const title = isDashboard ? (device && current === "Devices" ? "Device details" : current) : page?.title
+    const title = isDashboard
+      ? device && current === "Devices"
+        ? "Device details"
+        : current
+      : page?.title
     document.title = `${title ?? "Page not found"} · Device MCP`
   }, [current, device, isDashboard, page])
 
-  let content = Page ? <Page /> : (
+  let content = Page ? (
+    <Page />
+  ) : (
     <div className="flex flex-col items-start gap-4">
       <h1 className="text-2xl font-semibold tracking-tight">Page not found</h1>
-      <a href="/dashboard" className={buttonVariants()}>Go to devices</a>
+      <a href="/dashboard" className={buttonVariants()}>
+        Go to devices
+      </a>
     </div>
   )
   if (isDashboard) {

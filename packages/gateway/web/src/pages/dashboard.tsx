@@ -36,14 +36,7 @@ import {
   request,
   signInForCurrentPage,
 } from "@/lib/api"
-
-type Device = {
-  id: string
-  name: string
-  platform: string
-  createdAt: string
-  online: boolean
-}
+import { deviceList, emptyResponse, type Device } from "@/lib/schemas"
 
 export function DashboardPage() {
   const [devices, setDevices] = useState<Device[] | null>(null)
@@ -58,7 +51,7 @@ export function DashboardPage() {
 
   const loadDevices = useCallback(
     (signal?: AbortSignal) =>
-      request<Device[]>("/devices", { signal })
+      request("/devices", deviceList, { signal })
         .then((list) => {
           if (!signal?.aborted) setDevices(list)
         })
@@ -101,9 +94,13 @@ export function DashboardPage() {
     setRevoking(true)
     setRevokeError("")
     try {
-      await request<void>(`/devices/${encodeURIComponent(selectedDevice.id)}`, {
-        method: "DELETE",
-      })
+      await request(
+        `/devices/${encodeURIComponent(selectedDevice.id)}`,
+        emptyResponse,
+        {
+          method: "DELETE",
+        }
+      )
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         signInForCurrentPage()
@@ -202,7 +199,7 @@ export function DashboardPage() {
                 </EmptyMedia>
                 <EmptyTitle>No paired devices</EmptyTitle>
                 <EmptyDescription>
-                  Run <code>device-mcp run</code> on the device you want to
+                  Run <code>device-mcp connect</code> on the device you want to
                   connect, then enter the code it shows.
                 </EmptyDescription>
               </EmptyHeader>

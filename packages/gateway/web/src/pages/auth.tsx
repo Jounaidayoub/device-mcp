@@ -14,6 +14,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, request } from "@/lib/api"
+import { authRedirect, browserUrl, signInForm, signUpForm } from "@/lib/schemas"
 
 export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const isSignUp = mode === "sign-up"
@@ -27,29 +28,33 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
     setError(null)
     setPending(true)
     try {
-      const payload = Object.fromEntries(new FormData(form)) as Record<
-        string,
-        string
-      >
+      const schema = isSignUp ? signUpForm : signInForm
+      const fields = schema.safeParse(Object.fromEntries(new FormData(form)))
+      if (!fields.success) {
+        throw new Error("Check your account details and try again.")
+      }
       const query = new URL(location.href).searchParams
       const oauthQuery =
         query.get("oauth_query") ??
         (query.has("client_id") ? location.search.slice(1) : "")
-      if (oauthQuery) payload.oauth_query = oauthQuery
+      const payload = {
+        ...fields.data,
+        ...(oauthQuery ? { oauth_query: oauthQuery } : {}),
+      }
       const endpoint = isSignUp
         ? "/api/auth/sign-up/email"
         : "/api/auth/sign-in/email"
-      const result = await request<{ url?: string }>(endpoint, {
+      const result = await request(endpoint, authRedirect, {
         method: "POST",
         body: JSON.stringify(payload),
       })
       if (result.url) {
-        location.assign(result.url)
+        location.assign(result.url.href)
         return
       }
       const callbackURL =
         new URL(location.href).searchParams.get("callbackURL") ?? "/dashboard"
-      const next = URL.parse(callbackURL, location.origin)
+      const { data: next } = browserUrl.safeParse(callbackURL)
       location.assign(
         next?.origin === location.origin && next.protocol === location.protocol
           ? next.href

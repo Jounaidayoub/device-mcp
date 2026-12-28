@@ -1,70 +1,89 @@
-export type ActivityOutcome =
-  | "succeeded"
-  | "tool_error"
-  | "failed"
-  | "timed_out"
-  | "cancelled"
-  | "disconnected"
-  | "unavailable"
+import { z } from "zod"
 
-type Event = {
-  id: string
-  at: number
-  oauthAppId?: string
-}
+export const activityOutcome = z.enum([
+  "succeeded",
+  "tool_error",
+  "failed",
+  "timed_out",
+  "cancelled",
+  "disconnected",
+  "unavailable",
+])
 
-type RunEvent = Event & { executionId: string }
-type CallEvent = Event & {
-  callId: string
-  executionId?: string
-  deviceId: string
-  deviceName: string
-  platform: string
-  toolName: string
-  operation: "device" | "discovery"
-}
-type Completed = {
-  durationMs: number
-  outcome: ActivityOutcome
-  detail?: unknown
-}
-type LifecycleEvent = Event & {
-  type:
-    | "device.registered"
-    | "device.revoked"
-    | "device.connected"
-    | "device.disconnected"
-    | "device.catalog_changed"
-  deviceId: string
-  deviceName?: string
-  platform?: string
-  toolCount?: number
-}
-type OAuthEvent = Event & {
-  type:
-    | "oauth.consent_stored"
-    | "oauth.consent_updated"
-    | "oauth.consent_removed"
-    | "oauth.client_registered"
-    | "oauth.refresh_revoked"
-  oauthAppId: string
-}
+const event = z.object({
+  id: z.string().min(1),
+  at: z.int().min(0).max(8_640_000_000_000_000),
+  oauthAppId: z.string().min(1).optional(),
+})
 
-type ActivityEvent =
-  | (RunEvent & { type: "execution.started" })
-  | (RunEvent & Completed & { type: "execution.ended" })
-  | (CallEvent & { type: "call.started" })
-  | (CallEvent & Completed & { type: "call.ended" })
-  | LifecycleEvent
-  | OAuthEvent
-
-export type ActivityResponse = {
-  enabled: boolean
-  events: ActivityEvent[]
-  nextCursor: string | null
+const run = event.extend({ executionId: z.string().min(1) })
+const call = event.extend({
+  callId: z.string().min(1),
+  executionId: z.string().min(1).optional(),
+  deviceId: z.string().min(1),
+  deviceName: z.string(),
+  platform: z.string(),
+  toolName: z.string(),
+  operation: z.enum(["device", "discovery"]),
+})
+const timeoutPattern = /\btool call timed out after (\d{1,9})ms\b/i
+const completed = {
+  durationMs: z.int().min(0),
+  outcome: activityOutcome,
 }
+const lifecycle = event.extend({
+  type: z.enum([
+    "device.registered",
+    "device.revoked",
+    "device.connected",
+    "device.disconnected",
+    "device.catalog_changed",
+  ]),
+  deviceId: z.string().min(1),
+  deviceName: z.string().optional(),
+  platform: z.string().optional(),
+  toolCount: z.int().min(0).optional(),
+})
+const oauth = event.extend({
+  type: z.enum([
+    "oauth.consent_stored",
+    "oauth.consent_updated",
+    "oauth.consent_removed",
+    "oauth.client_registered",
+    "oauth.refresh_revoked",
+  ]),
+  oauthAppId: z.string().min(1),
+})
 
-export type ActivityEntry = Event & {
+const activityEvent = z.discriminatedUnion("type", [
+  run.extend({ type: z.literal("execution.started") }),
+  run.extend({ type: z.literal("execution.ended"), ...completed }),
+  call.extend({ type: z.literal("call.started") }),
+  call.extend({
+    type: z.literal("call.ended"),
+    ...completed,
+    detail: z
+      .string()
+      .regex(timeoutPattern)
+      .transform((text) => Number(timeoutPattern.exec(text)?.[1]))
+      .optional()
+      .catch(undefined),
+  }),
+  lifecycle,
+  oauth,
+])
+
+export const activityResponse = z.object({
+  enabled: z.boolean(),
+  events: z.array(activityEvent),
+  nextCursor: z.string().min(1).nullable(),
+})
+
+export type ActivityOutcome = z.infer<typeof activityOutcome>
+type ActivityEvent = z.infer<typeof activityEvent>
+export type ActivityResponse = z.infer<typeof activityResponse>
+
+export type ActivityEntry = z.infer<typeof event> & {
   kind: "call" | "run" | "device" | "oauth"
   startedAt?: number
   endedAt?: number
@@ -74,9 +93,9 @@ export type ActivityEntry = Event & {
   deviceName?: string
   toolName?: string
   executionId?: string
-  detail?: unknown
-  operation?: CallEvent["operation"]
-  eventType?: LifecycleEvent["type"] | OAuthEvent["type"]
+  timeoutLimitMs?: number
+  operation?: z.infer<typeof call>["operation"]
+  eventType?: z.infer<typeof lifecycle>["type"] | z.infer<typeof oauth>["type"]
   platform?: string
   toolCount?: number
 }
@@ -97,7 +116,6 @@ function projectEvent(event: ActivityEvent): ActivityEntry {
               endedAt: event.at,
               durationMs: event.durationMs,
               outcome: event.outcome,
-              detail: event.detail,
             }),
       }
     case "call.started":
@@ -118,7 +136,8 @@ function projectEvent(event: ActivityEvent): ActivityEntry {
               endedAt: event.at,
               durationMs: event.durationMs,
               outcome: event.outcome,
-              detail: event.detail,
+              timeoutLimitMs:
+                event.outcome === "timed_out" ? event.detail : undefined,
             }),
       }
     case "device.registered":
@@ -150,7 +169,8 @@ export function activityEntries(events: ActivityEvent[]): ActivityEntry[] {
       grouped.set(key, entry)
       continue
     }
-    const [older, newer] = earlier.at > entry.at ? [entry, earlier] : [earlier, entry]
+    const [older, newer] =
+      earlier.at > entry.at ? [entry, earlier] : [earlier, entry]
     grouped.set(key, {
       ...older,
       ...newer,

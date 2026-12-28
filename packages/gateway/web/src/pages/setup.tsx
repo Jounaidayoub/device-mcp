@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -10,10 +10,30 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Spinner } from "@/components/ui/spinner"
+import { errorMessage, request } from "@/lib/api"
+import { resourceMetadata } from "@/lib/schemas"
 
 export function SetupPage() {
-  const endpoint = `${window.location.origin}/mcp`
+  const [endpoint, setEndpoint] = useState("")
+  const [error, setError] = useState("")
+  const [attempt, setAttempt] = useState(0)
   const [copyStatus, setCopyStatus] = useState("")
+
+  useEffect(() => {
+    const controller = new AbortController()
+    request("/.well-known/oauth-protected-resource/mcp", resourceMetadata, {
+      signal: controller.signal,
+    })
+      .then(({ resource }) => {
+        if (controller.signal.aborted) return
+        setEndpoint(resource.href)
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(errorMessage(cause))
+      })
+    return () => controller.abort()
+  }, [attempt])
 
   async function copyEndpoint() {
     try {
@@ -38,6 +58,24 @@ export function SetupPage() {
         </p>
       </div>
 
+      {error && (
+        <Alert variant="destructive">
+          <AlertDescription>
+            <p>{error}</p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setError("")
+                setAttempt((current) => current + 1)
+              }}
+            >
+              Try again
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>
@@ -48,12 +86,29 @@ export function SetupPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col items-start gap-3">
-          <code className="block w-full overflow-x-auto rounded-md border bg-muted px-3 py-2 text-sm">
-            {endpoint}
-          </code>
-          <Button type="button" variant="outline" onClick={() => void copyEndpoint()}>
-            Copy address
-          </Button>
+          {endpoint ? (
+            <>
+              <code className="block w-full rounded-md border bg-muted px-3 py-2 text-sm wrap-anywhere">
+                {endpoint}
+              </code>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void copyEndpoint()}
+              >
+                Copy address
+              </Button>
+            </>
+          ) : (
+            !error && (
+              <p
+                role="status"
+                className="flex items-center gap-2 text-muted-foreground"
+              >
+                <Spinner aria-hidden="true" /> Loading MCP address…
+              </p>
+            )
+          )}
           <p className="text-sm text-muted-foreground" role="status">
             {copyStatus}
           </p>
@@ -71,18 +126,19 @@ export function SetupPage() {
             <h2>2. Connect a device</h2>
           </CardTitle>
           <CardDescription>
-            On the computer you want to connect, run the Device MCP CLI and
-            leave it running.
+            On the computer you want to connect, run the Device MCP CLI.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <code className="block w-full overflow-x-auto rounded-md border bg-muted px-3 py-2 text-sm">
-            device-mcp run --gateway-url {window.location.origin}
+          <code className="block w-full rounded-md border bg-muted px-3 py-2 text-sm wrap-anywhere">
+            device-mcp connect
+            {endpoint && ` --gateway-url ${endpoint.slice(0, -4)}`}
           </code>
           <p className="text-sm text-muted-foreground">
             The CLI prints a one-time code and a link. Open the link (or use
             this site’s pair page), sign in if asked, and approve only the code
-            shown by your CLI. Keep the CLI open to stay connected.
+            shown by your CLI. The background service keeps the device
+            connected.
           </p>
           <Alert>
             <AlertDescription>
@@ -95,7 +151,10 @@ export function SetupPage() {
           <a href="/device" className={buttonVariants()}>
             Pair a device
           </a>
-          <a href="/dashboard" className={buttonVariants({ variant: "outline" })}>
+          <a
+            href="/dashboard"
+            className={buttonVariants({ variant: "outline" })}
+          >
             View devices
           </a>
         </CardFooter>

@@ -1,3 +1,9 @@
+import type { z } from "zod"
+
+import { errorResponse, sessionResponse } from "@/lib/schemas"
+
+const invalidJson = Symbol()
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -7,10 +13,11 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(
+export async function request<Schema extends z.ZodType>(
   path: string,
+  schema: Schema,
   options?: RequestInit
-): Promise<T> {
+): Promise<z.output<Schema>> {
   const headers = new Headers(options?.headers)
   if (options?.body && !headers.has("content-type")) {
     headers.set("content-type", "application/json")
@@ -21,22 +28,26 @@ export async function request<T>(
     credentials: "same-origin",
     headers,
   })
-  if (response.status === 204) return undefined as T
-
-  const data = await response.json().catch(() => undefined)
+  let data: unknown
+  if (response.status !== 204) {
+    data = await response.json().catch((cause: unknown) => {
+      if (options?.signal?.aborted) throw cause
+      return invalidJson
+    })
+  }
   if (!response.ok) {
-    const message = [data?.message, data?.error_description, data?.error].find(
-      (value): value is string => typeof value === "string" && value.length > 0
-    )
+    const { data: error } = errorResponse.safeParse(data)
+    const message = error?.message ?? error?.error_description ?? error?.error
     throw new ApiError(
       response.status,
       message ?? `Request failed (${response.status}).`
     )
   }
-  if (data === undefined) {
+  const parsed = schema.safeParse(data)
+  if (!parsed.success) {
     throw new Error("The gateway returned an unexpected response.")
   }
-  return data as T
+  return parsed.data
 }
 
 export function errorMessage(error: unknown): string {
@@ -59,10 +70,9 @@ export function signInForCurrentPage(callbackURL?: string) {
 }
 
 export async function requireSession(signal?: AbortSignal): Promise<boolean> {
-  const session = await request<{ user: { id: string } } | null>(
-    "/api/auth/get-session",
-    { signal }
-  )
+  const session = await request("/api/auth/get-session", sessionResponse, {
+    signal,
+  })
   if (signal?.aborted) return false
   if (session) return true
 

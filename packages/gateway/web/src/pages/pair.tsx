@@ -20,19 +20,19 @@ import {
   requireSession,
   signInForCurrentPage,
 } from "@/lib/api"
-
-type DeviceCode = {
-  status: "pending" | "approved" | "denied"
-  user_code: string
-  client_id?: string
-}
+import {
+  deviceCode,
+  pairingCode,
+  successResponse,
+  type DeviceCode,
+} from "@/lib/schemas"
 
 const initialCode =
   new URLSearchParams(window.location.search).get("user_code")?.trim() ?? ""
 
 async function checkCode(code: string, signal?: AbortSignal) {
   const query = new URLSearchParams({ user_code: code })
-  const result = await request<DeviceCode>(`/api/auth/device?${query}`, {
+  const result = await request(`/api/auth/device?${query}`, deviceCode, {
     signal,
   })
   if (result.status !== "pending") {
@@ -76,12 +76,12 @@ export function PairPage() {
   }, [])
 
   async function verify() {
-    const userCode = code.trim()
-    if (!userCode || disabled || verified) return
+    const parsed = pairingCode.safeParse(code)
+    if (!parsed.success || disabled || verified) return
     setPending("verify")
     setError("")
     try {
-      setVerified(await checkCode(userCode))
+      setVerified(await checkCode(parsed.data))
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
@@ -95,7 +95,7 @@ export function PairPage() {
     setPending("pair")
     setError("")
     try {
-      await request("/api/auth/device/approve", {
+      await request("/api/auth/device/approve", successResponse, {
         method: "POST",
         body: JSON.stringify({ userCode }),
       })
@@ -122,8 +122,8 @@ export function PairPage() {
           </h1>
         </CardTitle>
         <CardDescription>
-          Run <code>device-mcp run</code> on the device you want to connect.
-          Keep the CLI open while you pair it.
+          Run <code>device-mcp connect</code> on the device you want to connect.
+          Keep the terminal open while you pair it.
         </CardDescription>
       </CardHeader>
       <CardContent>

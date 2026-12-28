@@ -12,15 +12,13 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
-import { ApiError, errorMessage, request, signInForCurrentPage } from "@/lib/api"
-
-type Device = {
-  id: string
-  name: string
-  platform: string
-  createdAt: string
-  online: boolean
-}
+import {
+  ApiError,
+  errorMessage,
+  request,
+  signInForCurrentPage,
+} from "@/lib/api"
+import { deviceList, type Device } from "@/lib/schemas"
 
 type DeviceDetailPageProps = {
   id: string
@@ -35,7 +33,7 @@ export function DeviceDetailPage({ id }: DeviceDetailPageProps) {
 
   const loadDevice = useCallback(
     (signal?: AbortSignal) =>
-      request<Device[]>("/devices", { signal })
+      request("/devices", deviceList, { signal })
         .then((devices) => {
           if (!signal?.aborted) {
             setDevice(devices.find((candidate) => candidate.id === id) ?? null)

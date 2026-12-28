@@ -19,30 +19,24 @@ import {
 } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
-import { ApiError, errorMessage, request, signInForCurrentPage } from "@/lib/api"
+import {
+  ApiError,
+  errorMessage,
+  request,
+  signInForCurrentPage,
+} from "@/lib/api"
 import {
   activityEntries,
+  activityOutcome,
+  activityResponse,
   type ActivityEntry,
-  type ActivityOutcome,
   type ActivityResponse,
 } from "@/lib/activity"
-import { ActivityEntryCard } from "@/pages/activity-entry"
+import { ActivityEntryCard, outcomes } from "@/pages/activity-entry"
 
 const pageSize = 50
-const outcomes: ActivityOutcome[] = [
-  "succeeded",
-  "tool_error",
-  "failed",
-  "timed_out",
-  "cancelled",
-  "disconnected",
-  "unavailable",
-]
 
 const activityUrl = "/dashboard?view=activity"
 
@@ -56,17 +50,23 @@ export function ActivityPage() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
-  const [error, setError] = useState<{ message: string; older: boolean } | null>(null)
+  const [error, setError] = useState<{
+    message: string
+    older: boolean
+  } | null>(null)
   const [query, setQuery] = useState("")
   const [outcome, setOutcome] = useState("")
   const [kind, setKind] = useState("")
   const busy = useRef(false)
 
-  const loadPage = useCallback(async (cursor?: string, signal?: AbortSignal) => {
-    const params = new URLSearchParams({ limit: String(pageSize) })
-    if (cursor) params.set("cursor", cursor)
-    return request<ActivityResponse>(`/activity?${params}`, { signal })
-  }, [])
+  const loadPage = useCallback(
+    async (cursor?: string, signal?: AbortSignal) => {
+      const params = new URLSearchParams({ limit: String(pageSize) })
+      if (cursor) params.set("cursor", cursor)
+      return request(`/activity?${params}`, activityResponse, { signal })
+    },
+    []
+  )
 
   const loadLatest = useCallback(
     (signal?: AbortSignal) =>
@@ -121,7 +121,10 @@ export function ActivityPage() {
       setNextCursor(page.nextCursor)
       setEvents((current) => {
         const ids = new Set(current.map((event) => event.id))
-        return [...current, ...page.events.filter((event) => !ids.has(event.id))]
+        return [
+          ...current,
+          ...page.events.filter((event) => !ids.has(event.id)),
+        ]
       })
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
@@ -215,7 +218,7 @@ export function ActivityPage() {
       {error ? (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-          <span>{error.message}</span>
+            <span>{error.message}</span>
             <Button
               type="button"
               variant="outline"
@@ -281,7 +284,9 @@ export function ActivityPage() {
         <CardContent className="flex flex-col gap-4">
           <FieldGroup className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_1fr_1fr]">
             <Field>
-              <FieldLabel htmlFor="activity-search">Search tool, app, or device</FieldLabel>
+              <FieldLabel htmlFor="activity-search">
+                Search tool, app, or device
+              </FieldLabel>
               <Input
                 id="activity-search"
                 type="search"
@@ -301,7 +306,9 @@ export function ActivityPage() {
                 <NativeSelectOption value="">All activity</NativeSelectOption>
                 <NativeSelectOption value="call">Calls</NativeSelectOption>
                 <NativeSelectOption value="run">Runs</NativeSelectOption>
-                <NativeSelectOption value="device">Device changes</NativeSelectOption>
+                <NativeSelectOption value="device">
+                  Device changes
+                </NativeSelectOption>
                 <NativeSelectOption value="oauth">OAuth</NativeSelectOption>
               </NativeSelect>
             </Field>
@@ -314,9 +321,9 @@ export function ActivityPage() {
                 className="w-full"
               >
                 <NativeSelectOption value="">Any outcome</NativeSelectOption>
-                {outcomes.map((value) => (
+                {activityOutcome.options.map((value) => (
                   <NativeSelectOption key={value} value={value}>
-                    {value.replaceAll("_", " ")}
+                    {outcomes[value].label}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
@@ -326,75 +333,79 @@ export function ActivityPage() {
       </Card>
 
       <div className="flex flex-col gap-3">
-          {loading ? (
-            <div
-              className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
-              role="status"
-            >
-              <Spinner aria-hidden="true" />
-              Loading activity…
-            </div>
-          ) : filtered.length ? (
-            <ol className="flex flex-col gap-3">
-              {filtered.map((entry) => {
-                const summary = runSummaries.get(entry.id)
-                return (
-                  <li key={`${entry.kind}:${entry.id}`}>
-                    <ActivityEntryCard
-                      entry={entry}
-                      relatedCallCount={summary?.relatedCallCount}
-                      failedCallCount={summary?.failedCallCount}
-                    />
-                  </li>
-                )
-              })}
-            </ol>
-          ) : events.length ? (
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ActivityIcon aria-hidden="true" />
-                </EmptyMedia>
-                <EmptyTitle>No matching activity</EmptyTitle>
-                <EmptyDescription>
-                  Adjust or clear the filters to see other loaded events.
-                </EmptyDescription>
-              </EmptyHeader>
-              {nextCursor && <p className="text-sm text-muted-foreground">Load older pages to search more history.</p>}
-            </Empty>
-          ) : error ? null : (
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ActivityIcon aria-hidden="true" />
-                </EmptyMedia>
-                <EmptyTitle>No activity recorded</EmptyTitle>
-                <EmptyDescription>
-                  Gateway activity will appear here when events are available.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
+        {loading ? (
+          <div
+            className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
+            role="status"
+          >
+            <Spinner aria-hidden="true" />
+            Loading activity…
+          </div>
+        ) : filtered.length ? (
+          <ol className="flex flex-col gap-3">
+            {filtered.map((entry) => {
+              const summary = runSummaries.get(entry.id)
+              return (
+                <li key={`${entry.kind}:${entry.id}`}>
+                  <ActivityEntryCard
+                    entry={entry}
+                    relatedCallCount={summary?.relatedCallCount}
+                    failedCallCount={summary?.failedCallCount}
+                  />
+                </li>
+              )
+            })}
+          </ol>
+        ) : events.length ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ActivityIcon aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle>No matching activity</EmptyTitle>
+              <EmptyDescription>
+                Adjust or clear the filters to see other loaded events.
+              </EmptyDescription>
+            </EmptyHeader>
+            {nextCursor && (
+              <p className="text-sm text-muted-foreground">
+                Load older pages to search more history.
+              </p>
+            )}
+          </Empty>
+        ) : error ? null : (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ActivityIcon aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle>No activity recorded</EmptyTitle>
+              <EmptyDescription>
+                Gateway activity will appear here when events are available.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
 
-          {nextCursor ? (
-            <div className="flex justify-center border-t pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void loadOlder()}
-                disabled={loadingOlder || refreshing}
-              >
-                {loadingOlder ? (
-                  <Spinner data-icon="inline-start" aria-hidden="true" />
-                ) : null}
-                {loadingOlder ? "Loading older…" : "Load older"}
-              </Button>
-            </div>
-          ) : events.length ? (
-            <p className="border-t pt-4 text-center text-sm text-muted-foreground">
-              You’ve reached the end of available history.
-            </p>
-          ) : null}
+        {nextCursor ? (
+          <div className="flex justify-center border-t pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void loadOlder()}
+              disabled={loadingOlder || refreshing}
+            >
+              {loadingOlder ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              ) : null}
+              {loadingOlder ? "Loading older…" : "Load older"}
+            </Button>
+          </div>
+        ) : events.length ? (
+          <p className="border-t pt-4 text-center text-sm text-muted-foreground">
+            You’ve reached the end of available history.
+          </p>
+        ) : null}
       </div>
     </section>
   )
