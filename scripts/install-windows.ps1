@@ -86,8 +86,14 @@ function Remove-LegacyAutostart {
 function Test-DaemonCli {
     param([string]$Executable)
     if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { return $false }
-    $help = @(& $Executable --help)
-    return $LASTEXITCODE -eq 0 -and ($help -join "`n") -match '(?m)^\s*autostart\b'
+    $priorPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        & $Executable autostart --help *> $null
+        return $LASTEXITCODE -eq 0
+    } finally {
+        $ErrorActionPreference = $priorPreference
+    }
 }
 
 function Invoke-InstalledCli {
