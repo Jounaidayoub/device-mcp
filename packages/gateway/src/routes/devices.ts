@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { DeviceInfo } from "@device-mcp/core";
+import { createGatewayActivity } from "../activity/observe";
 import { createAuth } from "../auth";
 import { createDb } from "../db";
 import {
@@ -72,6 +73,7 @@ deviceRoutes.delete("/devices/:id", async (c) => {
     c.env,
     c.req.param("id"),
     session.user.id,
+    createGatewayActivity(c.env, (task) => c.executionCtx.waitUntil(task)),
   );
   if (!revoked) return c.json({ error: "not found" }, 404);
   return c.body(null, 204);
@@ -82,6 +84,10 @@ deviceRoutes.delete("/device/self", async (c) => {
   if (!token) return c.json({ error: "unauthorized" }, 401);
   const device = await findDeviceByToken(createDb(c.env), token);
   if (!device) return c.json({ error: "unauthorized" }, 401);
-  await revokeDeviceById(c.env, device.id);
+  await revokeDeviceById(
+    c.env,
+    device.id,
+    createGatewayActivity(c.env, (task) => c.executionCtx.waitUntil(task)),
+  );
   return c.body(null, 204);
 });

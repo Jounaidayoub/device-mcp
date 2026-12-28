@@ -7,6 +7,9 @@ import {
   isProtocolMessage,
   toCoreError,
 } from "@device-mcp/core";
+import type { GatewayOutcome, HostActivity } from "./activity/events.js";
+import { gatewayDisconnectReason } from "./activity/events.js";
+import { emitHostActivity } from "./activity/observe.js";
 import type { DeviceHost } from "./host.js";
 
 export interface ConnectDeviceOptions {
@@ -19,6 +22,7 @@ export interface ConnectDeviceOptions {
   onDisconnected?: () => void;
   pingIntervalMs?: number;
   pongTimeoutMs?: number;
+  activity?: HostActivity;
 }
 
 export interface DeviceConnectionHandle {
@@ -46,7 +50,7 @@ function closeDetail(code: number, reason: Buffer): string {
 export function connectDevice(
   options: ConnectDeviceOptions,
 ): DeviceConnectionHandle {
-  const { host, token, deviceId, onFatal, onOpen } = options;
+  const { host, token, deviceId, onFatal, onOpen, activity } = options;
   const pingIntervalMs = options.pingIntervalMs ?? defaultPingIntervalMs;
   const pongTimeoutMs = options.pongTimeoutMs ?? defaultPongTimeoutMs;
   for (const [label, value] of [
@@ -100,12 +104,12 @@ export function connectDevice(
   function abortCalls(map: Map<string, AbortController> | null): void {
     if (!map) return;
     for (const controller of map.values()) {
-      controller.abort();
+      controller.abort(gatewayDisconnectReason);
     }
     map.clear();
   }
 
-  function settle(error: Error): void {
+  function settle(error: Error, outcome: GatewayOutcome): void {
     if (fatal || closed) return;
     fatal = true;
     releaseSubscription();
@@ -117,6 +121,7 @@ export function connectDevice(
     }
     abortCalls(controllers);
     controllers = null;
+    emitHostActivity(activity, { type: "gateway.fatal", outcome });
     onFatal?.(error);
   }
 
@@ -183,6 +188,8 @@ export function connectDevice(
   function connect(): void {
     if (closed || fatal) return;
     helloSent = false;
+    let opened = false;
+    emitHostActivity(activity, { type: "gateway.connecting", attempt });
     const ws = new WebSocket(url, {
       headers: { Authorization: `Bearer ${token}` },
       handshakeTimeout: 15_000,
@@ -199,6 +206,8 @@ export function connectDevice(
       helloSent = false;
       send({ type: "hello", info: host.info });
       helloSent = true;
+      opened = true;
+      emitHostActivity(activity, { type: "gateway.connected" });
       clearHeartbeat();
       pingTimer = setInterval(() => {
         if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
@@ -231,7 +240,7 @@ export function connectDevice(
       request.destroy();
       const status = response.statusCode ?? 0;
       if (status === 401 || status === 403) {
-        settle(new DeviceAuthRejectedError(deviceId));
+        settle(new DeviceAuthRejectedError(deviceId), "auth_rejected");
         ws.terminate();
         return;
       }
@@ -239,11 +248,12 @@ export function connectDevice(
         ws.terminate();
         return;
       }
-      settle(new Error(`device websocket rejected with status ${status}`));
+      settle(new Error(`device websocket rejected with status ${status}`), "rejected");
       ws.terminate();
     });
     ws.on("error", () => {});
     ws.on("close", (code, reason) => {
+      if (opened) emitHostActivity(activity, { type: "gateway.disconnected" });
       abortCalls(socketControllers);
       if (socket !== ws) return;
       socket = null;
@@ -252,7 +262,7 @@ export function connectDevice(
       clearHeartbeat();
       if (closed || fatal) return;
       if (code === 4001) {
-        settle(new DeviceAuthRejectedError(deviceId));
+        settle(new DeviceAuthRejectedError(deviceId), "auth_rejected");
         return;
       }
       if (
@@ -262,6 +272,7 @@ export function connectDevice(
       ) {
         settle(
           new Error(`device connection closed (${closeDetail(code, reason)})`),
+          code === DEVICE_REPLACED_CLOSE_CODE ? "replaced" : "rejected",
         );
         return;
       }

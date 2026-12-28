@@ -1,23 +1,25 @@
-import type {
-  DeviceInfo,
-  JsonObject,
-  ToolCallResult,
-  ToolDefinition,
+import {
+  type DeviceInfo,
+  type JsonObject,
+  type ToolCallResult,
+  type ToolDefinition,
 } from "@device-mcp/core";
+import type { ActivityOutcome, GatewayActivity } from "../activity/events";
+import type { DeviceCallReply } from "../deviceChannel";
 import { listActiveDevices } from "../devices";
 import { readGatewayConfig, type Env } from "../env";
 
 interface ChannelStub {
   snapshot(): Promise<{ info: DeviceInfo; notice: string | null } | null>;
   clearNotice(token: string): Promise<void>;
-  callTool(
+  callToolOutcome(
     input: {
       id: string;
       name: string;
       arguments: JsonObject;
     },
     timeoutMs?: number,
-  ): Promise<ToolCallResult>;
+  ): Promise<DeviceCallReply>;
   cancelCall(id: string): Promise<void>;
 }
 
@@ -26,10 +28,18 @@ interface ChannelNamespace {
 }
 
 export class DeviceUnavailableError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly kind?: "offline" | "not_found" | "aborted" | "disconnected" | "timed_out",
+  ) {
     super(message);
     this.name = "DeviceUnavailableError";
   }
+}
+
+export interface DeviceCallContext {
+  readonly executionId?: string;
+  readonly oauthAppId?: string;
 }
 
 export interface Device {
@@ -42,6 +52,7 @@ export interface Device {
     name: string,
     args: JsonObject,
     signal: AbortSignal,
+    context?: DeviceCallContext,
   ): Promise<ToolCallResult>;
 }
 
@@ -58,6 +69,7 @@ export interface UserDevices {
 
 export interface LoadUserDevicesOptions {
   callTimeoutMs?: number;
+  activity?: GatewayActivity;
 }
 
 export function resolveDevice(
@@ -77,6 +89,23 @@ export function resolveDevice(
       ? "Device name is ambiguous. Use the id from devices()."
       : "Device not found. Call devices() and use a device id.",
   );
+}
+
+function resultText(result: ToolCallResult): string {
+  return result.content
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("\n");
+}
+
+function callOutcome(error: unknown): ActivityOutcome {
+  if (error instanceof DeviceUnavailableError) {
+    if (error.kind === "disconnected" || error.kind === "timed_out") {
+      return error.kind;
+    }
+    return error.kind === "aborted" ? "cancelled" : "unavailable";
+  }
+  return "failed";
 }
 
 export async function loadUserDevices(
@@ -105,41 +134,112 @@ export async function loadUserDevices(
         platform,
         online,
         tools,
-        async call(toolName, args, signal) {
-          if (!info) {
-            throw new DeviceUnavailableError(`Device ${name} is offline.`);
-          }
-          if (!tools.some((tool) => tool.name === toolName)) {
-            throw new DeviceUnavailableError(
-              `Device ${name} does not provide ${toolName}.`,
-            );
-          }
-          if (signal.aborted) {
-            throw new DeviceUnavailableError("Tool call aborted.");
-          }
+        async call(toolName, args, signal, context) {
           const callId = crypto.randomUUID();
-          let onAbort: (() => void) | undefined;
-          const aborted = new Promise<never>((_, reject) => {
-            onAbort = () => {
-              void stub.cancelCall(callId).catch(() => {});
-              reject(new DeviceUnavailableError("Tool call aborted."));
-            };
-            signal.addEventListener("abort", onAbort, { once: true });
+          const startedAt = Date.now();
+          const operation: "device" | "discovery" =
+            toolName === "mcp_instructions" ? "discovery" : "device";
+          const activity = options.activity;
+          const capture = activity?.capture;
+          const event = {
+            ownerId: userId,
+            callId,
+            ...(context?.executionId !== undefined
+              ? { executionId: context.executionId }
+              : {}),
+            ...(context?.oauthAppId !== undefined
+              ? { oauthAppId: context.oauthAppId }
+              : {}),
+            deviceId: id,
+            deviceName: name,
+            platform,
+            toolName,
+            operation,
+          };
+          activity?.publish({
+            type: "call.started",
+            at: startedAt,
+            ...event,
+            ...(capture?.arguments ? { arguments: args } : {}),
           });
+          const finish = (
+            outcome: ActivityOutcome,
+            output?: unknown,
+            detail?: unknown,
+          ) => {
+            const endedAt = Date.now();
+            activity?.publish({
+              type: "call.ended",
+              at: endedAt,
+              ...event,
+              ...(output !== undefined ? { output } : {}),
+              ...(detail !== undefined ? { detail } : {}),
+              outcome,
+              durationMs: endedAt - startedAt,
+            });
+          };
           try {
-            return await Promise.race([
-              stub.callTool(
-                {
-                  id: callId,
-                  name: toolName,
-                  arguments: args,
-                },
-                callTimeoutMs,
-              ),
-              aborted,
-            ]);
-          } finally {
-            if (onAbort) signal.removeEventListener("abort", onAbort);
+            if (!info) {
+              throw new DeviceUnavailableError(
+                `Device ${name} is offline.`,
+                "offline",
+              );
+            }
+            if (!tools.some((tool) => tool.name === toolName)) {
+              throw new DeviceUnavailableError(
+                `Device ${name} does not provide ${toolName}.`,
+                "not_found",
+              );
+            }
+            if (signal.aborted) {
+              throw new DeviceUnavailableError("Tool call aborted.", "aborted");
+            }
+            let onAbort: (() => void) | undefined;
+            const aborted = new Promise<never>((_, reject) => {
+              onAbort = () => {
+                void stub.cancelCall(callId).catch(() => {});
+                reject(
+                  new DeviceUnavailableError("Tool call aborted.", "aborted"),
+                );
+              };
+              signal.addEventListener("abort", onAbort, { once: true });
+            });
+            try {
+              const reply = await Promise.race([
+                stub.callToolOutcome(
+                  {
+                    id: callId,
+                    name: toolName,
+                    arguments: args,
+                  },
+                  callTimeoutMs,
+                ),
+                aborted,
+              ]);
+              if ("outcome" in reply) {
+                throw new DeviceUnavailableError(reply.message, reply.outcome);
+              }
+              const { result } = reply;
+              finish(
+                result.isError ? "tool_error" : "succeeded",
+                capture?.output ? result : undefined,
+                result.isError && capture?.errors
+                  ? resultText(result)
+                  : undefined,
+              );
+              return result;
+            } finally {
+              if (onAbort) signal.removeEventListener("abort", onAbort);
+            }
+          } catch (error) {
+            finish(
+              callOutcome(error),
+              undefined,
+              error instanceof Error && capture?.errors
+                ? error.message
+                : undefined,
+            );
+            throw error;
           }
         },
       };

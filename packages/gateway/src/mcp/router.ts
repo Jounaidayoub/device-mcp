@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { createGatewayActivity } from "../activity/observe";
 import { createAuth, publicGatewayUrl } from "../auth";
 import {
   GatewayConfigError,
@@ -30,10 +31,24 @@ mcpRouter.all("/mcp", async (c) => {
     createAuth(c.env, origin),
     async (request, claims) => {
       const { userId, authInfo } = identify(request, claims, resource);
+      const oauthAppId = typeof claims.azp === "string" ? claims.azp : undefined;
+      const activity = createGatewayActivity(c.env, (task) =>
+        c.executionCtx.waitUntil(task),
+      );
       const devices = await loadUserDevices(c.env, userId, {
         callTimeoutMs: config.deviceCallTimeoutMs,
+        activity,
       });
-      return serveMcp(buildTools(devices, config), request, authInfo);
+      return serveMcp(
+        buildTools(devices, {
+          ...config,
+          ownerId: userId,
+          oauthAppId,
+          activity,
+        }),
+        request,
+        authInfo,
+      );
     },
     { resource, issuer: `${base}/api/auth` },
   );

@@ -4,6 +4,8 @@ import type {
   ToolCallResult,
   ToolDefinition,
 } from "@device-mcp/core";
+import type { HostActivity } from "./activity/events.js";
+import { emitHostActivity } from "./activity/observe.js";
 import { startMcpServer } from "./mcpServer.js";
 import { watchConfig } from "./watchConfig.js";
 import type { ConfigWatcher } from "./watchConfig.js";
@@ -33,6 +35,7 @@ export interface McpExecutor {
 
 export interface StartMcpOptions {
   onError?(serverName: string, error: unknown): void;
+  activity?: HostActivity;
 }
 
 export interface McpCatalog {
@@ -53,6 +56,7 @@ export interface StartMcpCatalogOptions {
   signal?: AbortSignal;
   onError?(serverName: string, error: unknown): void;
   onConfigError?(error: unknown): void;
+  activity?: HostActivity;
 }
 
 interface CatalogEntry {
@@ -139,7 +143,7 @@ export async function startMcpServers(
   const started = await Promise.all(
     entries.map(async ([name, config]) => {
       try {
-        return await startMcpServer(name, config);
+        return await startMcpServer(name, config, { activity: options.activity });
       } catch (error) {
         options.onError?.(name, error);
         return null;
@@ -180,9 +184,8 @@ export async function startMcpCatalog(
     void closeExecutor(entry.executor);
   };
 
-  const reconcile = async (): Promise<void> => {
+  const reconcile = async (servers: McpServers): Promise<void> => {
     if (closing || options.signal?.aborted) return;
-    const servers = validateServers(await options.readConfig());
     const desired = Object.entries(servers)
       .filter(([, config]) => config.enabled !== false)
       .sort(([a], [b]) => compareNames(a, b));
@@ -207,6 +210,7 @@ export async function startMcpCatalog(
       };
       try {
         const executor = await startMcpServer(name, config, {
+          activity: options.activity,
           ...(options.drainTimeoutMs !== undefined
             ? { drainTimeoutMs: options.drainTimeoutMs }
             : {}),
@@ -247,10 +251,30 @@ export async function startMcpCatalog(
   };
 
   const doReload = async (): Promise<void> => {
+    if (closing || options.signal?.aborted) return;
+    let servers: McpServers;
     try {
-      await reconcile();
+      servers = validateServers(await options.readConfig());
     } catch (error) {
+      emitHostActivity(options.activity, {
+        type: "host.config_reload_failed",
+        outcome: "invalid_config",
+      });
       options.onConfigError?.(error);
+      return;
+    }
+    try {
+      await reconcile(servers);
+    } catch (error) {
+      emitHostActivity(options.activity, {
+        type: "host.config_reload_failed",
+        outcome: "reload_failed",
+      });
+      options.onConfigError?.(error);
+      return;
+    }
+    if (!closing && !options.signal?.aborted) {
+      emitHostActivity(options.activity, { type: "host.config_reloaded" });
     }
   };
 

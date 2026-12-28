@@ -2,7 +2,7 @@ import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { RpcError, type AuthorizationDetails, type ConnectOptions, type DaemonHandlers, type DaemonLog, type DaemonStatus } from "@device-mcp/client";
 import { DeviceAuthRejectedError } from "@device-mcp/core";
-import { connectDevice, createDeviceHost, startMcpCatalog, type DeviceConnectionHandle, type DeviceHost, type McpCatalog } from "@device-mcp/host";
+import { connectDevice, createDeviceHost, createFileHistory, createHostActivity, startMcpCatalog, type DeviceConnectionHandle, type DeviceHost, type McpCatalog } from "@device-mcp/host";
 import { assertVerificationUrl, DEFAULT_CLIENT_ID, pollForSessionToken, requestDeviceCode, signOut } from "./auth.js";
 import {
   defaultGatewayUrl, deviceRuntimeConfigFromEnv, isRegisteredCredential, mcpConfigPath, normalizeGatewayUrl,
@@ -96,8 +96,8 @@ export class DaemonService {
     return run;
   }
 
-  private emit(event: string): void {
-    const log: DaemonLog = { sequence: this.nextSequence++, timestamp: new Date().toISOString(), event };
+  private emit(event: string, at = Date.now()): void {
+    const log: DaemonLog = { sequence: this.nextSequence++, timestamp: new Date(at).toISOString(), event };
     this.logs.push(log);
     if (this.logs.length > MAX_LOGS) this.logs.splice(0, this.logs.length - MAX_LOGS);
     try {
@@ -270,24 +270,37 @@ export class DaemonService {
 
   private async initConnection(conn: Connection, credential: RegisteredCredential): Promise<void> {
     try {
+      const historyPath = process.env.DEVICE_MCP_ACTIVITY_HISTORY_PATH?.trim();
+      const level = process.env.DEVICE_MCP_ACTIVITY_LOG_LEVEL?.trim().toLowerCase();
+      const enabled = (value: string | undefined) => /^(?:true|1)$/i.test(value?.trim() ?? "");
+      const activity = createHostActivity({
+        level: level === "off" || level === "error" || level === "debug" ? level : "info",
+        history: historyPath ? createFileHistory(historyPath) : undefined,
+        secrets: [credential.deviceToken],
+        capture: {
+          arguments: enabled(process.env.DEVICE_MCP_ACTIVITY_CAPTURE_ARGUMENTS),
+          output: enabled(process.env.DEVICE_MCP_ACTIVITY_CAPTURE_OUTPUT),
+          errors: enabled(process.env.DEVICE_MCP_ACTIVITY_CAPTURE_ERRORS),
+        },
+        diagnostic: ({ type, at, outcome }) => this.emit(outcome ? `${type}: ${outcome}` : type, at),
+      });
       const catalog = await startMcpCatalog({
         readConfig: readMcpServers, configPath: mcpConfigPath(), stderr: "ignore",
         signal: conn.controller.signal,
-        onError: () => { if (!this.stopping) this.emit("mcp-server-error"); },
-        onConfigError: () => { if (!this.stopping) this.emit("mcp-config-error"); },
+        activity,
       });
       conn.catalog = catalog;
       if (this.stale(conn)) return void (await this.releaseResources(conn));
       const host = createDeviceHost({
         id: credential.deviceId, name: credential.deviceName ?? hostname(), cwd: this.runtime.cwd,
-        mcpCatalog: catalog, maxInlineOutputBytes: this.runtime.maxInlineOutputBytes,
+        mcpCatalog: catalog, maxInlineOutputBytes: this.runtime.maxInlineOutputBytes, activity,
         ...(this.runtime.spillDir !== undefined ? { spillDir: this.runtime.spillDir } : {}),
       });
       conn.host = host;
       if (this.stale(conn)) return void (await this.releaseResources(conn));
       conn.handle = connectDevice({
         gatewayUrl: credential.gatewayUrl, deviceId: credential.deviceId,
-        token: credential.deviceToken, host,
+        token: credential.deviceToken, host, activity,
         onFatal: (error) => this.handleFatal(conn, error),
         onOpen: () => this.handleOpen(conn),
         onDisconnected: () => this.handleDisconnected(conn),

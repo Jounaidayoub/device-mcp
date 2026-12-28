@@ -9,9 +9,12 @@ import type {
   ToolCallResult,
   ToolDefinition,
 } from "@device-mcp/core";
+import type { HostActivity } from "./activity/events.js";
+import { emitHostActivity } from "./activity/observe.js";
 import type { McpExecutor, McpServerConfig } from "./mcp.js";
 
 export interface StartMcpServerOptions {
+  activity?: HostActivity;
   drainTimeoutMs?: number;
   listChangedDebounceMs?: number;
   stderr?: "ignore" | "inherit";
@@ -95,8 +98,14 @@ export async function startMcpServer(
   config: McpServerConfig,
   options: StartMcpServerOptions = {},
 ): Promise<McpExecutor> {
+  const activity = options.activity;
   const [command, ...args] = config.command;
   if (!command) {
+    emitHostActivity(activity, {
+      type: "mcp.failed",
+      serverName: name,
+      outcome: "start_failed",
+    });
     throw new Error("command is empty");
   }
   let tools: ToolDefinition[] = [];
@@ -118,6 +127,11 @@ export async function startMcpServer(
             onChanged(error: Error | null, updated: Tool[] | null): void {
               if (closed) return;
               if (error) {
+                emitHostActivity(activity, {
+                  type: "mcp.failed",
+                  serverName: name,
+                  outcome: "refresh_failed",
+                });
                 options.onError?.(error);
                 return;
               }
@@ -136,10 +150,25 @@ export async function startMcpServer(
     listChanged ? { listChanged } : undefined,
   );
   client.onerror = (error) => {
-    if (!closed) options.onError?.(error);
+    if (closed) return;
+    if (ready) {
+      emitHostActivity(activity, {
+        type: "mcp.failed",
+        serverName: name,
+        outcome: "transport_error",
+      });
+    }
+    options.onError?.(error);
   };
   client.onclose = () => {
     if (closed) return;
+    if (ready) {
+      emitHostActivity(activity, {
+        type: "mcp.failed",
+        serverName: name,
+        outcome: "closed",
+      });
+    }
     const error = new Error(`mcp server ${name} closed`);
     if (options.onDead) options.onDead(error);
     else options.onError?.(error);
@@ -164,6 +193,7 @@ export async function startMcpServer(
     tools = mapped.tools;
     originals = mapped.originals;
     ready = true;
+    emitHostActivity(activity, { type: "mcp.started", serverName: name, toolCount: tools.length });
     const notifyDrained = (): void => {
       if (activeCalls !== 0) return;
       for (const wake of drainWaiters) wake();
@@ -234,12 +264,18 @@ export async function startMcpServer(
           await waitForDrain();
           await client.close().catch(() => {});
           await transport.close().catch(() => {});
+          emitHostActivity(activity, { type: "mcp.stopped", serverName: name });
         })();
         return closingPromise;
       },
     };
   } catch (error) {
     closed = true;
+    emitHostActivity(activity, {
+      type: "mcp.failed",
+      serverName: name,
+      outcome: "start_failed",
+    });
     await client.close().catch(() => {});
     await transport.close().catch(() => {});
     throw error;

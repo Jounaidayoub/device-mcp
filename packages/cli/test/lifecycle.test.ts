@@ -761,11 +761,32 @@ describe("CLI lifecycle with a local Worker", () => {
         false,
       );
       assert.equal(logResult.output.includes(owner.token), false);
+      assert.match(logResult.output, /gateway\.connected/);
       assert.equal(readCredentialRaw(state), credentialBefore);
       const devices = await listDevices(owner);
       assert.equal(devices.length, 1);
       assert.equal(devices[0]?.id, connected.deviceId);
       assert.equal(devices[0]?.online, true);
+      const deadline = Date.now() + 5_000;
+      let eventTypes: string[] = [];
+      while (Date.now() < deadline) {
+        const history = await requestJson(
+          baseUrl,
+          "/activity",
+          { method: "GET", headers: { Authorization: `Bearer ${owner.token}` } },
+          owner.cookieHeader,
+        );
+        assert.equal(history.status, 200);
+        const { events } = history.body as {
+          events: Array<{ type: string; deviceId?: string }>;
+        };
+        assert.equal(JSON.stringify(events).includes(String(parsedCredential.deviceToken)), false);
+        eventTypes = events.filter((event) => event.deviceId === connected.deviceId).map((event) => event.type);
+        if (eventTypes.includes("device.registered") && eventTypes.includes("device.connected")) break;
+        await sleep(50);
+      }
+      assert.ok(eventTypes.includes("device.registered"));
+      assert.ok(eventTypes.includes("device.connected"));
     } finally {
       await cleanupState(state);
     }
