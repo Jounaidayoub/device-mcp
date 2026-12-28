@@ -1,4 +1,4 @@
-import { Badge } from "@/components/ui/badge"
+import { devicePlatformLabel } from "@/components/device-platform"
 import {
   Card,
   CardContent,
@@ -56,7 +56,8 @@ const eventTitles: Partial<
   "oauth.refresh_revoked": "Application refresh token revoked",
 }
 
-const links = "underline underline-offset-4 hover:text-foreground"
+const links =
+  "font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-foreground"
 const dateFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "medium",
@@ -92,15 +93,6 @@ export function ActivityEntryCard({
     : isRun
       ? "Code Mode run"
       : ((eventType && eventTitles[eventType]) ?? "Activity event")
-  const label = isCall
-    ? entry.operation === "discovery"
-      ? "Discovery call"
-      : "Tool call"
-    : isRun
-      ? "Run"
-      : kind === "device"
-        ? "Device event"
-        : "OAuth event"
   const outcomeDetail =
     outcome === "tool_error" && isRun
       ? "Code Mode returned an error for this run."
@@ -119,31 +111,41 @@ export function ActivityEntryCard({
             <h2 className="wrap-anywhere">{title}</h2>
           </CardTitle>
           {outcome && (
-            <Badge
-              variant={outcome === "succeeded" ? "success" : "destructive"}
+            <span
+              className={
+                outcome === "succeeded"
+                  ? "text-xs font-medium text-success"
+                  : "text-xs font-medium text-destructive"
+              }
             >
               {outcomes[outcome].label}
-            </Badge>
+            </span>
           )}
           {!outcome && (isCall || isRun) && (
-            <Badge variant="secondary">No completion recorded</Badge>
+            <span className="text-xs text-muted-foreground">
+              No completion recorded
+            </span>
           )}
         </div>
-        <CardDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs">
-          <span>{label} ·</span>
-          {dateTime(entry.startedAt ?? entry.at)}
+        <CardDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          {isCall && entry.operation === "discovery" && <span>Discovery</span>}
+          <span>{dateTime(entry.startedAt ?? entry.at)}</span>
           {entry.durationMs !== undefined && (
-            <span>· {formatDuration(entry.durationMs)}</span>
+            <span aria-label={`Duration ${formatDuration(entry.durationMs)}`}>
+              · {formatDuration(entry.durationMs)}
+            </span>
           )}
-          <span>
-            · {deviceResult ? "Device result" : "Gateway observation"}
+          <span className="text-muted-foreground">
+            {deviceResult
+              ? "Device returned an outcome"
+              : "Gateway observation"}
           </span>
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-1.5 text-sm text-muted-foreground">
         {deviceId && (
           <p className="wrap-anywhere">
-            Device:{" "}
+            Device{" "}
             <a
               href={`/dashboard?${new URLSearchParams({ view: "activity", deviceId })}`}
               aria-label={`Filter activity for ${entry.deviceName ?? deviceId}`}
@@ -151,19 +153,14 @@ export function ActivityEntryCard({
             >
               {entry.deviceName ?? deviceId}
             </a>
-            {entry.platform && <> · {entry.platform}</>}
-          </p>
-        )}
-        {oauthAppId && (
-          <p className="wrap-anywhere">
-            OAuth application ID: <code className="text-xs">{oauthAppId}</code>
+            {entry.platform && <> · {devicePlatformLabel(entry.platform)}</>}
           </p>
         )}
         {isCall && (
           <p className="wrap-anywhere">
             {runHref ? (
               <a href={runHref} className={links}>
-                View parent run and related calls
+                Open parent run
               </a>
             ) : (
               "Standalone call"
@@ -173,20 +170,20 @@ export function ActivityEntryCard({
         {isRun && runHref && (
           <p>
             <a href={runHref} className={links}>
-              View run and calls
+              Open run
             </a>
-            {relatedCallCount !== undefined && (
+            {!!relatedCallCount && (
               <>
                 {" "}
-                · {relatedCallCount} recorded{" "}
-                {relatedCallCount === 1 ? "call" : "calls"} loaded
+                · {relatedCallCount} {relatedCallCount === 1 ? "call" : "calls"}{" "}
+                loaded
               </>
             )}
             {!!failedCallCount && <> · {failedCallCount} unsuccessful</>}
           </p>
         )}
         {entry.endedAt !== undefined && entry.startedAt === undefined && (
-          <p>Start record not loaded or unavailable.</p>
+          <p>Start time unavailable in loaded history.</p>
         )}
         {outcomeDetail && <p>{outcomeDetail}</p>}
         {entry.timeoutLimitMs !== undefined && (
@@ -194,6 +191,14 @@ export function ActivityEntryCard({
         )}
         {entry.toolCount !== undefined && (
           <p>{entry.toolCount} tools reported</p>
+        )}
+        {oauthAppId && (
+          <details>
+            <summary className="w-fit cursor-pointer py-1 text-xs">
+              Client ID
+            </summary>
+            <code className="text-xs wrap-anywhere">{oauthAppId}</code>
+          </details>
         )}
       </CardContent>
     </Card>

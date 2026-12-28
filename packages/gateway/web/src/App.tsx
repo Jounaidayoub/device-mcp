@@ -43,17 +43,20 @@ function DashboardNavigation({ current }: { current: string }) {
   return (
     <nav
       aria-label="Main navigation"
-      className="order-3 flex w-full flex-wrap items-center gap-1 font-mono sm:order-none sm:ml-4 sm:w-auto"
+      className="order-3 grid w-full grid-cols-4 gap-1 font-mono sm:order-none sm:flex sm:w-auto md:ml-4"
     >
       {dashboardLinks.map(({ name, href }) => (
         <a
           key={href}
           href={href}
           aria-current={name === current ? "page" : undefined}
-          className={buttonVariants({
-            variant: name === current ? "secondary" : "ghost",
-            size: "lg",
-          })}
+          className={cn(
+            buttonVariants({
+              variant: name === current ? "secondary" : "ghost",
+              size: "lg",
+            }),
+            "px-1 sm:px-3"
+          )}
         >
           {name}
         </a>
@@ -151,11 +154,16 @@ export default function App() {
     <>
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-10 focus:rounded-md focus:bg-popover focus:px-3 focus:py-2"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-40 focus:rounded-md focus:bg-popover focus:px-3 focus:py-2"
       >
         Skip to content
       </a>
-      <header className="border-b border-border bg-background">
+      <header
+        className={cn(
+          "border-b border-border bg-background",
+          isDashboard && "workspace-header sticky top-0 z-30"
+        )}
+      >
         <div className="mx-auto flex min-h-16 w-full max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
           <a
             href="/"
@@ -192,6 +200,7 @@ export default function App() {
           {content}
         </Suspense>
       </main>
+      <div aria-hidden="true" className="workspace-endcap sm:hidden" />
     </>
   )
 }

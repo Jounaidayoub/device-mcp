@@ -69,13 +69,16 @@ export function signInForCurrentPage(callbackURL?: string) {
   window.location.assign(signIn)
 }
 
-export async function requireSession(signal?: AbortSignal): Promise<boolean> {
+export async function requireSession(
+  signal?: AbortSignal,
+  callbackURL?: string
+): Promise<boolean> {
   const session = await request("/api/auth/get-session", sessionResponse, {
     signal,
   })
   if (signal?.aborted) return false
   if (session) return true
 
-  signInForCurrentPage()
+  signInForCurrentPage(callbackURL)
   return false
 }

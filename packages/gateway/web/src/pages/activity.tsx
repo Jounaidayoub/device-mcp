@@ -83,6 +83,7 @@ export function ActivityPage() {
             signInForCurrentPage()
             return
           }
+          setEnabled(null)
           setError({ message: errorMessage(cause), older: false })
         })
         .finally(() => {
@@ -194,9 +195,25 @@ export function ActivityPage() {
     <section className="flex flex-col gap-6">
       <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex flex-col gap-2">
-          <h1 className="workspace-title">Activity</h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="workspace-title">Activity</h1>
+            <span
+              className={
+                enabled
+                  ? "text-sm text-success"
+                  : "text-sm text-muted-foreground"
+              }
+              aria-live="polite"
+            >
+              {enabled === null
+                ? loading
+                  ? "Checking recording…"
+                  : "Recording status unavailable"
+                : `Recording ${enabled ? "on" : "off"}`}
+            </span>
+          </div>
           <p className="text-sm text-muted-foreground">
-            Gateway-observed calls, runs, device changes, and OAuth activity.
+            Call summaries, runs, and account events.
           </p>
         </div>
         <Button
@@ -235,8 +252,7 @@ export function ActivityPage() {
       {enabled === false ? (
         <Alert>
           <AlertDescription>
-            Activity history is currently disabled. Existing events remain
-            available, but new events may not be recorded.
+            You can still browse previously recorded events.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -277,8 +293,7 @@ export function ActivityPage() {
         <CardHeader>
           <CardTitle>History</CardTitle>
           <CardDescription>
-            Newest first. Filters apply to loaded pages. Refresh returns to the
-            newest page.
+            Newest first. Filters search loaded events.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">

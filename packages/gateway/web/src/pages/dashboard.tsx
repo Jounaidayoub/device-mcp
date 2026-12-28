@@ -1,6 +1,11 @@
-import { MonitorIcon, PlusIcon, RefreshCwIcon } from "lucide-react"
+import { MonitorIcon, RefreshCwIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
+import {
+  DeviceConnectionStatus,
+  DevicePlatformIcon,
+  devicePlatformLabel,
+} from "@/components/device-platform"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -13,8 +18,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -37,6 +41,7 @@ import {
   signInForCurrentPage,
 } from "@/lib/api"
 import { deviceList, emptyResponse, type Device } from "@/lib/schemas"
+import { PairDialog } from "@/pages/pair"
 
 export function DashboardPage() {
   const [devices, setDevices] = useState<Device[] | null>(null)
@@ -128,7 +133,7 @@ export function DashboardPage() {
         <div className="flex flex-col gap-2">
           <h1 className="workspace-title">Devices</h1>
           <p className="text-sm text-muted-foreground">
-            Check connection status, pair a device, or revoke its access.
+            Manage devices connected to your account.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -147,10 +152,7 @@ export function DashboardPage() {
             )}
             {refreshing ? "Refreshing…" : "Refresh"}
           </Button>
-          <a href="/device" className={buttonVariants({ size: "lg" })}>
-            <PlusIcon data-icon="inline-start" aria-hidden="true" />
-            Pair a device
-          </a>
+          <PairDialog onPaired={() => void refresh()} />
         </div>
       </div>
 
@@ -176,7 +178,11 @@ export function DashboardPage() {
           <CardTitle>
             <h2>Paired devices</h2>
           </CardTitle>
-          <CardDescription>Status reflects the last refresh.</CardDescription>
+          <CardDescription>
+            {devices
+              ? `${devices.filter((device) => device.online).length} online · ${devices.length} paired`
+              : "Connection status at last refresh."}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -199,8 +205,8 @@ export function DashboardPage() {
                 </EmptyMedia>
                 <EmptyTitle>No paired devices</EmptyTitle>
                 <EmptyDescription>
-                  Run <code>device-mcp connect</code> on the device you want to
-                  connect, then enter the code it shows.
+                  Choose <strong>Pair a device</strong> to connect your first
+                  device.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -209,31 +215,26 @@ export function DashboardPage() {
               {devices.map((device) => (
                 <li
                   key={device.id}
-                  className="flex flex-col gap-4 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3 first:pt-0 last:pb-0"
                 >
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <h3 className="font-medium wrap-anywhere">
-                      <a
-                        className="underline decoration-muted-foreground/60 underline-offset-4 hover:text-primary hover:decoration-current"
-                        href={`/dashboard?${new URLSearchParams({ device: device.id })}`}
-                      >
-                        {device.name}
-                      </a>
-                    </h3>
-                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
-                      <span>{device.platform}</span>
-                      <span>
-                        · Added{" "}
-                        <time dateTime={device.createdAt}>
-                          {new Date(device.createdAt).toLocaleString()}
-                        </time>
-                      </span>
-                    </p>
+                  <div className="flex min-w-28 flex-1 items-center gap-3">
+                    <DevicePlatformIcon platform={device.platform} />
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <h3 className="font-medium wrap-anywhere">
+                        <a
+                          className="underline decoration-muted-foreground/60 underline-offset-4 hover:text-primary hover:decoration-current"
+                          href={`/dashboard?${new URLSearchParams({ device: device.id })}`}
+                        >
+                          {device.name}
+                        </a>
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        {devicePlatformLabel(device.platform)}
+                      </p>
+                    </div>
                   </div>
                   <div className="flex items-center justify-between gap-3 sm:justify-end">
-                    <Badge variant={device.online ? "success" : "outline"}>
-                      {device.online ? "Online" : "Offline"}
-                    </Badge>
+                    <DeviceConnectionStatus online={device.online} />
                     <AlertDialog
                       open={selectedDevice?.id === device.id}
                       onOpenChange={(open, details) => {
@@ -246,7 +247,7 @@ export function DashboardPage() {
                       }}
                     >
                       <AlertDialogTrigger
-                        render={<Button variant="outline" />}
+                        render={<Button variant="ghost" />}
                         aria-label={`Revoke ${device.name}`}
                         disabled={refreshing || revoking}
                       >

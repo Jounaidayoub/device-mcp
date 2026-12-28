@@ -1,9 +1,8 @@
-import { ArrowLeftIcon, RefreshCwIcon } from "lucide-react"
+import { ArrowLeftIcon, ArrowRightIcon, RefreshCwIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -12,6 +11,11 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
+import {
+  DeviceConnectionStatus,
+  DevicePlatformIcon,
+  devicePlatformLabel,
+} from "@/components/device-platform"
 import {
   ApiError,
   errorMessage,
@@ -158,23 +162,22 @@ export function DeviceDetailPage({ id }: DeviceDetailPageProps) {
         <Card>
           <CardHeader>
             <CardTitle>Device information</CardTitle>
-            <CardDescription>
-              Connection details for this paired device.
-            </CardDescription>
+            <CardDescription>Details for this paired device.</CardDescription>
           </CardHeader>
           <CardContent>
             <dl className="grid gap-6 sm:grid-cols-2">
               <div className="flex flex-col gap-2">
                 <dt className="text-sm text-muted-foreground">Status</dt>
                 <dd>
-                  <Badge variant={device.online ? "success" : "outline"}>
-                    {device.online ? "Online" : "Offline"}
-                  </Badge>
+                  <DeviceConnectionStatus online={device.online} />
                 </dd>
               </div>
               <div className="flex flex-col gap-2">
                 <dt className="text-sm text-muted-foreground">Platform</dt>
-                <dd className="font-medium wrap-anywhere">{device.platform}</dd>
+                <dd className="flex items-center gap-2 font-medium wrap-anywhere">
+                  <DevicePlatformIcon platform={device.platform} />
+                  {devicePlatformLabel(device.platform)}
+                </dd>
               </div>
               <div className="flex flex-col gap-2">
                 <dt className="text-sm text-muted-foreground">Added</dt>
@@ -188,9 +191,10 @@ export function DeviceDetailPage({ id }: DeviceDetailPageProps) {
             <div className="mt-6 border-t pt-6">
               <a
                 href={`/dashboard?${activityQuery.toString()}`}
-                className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+                className={buttonVariants({ size: "lg" })}
               >
                 View activity
+                <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
               </a>
             </div>
           </CardContent>

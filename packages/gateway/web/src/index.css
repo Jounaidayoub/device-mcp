@@ -110,6 +110,10 @@
     @apply font-sans;
   }
 
+  html:has(.workspace-header) {
+    @apply scroll-pt-32 md:scroll-pt-20;
+  }
+
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 3px;
@@ -177,6 +181,10 @@
     mask-image: linear-gradient(#000 2%, #0007 44%, transparent);
   }
 
+  .workspace-header + .workspace-frame::after {
+    inset-block-start: 0;
+  }
+
   .workspace-title {
     @apply font-display text-3xl leading-tight font-normal sm:text-4xl;
   }
@@ -210,6 +218,51 @@
   [data-slot="badge"] {
     @apply font-mono tabular-nums;
   }
+
+  @media (width < 40rem) {
+    .workspace-frame {
+      border-inline: 0;
+    }
+
+    .workspace-frame::before,
+    .workspace-frame::after,
+    [data-slot="card"][data-frame="inset"]::before {
+      display: none;
+    }
+
+    .workspace-endcap {
+      position: relative;
+      flex: none;
+      height: 3rem;
+      margin-inline: 1rem;
+      border-block-start: 1px solid var(--rail-line);
+    }
+
+    .workspace-endcap::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) center
+          top / 24px 100%,
+        repeating-linear-gradient(
+          135deg,
+          var(--grid-line) 0 1px,
+          transparent 1px 7px
+        );
+      mask-image: linear-gradient(to bottom, #000a, transparent);
+    }
+
+    .workspace-endcap::after {
+      content: "";
+      position: absolute;
+      inset: -5px -4px auto;
+      height: 8px;
+      background:
+        var(--rail-mark) left center / 8px 8px no-repeat,
+        var(--rail-mark) right center / 8px 8px no-repeat;
+    }
+  }
 }
 
 @media (min-width: 69rem) {
@@ -221,6 +274,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   [data-slot="spinner"],
+  [data-slot="dialog-content"],
+  [data-slot="dialog-overlay"],
   [data-slot="alert-dialog-content"],
   [data-slot="alert-dialog-overlay"] {
     animation: none;
