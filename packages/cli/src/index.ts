@@ -1,128 +1,295 @@
 #!/usr/bin/env node
-import { hostname } from "node:os";
-import { DeviceAuthRejectedError } from "@device-mcp/core";
-import { createDeviceHost, connectDevice, startMcpCatalog } from "@device-mcp/host";
-import { pollForSessionToken, requestDeviceCode, signOut } from "./auth.js";
-import { clearDeviceCredential, credentialPath, deviceRuntimeConfigFromEnv, mcpConfigPath, readCredential, readMcpServers, resolveGatewayUrl, saveCredential } from "./config.js";
-import { registerDevice, revokeSelf } from "./register.js";
+import { execFile } from "node:child_process";
+import { parseArgs, promisify } from "node:util";
+import { DaemonAlreadyRunningError, DaemonUnavailableError, requestDaemon, type DaemonLog, type DaemonStatus } from "@device-mcp/client";
+import manifest from "../package.json" with { type: "json" };
+import {
+  daemonChildResume,
+  daemonLaunchCommand,
+  daemonStatusOrNull,
+  ensureDaemon,
+  isDaemonChild,
+  openBrowser,
+  sanitizeErrorMessage,
+  sendDaemonSignal,
+  setCliEntryUrl,
+  stopDaemonAndWait,
+  withStoppedDaemonSupport,
+} from "./launch.js";
 
-const DEFAULT_CLIENT_ID = "device-mcp-cli";
-const SHUTDOWN_TIMEOUT_MS = 10_000;
-const usage = `Usage: device-mcp <command> [--gateway-url <url>] [--name <name>]
+setCliEntryUrl(import.meta.url);
+
+const usage = `Usage: device-mcp <command> [options]
+       device-mcp --version
 Commands:
-  run     device-code auth, register, connect host
-  status  show credential path and device id
-  revoke  revoke this device and clear the local credential
-  logout  alias for revoke`;
+  connect [--gateway-url <url>] [--name <name>]  authorize and connect this device
+  start                                          start the background daemon
+  stop                                           stop the background daemon
+  restart                                        restart the background daemon
+  status                                         show daemon status
+  logs [--after <sequence>]                      show daemon logs
+  disconnect                                     disconnect this device from the gateway
+  logout                                         revoke this device and log out
+  daemon                                         run the daemon in the foreground
+Options:
+  --gateway-url <url>  gateway URL (default: GATEWAY_URL or configured default)
+  --name <name>        device name
+  -h, --help           show help
+  --version            show version`;
 
-async function deviceCodeAuth(gatewayUrl: string, clientId: string): Promise<string> {
-  const code = await requestDeviceCode({ gatewayUrl, clientId });
-  console.log(`open ${code.verificationUriComplete}`);
-  console.log(`enter user code ${code.userCode}`);
-  return pollForSessionToken({ gatewayUrl, deviceCode: code.deviceCode, clientId, intervalSeconds: code.interval, expiresInSeconds: code.expiresIn });
+interface CommandValues {
+  help?: boolean;
+  "gateway-url"?: string;
+  name?: string;
+  after?: string;
 }
 
-async function run(gatewayUrl: string, name?: string): Promise<void> {
-  const runtime = deviceRuntimeConfigFromEnv();
-  let cred = await readCredential();
-  if (!cred?.deviceToken || cred.gatewayUrl !== gatewayUrl) {
-    const sessionToken = await deviceCodeAuth(gatewayUrl, DEFAULT_CLIENT_ID);
-    try {
-      const registered = await registerDevice({ gatewayUrl, sessionToken, name: name ?? hostname(), platform: process.platform });
-      await saveCredential({ gatewayUrl, deviceId: registered.id, deviceToken: registered.token, deviceName: registered.name, platform: registered.platform });
-      console.log(`device ${registered.id} registered`);
-    } finally {
-      await signOut({ gatewayUrl, sessionToken });
-    }
-    cred = await readCredential();
-  }
-  const deviceId = cred?.deviceId;
-  const deviceToken = cred?.deviceToken;
-  const deviceName = cred?.deviceName ?? hostname();
-  if (!deviceId || !deviceToken) throw new Error("no device credential");
-  const catalog = await startMcpCatalog({
-    readConfig: readMcpServers,
-    configPath: mcpConfigPath(),
-    onError: (name, error) => console.error(`mcp server ${name} skipped: ${error instanceof Error ? error.message : String(error)}`),
-    onConfigError: (error) => console.error(`mcp config error: ${error instanceof Error ? error.message : String(error)}`),
-  });
-  for (const executor of catalog.executors()) console.log(`mcp ${executor.name}: ${executor.tools.length} tools`);
-  const host = createDeviceHost({
-    id: deviceId,
-    name: deviceName,
-    cwd: runtime.cwd,
-    mcpCatalog: catalog,
-    maxInlineOutputBytes: runtime.maxInlineOutputBytes,
-    ...(runtime.spillDir !== undefined ? { spillDir: runtime.spillDir } : {}),
-  });
-  const stopped = Promise.withResolvers<Error | undefined>();
-  const interrupt = () => stopped.resolve(undefined);
-  const reloadOnHup = () => {
-    void catalog.reload().catch((error) => {
-      console.error(`mcp reload failed: ${error instanceof Error ? error.message : String(error)}`);
-    });
+function parseCommand(args: string[], allow: Array<"gateway-url" | "name" | "after"> = []): CommandValues | null {
+  const options: Record<string, { type: "string" | "boolean"; short?: string }> = { help: { type: "boolean", short: "h" } };
+  for (const key of allow) options[key] = { type: "string" };
+  const values = parseArgs({ args, options, strict: true, allowPositionals: false }).values as unknown as CommandValues;
+  if (!values.help) return values;
+  console.log(usage);
+  return null;
+}
+
+function connectInput(values: CommandValues): { gatewayUrl?: string; name?: string } {
+  const raw = values["gateway-url"]?.trim() || process.env.GATEWAY_URL?.trim();
+  return { ...(raw ? { gatewayUrl: raw.replace(/\/+$/, "") } : {}), ...(values.name !== undefined ? { name: values.name } : {}) };
+}
+
+function authorize(details: { verificationUrl: string; userCode: string }): void {
+  console.log(`open ${details.verificationUrl}`);
+  console.log(`enter user code ${details.userCode}`);
+  openBrowser(details.verificationUrl);
+}
+
+function printConnected(status: DaemonStatus, suffix = ""): void {
+  const id = status.deviceId ?? "unknown";
+  if (status.connected) console.log(`connected as ${id}${suffix}`);
+  else if (status.registered) console.log(`registered device ${id}`);
+  else console.log("device not connected");
+}
+
+function signals(): { signal: AbortSignal; interrupted: Promise<void>; dispose: () => void } {
+  const controller = new AbortController();
+  const interrupted = Promise.withResolvers<void>();
+  const onSignal = () => {
+    controller.abort();
+    interrupted.resolve();
   };
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", interrupt);
-  process.on("SIGHUP", reloadOnHup);
-  let handle: ReturnType<typeof connectDevice> | undefined;
-  let error: Error | undefined;
-  try {
-    handle = connectDevice({
-      gatewayUrl,
-      deviceId,
-      token: deviceToken,
-      host,
-      onFatal: stopped.resolve,
-      onOpen: () => console.log(`connected as ${deviceId}, ctrl-c to exit`),
-      pingIntervalMs: runtime.pingIntervalMs,
-      pongTimeoutMs: runtime.pongTimeoutMs,
-    });
-    error = await stopped.promise;
-  } finally {
-    process.off("SIGHUP", reloadOnHup);
-    const deadline = setTimeout(() => {
-      console.error("host shutdown timed out");
-      process.exit(1);
-    }, SHUTDOWN_TIMEOUT_MS);
-    deadline.unref();
-    handle?.close();
-    await host.close?.();
-  }
-  if (!error) return;
-  if (error instanceof DeviceAuthRejectedError) {
-    await clearDeviceCredential();
-    console.error("device was revoked; the next run will re-register");
-    process.exit(1);
-  }
-  console.error(`error: ${error.message}`);
-  process.exit(1);
+  process.on("SIGINT", onSignal).on("SIGTERM", onSignal);
+  return { signal: controller.signal, interrupted: interrupted.promise, dispose: () => process.off("SIGINT", onSignal).off("SIGTERM", onSignal) };
 }
 
-async function revoke(): Promise<void> {
-  const cred = await readCredential();
-  const confirmed = cred?.deviceToken
-    ? await revokeSelf({ gatewayUrl: cred.gatewayUrl, deviceToken: cred.deviceToken })
-    : true;
-  await clearDeviceCredential();
-  if (!confirmed) console.error("server revoke was not confirmed");
-  console.log(`cleared ${credentialPath()}`);
+async function foregroundDaemon(options: { resume: boolean; onEvent?: (event: DaemonLog) => void }) {
+  const { runDaemon } = await import("@device-mcp/daemon");
+  const controller = new AbortController();
+  const ready = Promise.withResolvers<void>();
+  ready.promise.catch(() => {});
+  const done = runDaemon({ ...options, signal: controller.signal, onReady: () => ready.resolve() });
+  done.then(
+    () => ready.reject(new Error("daemon stopped before it was ready")),
+    ready.reject,
+  );
+  const stop = () => {
+    controller.abort();
+    return done.catch(() => {});
+  };
+  return { ready: ready.promise, done, stop };
 }
+
+function settle(promise: Promise<void>): Promise<"done" | { error: unknown }> {
+  return promise.then(() => "done" as const, (error: unknown) => ({ error }));
+}
+
+async function detachedDaemon(): Promise<void> {
+  const { runDaemon } = await import("@device-mcp/daemon");
+  let ready = false;
+  try {
+    await runDaemon({ resume: daemonChildResume(true), onReady: () => { ready = true; sendDaemonSignal({ type: "ready" }); } });
+    if (!ready) throw new Error("daemon stopped before it was ready");
+  } catch (error) {
+    if (!ready) {
+      if (error instanceof DaemonAlreadyRunningError) sendDaemonSignal({ type: "already-running" });
+      else sendDaemonSignal({ type: "error", message: sanitizeErrorMessage(error) });
+    }
+    process.exitCode = 1;
+  }
+}
+
+const execFileAsync = promisify(execFile);
+async function stoppedStatusViaChild(): Promise<DaemonStatus> {
+  const { command, args } = daemonLaunchCommand();
+  let result: { stdout: string };
+  try {
+    result = await execFileAsync(command, [...args, "daemon", "--stopped-status"], {
+      encoding: "utf8",
+      timeout: process.platform === "win32" ? 30000 : 5000,
+      maxBuffer: 65536,
+      windowsHide: true,
+    });
+  } catch (error) {
+    const stderr = typeof error === "object" && error !== null && "stderr" in error ? String((error as { stderr?: unknown }).stderr ?? "").trim() : "";
+    throw new Error(`stopped status failed: ${sanitizeErrorMessage(stderr || error)}`);
+  }
+  let value: unknown;
+  try { value = JSON.parse(String(result.stdout)); }
+  catch { throw new Error("stopped status returned invalid JSON"); }
+  const s = (value && typeof value === "object" && !Array.isArray(value) ? value : null) as Record<string, unknown> | null;
+  const valid = s &&
+    Object.keys(s).length === 6 &&
+    typeof s.running === "boolean" &&
+    typeof s.registered === "boolean" &&
+    typeof s.connected === "boolean" &&
+    [s.gatewayUrl, s.deviceId, s.name].every((field) => field === null || typeof field === "string");
+  if (!valid) throw new Error("stopped status returned invalid data");
+  return s as unknown as DaemonStatus;
+}
+
+async function connectCommand(args: string[]): Promise<void> {
+  const values = parseCommand(args, ["gateway-url", "name"]);
+  if (!values) return;
+  const connect = async () => {
+    await ensureDaemon(false);
+    return requestDaemon("connect", connectInput(values), { onAuthorization: authorize });
+  };
+  const result = await connect().catch((error: unknown) => {
+    if (error instanceof DaemonUnavailableError) return connect();
+    throw error;
+  });
+  printConnected(result.status);
+}
+
+async function runCommand(args: string[]): Promise<void> {
+  const values = parseCommand(args, ["gateway-url", "name"]);
+  if (!values) return;
+  const params = connectInput(values);
+  const control = signals();
+  const failure: { message: string | null } = { message: null };
+  const failed = Promise.withResolvers<void>();
+  const daemon = await foregroundDaemon({
+    resume: false,
+    onEvent: (event) => {
+      if (event.event === "revoked") failure.message ??= "device was revoked";
+      else if (event.event === "connection-failed") failure.message ??= "device connection failed";
+      else return;
+      failed.resolve();
+    },
+  });
+  try {
+    const startup = await Promise.race([settle(daemon.ready), control.interrupted.then(() => "signal" as const)]);
+    if (startup === "signal") return await daemon.stop();
+    if (typeof startup === "object") throw startup.error;
+    let result: { status: DaemonStatus; firstSetup: boolean };
+    try {
+      result = await requestDaemon("connect", params, { signal: control.signal, onAuthorization: authorize });
+    } catch (error) {
+      await daemon.stop();
+      if (!control.signal.aborted) throw failure.message ? new Error(failure.message) : error;
+      return;
+    }
+    if (failure.message) {
+      await daemon.stop();
+      throw new Error(failure.message);
+    }
+    printConnected(result.status, ", ctrl-c to exit");
+    const outcome = await Promise.race([
+      settle(daemon.done),
+      control.interrupted.then(() => "signal" as const),
+      failed.promise.then(() => "failure" as const),
+    ]);
+    if (outcome === "signal") return await daemon.stop();
+    await daemon.stop();
+    if (outcome === "failure") throw new Error(failure.message ?? "device connection failed");
+    if (typeof outcome === "object") throw outcome.error;
+  } finally {
+    control.dispose();
+  }
+}
+
+async function daemonCommand(args: string[]): Promise<void> {
+  if (args.length === 1 && args[0] === "--stopped-status") {
+    const { readStoppedStatus } = await import("@device-mcp/daemon");
+    return void process.stdout.write(`${JSON.stringify(await readStoppedStatus())}\n`);
+  }
+  if (!parseCommand(args)) return;
+  if (isDaemonChild()) return detachedDaemon();
+  const control = signals();
+  const daemon = await foregroundDaemon({ resume: true, onEvent: (event) => console.log(`[${event.sequence}] ${event.timestamp} ${event.event}`) });
+  try {
+    const outcome = await Promise.race([settle(daemon.done), control.interrupted.then(() => "signal" as const)]);
+    if (outcome === "signal") await daemon.stop();
+    else if (typeof outcome === "object") throw outcome.error;
+  } finally {
+    control.dispose();
+  }
+}
+
+function logoutCommand(args: string[]): Promise<void> {
+  if (!parseCommand(args)) return Promise.resolve();
+  return withStoppedDaemonSupport(() => requestDaemon("logout", undefined)).then((result) => {
+    if (!result.revokeConfirmed) console.error("server revoke was not confirmed");
+    console.log("logged out; device credentials cleared");
+  });
+}
+
+const commands: Record<string, (args: string[]) => Promise<void>> = {
+  connect: connectCommand,
+  run: runCommand,
+  daemon: daemonCommand,
+  logout: logoutCommand,
+  revoke: logoutCommand,
+  async start(args) {
+    if (parseCommand(args)) console.log((await ensureDaemon(true)).started ? "daemon started" : "daemon already running");
+  },
+  async stop(args) {
+    if (parseCommand(args)) console.log((await stopDaemonAndWait()) === "stopped" ? "daemon stopped" : "daemon is not running");
+  },
+  async restart(args) {
+    if (!parseCommand(args)) return;
+    const previous = await stopDaemonAndWait();
+    await ensureDaemon(true);
+    console.log(previous === "stopped" ? "daemon restarted" : "daemon started");
+  },
+  async status(args) {
+    if (parseCommand(args)) console.log(JSON.stringify((await daemonStatusOrNull()) ?? (await stoppedStatusViaChild())));
+  },
+  async logs(args) {
+    const values = parseCommand(args, ["after"]);
+    if (!values) return;
+    const params: { after?: number } = {};
+    if (values.after !== undefined) {
+      if (!/^\d+$/.test(values.after) || !Number.isSafeInteger(Number(values.after))) throw new Error("--after must be a non-negative integer");
+      params.after = Number(values.after);
+    }
+    for (const event of await requestDaemon("logs", params)) console.log(`[${event.sequence}] ${event.timestamp} ${event.event}`);
+  },
+  async disconnect(args) {
+    if (!parseCommand(args)) return;
+    await withStoppedDaemonSupport(() => requestDaemon("disconnect", undefined));
+    console.log("disconnected");
+  },
+};
 
 async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-  const command = args[0] ?? "";
-  const get = (f: string) => { const i = args.indexOf(f); return i >= 0 ? args[i+1] : undefined; };
-  if (!command || command === "--help" || command === "-h") { console.log(usage); return; }
-  if (command === "run") { await run(resolveGatewayUrl(get("--gateway-url")), get("--name")); return; }
-  if (command === "status") {
-    const cred = await readCredential();
-    console.log(JSON.stringify({ path: credentialPath(), deviceId: cred?.deviceId ?? null, name: cred?.deviceName ?? null, gatewayUrl: cred?.gatewayUrl ?? null }));
-    return;
+  if (isDaemonChild()) {
+    process.stdout.on("error", () => {});
+    process.stderr.on("error", () => {});
   }
-  if (command === "revoke" || command === "logout") { await revoke(); return; }
-  console.error(usage);
-  process.exit(1);
+  const [command = "", ...args] = process.argv.slice(2);
+  if (!command || command === "--help" || command === "-h" || command === "help") return console.log(usage);
+  if (command === "--version") return console.log(manifest.version);
+  const run = Object.hasOwn(commands, command) ? commands[command] : undefined;
+  if (!run) {
+    console.error(usage);
+    process.exit(1);
+  }
+  await run(args);
 }
 
-main().catch((e: unknown) => { console.error(`error: ${e instanceof Error ? e.message : String(e)}`); process.exit(1); });
+main().catch((error: unknown) => {
+  if (isDaemonChild()) sendDaemonSignal({ type: "error", message: sanitizeErrorMessage(error) });
+  else console.error(`error: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+});

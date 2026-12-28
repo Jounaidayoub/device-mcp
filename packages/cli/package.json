@@ -22,7 +22,7 @@
     }
   },
   "dependencies": {
-    "@device-mcp/core": "workspace:*",
-    "@device-mcp/host": "workspace:*"
+    "@device-mcp/client": "workspace:*",
+    "@device-mcp/daemon": "workspace:*"
   }
 }

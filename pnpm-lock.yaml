@@ -175,12 +175,12 @@ importers:
 
   packages/cli:
     dependencies:
-      '@device-mcp/core':
+      '@device-mcp/client':
         specifier: workspace:*
-        version: link:../core
-      '@device-mcp/host':
+        version: link:../client
+      '@device-mcp/daemon':
         specifier: workspace:*
-        version: link:../host
+        version: link:../daemon
 
   packages/client: {}
 
