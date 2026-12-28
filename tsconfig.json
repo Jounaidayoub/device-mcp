@@ -5,6 +5,7 @@
   },
   "include": [
     "packages/core/src/**/*.ts",
+    "packages/client/src/**/*.ts",
     "packages/codemode/src/**/*.ts",
     "packages/host/src/**/*.ts",
     "packages/cli/src/**/*.ts"
