@@ -244,6 +244,18 @@ function runCliCommand(
   return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }
 
+it("prints the CLI package version without starting a host", () => {
+  const manifest = JSON.parse(
+    fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  ) as { version: string };
+  const result = spawnSync(process.execPath, [cliDist, "--version"], {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), manifest.version);
+});
+
 describe("CLI lifecycle with a local Worker", () => {
   let worker: ChildProcess | null = null;
   let workerLogPath = "";

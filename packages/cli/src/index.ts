@@ -2,12 +2,14 @@
 import { hostname } from "node:os";
 import { DeviceAuthRejectedError } from "@device-mcp/core";
 import { createDeviceHost, connectDevice, startMcpCatalog } from "@device-mcp/host";
+import manifest from "../package.json" with { type: "json" };
 import { pollForSessionToken, requestDeviceCode, signOut } from "./auth.js";
 import { clearDeviceCredential, credentialPath, deviceRuntimeConfigFromEnv, mcpConfigPath, readCredential, readMcpServers, resolveGatewayUrl, saveCredential } from "./config.js";
 import { registerDevice, revokeSelf } from "./register.js";
 
 const DEFAULT_CLIENT_ID = "device-mcp-cli";
 const usage = `Usage: device-mcp <command> [--gateway-url <url>] [--name <name>]
+       device-mcp --version
 Commands:
   run     device-code auth, register, connect host
   status  show credential path and device id
@@ -128,6 +130,7 @@ async function main(): Promise<void> {
   const command = args[0] ?? "";
   const get = (f: string) => { const i = args.indexOf(f); return i >= 0 ? args[i+1] : undefined; };
   if (!command || command === "--help" || command === "-h") { console.log(usage); return; }
+  if (command === "--version") { console.log(manifest.version); return; }
   if (command === "run") { await run(resolveGatewayUrl(get("--gateway-url")), get("--name")); return; }
   if (command === "status") {
     const cred = await readCredential();
