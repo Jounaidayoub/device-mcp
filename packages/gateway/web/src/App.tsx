@@ -1,5 +1,5 @@
 import { CircleAlertIcon, NetworkIcon } from "lucide-react"
-import { useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -7,13 +7,17 @@ import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, request } from "@/lib/api"
 import { successResponse } from "@/lib/schemas"
 import { cn } from "@/lib/utils"
-import { ActivityPage } from "@/pages/activity"
 import { AuthPage } from "@/pages/auth"
+import { ClientsPage } from "@/pages/clients"
 import { ConsentPage } from "@/pages/consent"
 import { DashboardPage } from "@/pages/dashboard"
 import { DeviceDetailPage } from "@/pages/device-detail"
 import { PairPage } from "@/pages/pair"
 import { SetupPage } from "@/pages/setup"
+
+const ActivityPage = lazy(async () => ({
+  default: (await import("@/pages/activity")).ActivityPage,
+}))
 
 const pages = new Map(
   Object.entries({
@@ -31,6 +35,7 @@ const pages = new Map(
 const dashboardLinks = [
   { name: "Devices", href: "/dashboard" },
   { name: "Activity", href: "/dashboard?view=activity" },
+  { name: "Apps", href: "/dashboard?view=clients" },
   { name: "Setup", href: "/dashboard?view=setup" },
 ]
 
@@ -106,7 +111,13 @@ export default function App() {
   const device = query.get("device")
   const view = query.get("view")
   const current =
-    view === "activity" ? "Activity" : view === "setup" ? "Setup" : "Devices"
+    view === "activity"
+      ? "Activity"
+      : view === "clients"
+        ? "Apps"
+        : view === "setup"
+          ? "Setup"
+          : "Devices"
   const page = pages.get(path)
   const Page = page?.Page
 
@@ -131,6 +142,7 @@ export default function App() {
   )
   if (isDashboard) {
     if (current === "Activity") content = <ActivityPage />
+    else if (current === "Apps") content = <ClientsPage />
     else if (current === "Setup") content = <SetupPage />
     else if (device) content = <DeviceDetailPage id={device} />
   }
@@ -162,7 +174,15 @@ export default function App() {
           isDashboard ? "max-w-5xl py-8 sm:py-12" : "max-w-lg py-10 sm:py-16"
         )}
       >
-        {content}
+        <Suspense
+          fallback={
+            <p role="status" className="text-sm text-muted-foreground">
+              Loading page…
+            </p>
+          }
+        >
+          {content}
+        </Suspense>
       </main>
     </>
   )

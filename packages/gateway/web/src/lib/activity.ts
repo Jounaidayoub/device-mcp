@@ -1,89 +1,37 @@
 import { z } from "zod"
 
-export const activityOutcome = z.enum([
-  "succeeded",
-  "tool_error",
-  "failed",
-  "timed_out",
-  "cancelled",
-  "disconnected",
-  "unavailable",
-])
+import {
+  activityOutcomeSchema,
+  callEnded,
+  callStarted,
+  executionEnded,
+  executionStarted,
+  lifecycleEvent,
+  oauthEvent,
+} from "../../../src/activity/event-metadata"
 
-const event = z.object({
-  id: z.string().min(1),
-  at: z.int().min(0).max(8_640_000_000_000_000),
-  oauthAppId: z.string().min(1).optional(),
-})
+export { activityOutcomeSchema as activityOutcome }
+export type ActivityOutcome = z.infer<typeof activityOutcomeSchema>
 
-const run = event.extend({ executionId: z.string().min(1) })
-const call = event.extend({
-  callId: z.string().min(1),
-  executionId: z.string().min(1).optional(),
-  deviceId: z.string().min(1),
-  deviceName: z.string(),
-  platform: z.string(),
-  toolName: z.string(),
-  operation: z.enum(["device", "discovery"]),
-})
 const timeoutPattern = /\btool call timed out after (\d{1,9})ms\b/i
-const completed = {
-  durationMs: z.int().min(0),
-  outcome: activityOutcome,
-}
-const lifecycle = event.extend({
-  type: z.enum([
-    "device.registered",
-    "device.revoked",
-    "device.connected",
-    "device.disconnected",
-    "device.catalog_changed",
-  ]),
-  deviceId: z.string().min(1),
-  deviceName: z.string().optional(),
-  platform: z.string().optional(),
-  toolCount: z.int().min(0).optional(),
-})
-const oauth = event.extend({
-  type: z.enum([
-    "oauth.consent_stored",
-    "oauth.consent_updated",
-    "oauth.consent_removed",
-    "oauth.client_registered",
-    "oauth.refresh_revoked",
-  ]),
-  oauthAppId: z.string().min(1),
-})
+const timeoutLimit = z
+  .string()
+  .regex(timeoutPattern)
+  .transform((text) => Number(timeoutPattern.exec(text)?.[1]))
 
-const activityEvent = z.discriminatedUnion("type", [
-  run.extend({ type: z.literal("execution.started") }),
-  run.extend({ type: z.literal("execution.ended"), ...completed }),
-  call.extend({ type: z.literal("call.started") }),
-  call.extend({
-    type: z.literal("call.ended"),
-    ...completed,
-    detail: z
-      .string()
-      .regex(timeoutPattern)
-      .transform((text) => Number(timeoutPattern.exec(text)?.[1]))
-      .optional()
-      .catch(undefined),
-  }),
-  lifecycle,
-  oauth,
+const displayData = z.discriminatedUnion("type", [
+  executionStarted,
+  executionEnded,
+  callStarted,
+  callEnded.extend({ detail: timeoutLimit.optional().catch(undefined) }),
+  lifecycleEvent,
+  oauthEvent,
 ])
+type ActivityData = z.infer<typeof displayData>
+type WireEvent = ActivityData & { id: string }
+type Call = z.infer<typeof callStarted>
 
-export const activityResponse = z.object({
-  enabled: z.boolean(),
-  events: z.array(activityEvent),
-  nextCursor: z.string().min(1).nullable(),
-})
-
-export type ActivityOutcome = z.infer<typeof activityOutcome>
-type ActivityEvent = z.infer<typeof activityEvent>
-export type ActivityResponse = z.infer<typeof activityResponse>
-
-export type ActivityEntry = z.infer<typeof event> & {
+export type ActivityEntry = Pick<WireEvent, "id" | "at"> & {
   kind: "call" | "run" | "device" | "oauth"
   startedAt?: number
   endedAt?: number
@@ -93,15 +41,16 @@ export type ActivityEntry = z.infer<typeof event> & {
   deviceName?: string
   toolName?: string
   executionId?: string
+  oauthAppId?: string
   timeoutLimitMs?: number
-  operation?: z.infer<typeof call>["operation"]
-  eventType?: z.infer<typeof lifecycle>["type"] | z.infer<typeof oauth>["type"]
+  operation?: Call["operation"]
+  eventType?: ActivityData["type"]
   platform?: string
   toolCount?: number
 }
 
-function projectEvent(event: ActivityEvent): ActivityEntry {
-  const common = { id: event.id, at: event.at, oauthAppId: event.oauthAppId }
+function projectEvent(event: WireEvent): ActivityEntry {
+  const common = { id: event.id, at: event.at }
   switch (event.type) {
     case "execution.started":
     case "execution.ended":
@@ -110,6 +59,7 @@ function projectEvent(event: ActivityEvent): ActivityEntry {
         kind: "run",
         id: event.executionId,
         executionId: event.executionId,
+        oauthAppId: event.oauthAppId,
         ...(event.type === "execution.started"
           ? { startedAt: event.at }
           : {
@@ -125,6 +75,7 @@ function projectEvent(event: ActivityEvent): ActivityEntry {
         kind: "call",
         id: event.callId,
         executionId: event.executionId,
+        oauthAppId: event.oauthAppId,
         deviceId: event.deviceId,
         deviceName: event.deviceName,
         toolName: event.toolName,
@@ -155,14 +106,37 @@ function projectEvent(event: ActivityEvent): ActivityEntry {
         toolCount: event.toolCount,
       }
     default:
-      return { ...common, kind: "oauth", eventType: event.type }
+      return {
+        ...common,
+        kind: "oauth",
+        eventType: event.type,
+        oauthAppId: event.oauthAppId,
+      }
   }
 }
 
-export function activityEntries(events: ActivityEvent[]): ActivityEntry[] {
+const historyEvent = z
+  .intersection(displayData, z.object({ id: z.string().min(1) }))
+  .refine(
+    (event) =>
+      event.at <= 8_640_000_000_000_000 &&
+      (!("durationMs" in event) || event.durationMs >= 0)
+  )
+  .transform((event) => ({ id: event.id, entry: projectEvent(event) }))
+
+export const activityResponse = z.object({
+  enabled: z.boolean(),
+  events: z.array(historyEvent),
+  nextCursor: z.string().min(1).nullable(),
+})
+
+export type ActivityResponse = z.infer<typeof activityResponse>
+
+export function activityEntries(
+  events: ActivityResponse["events"]
+): ActivityEntry[] {
   const grouped = new Map<string, ActivityEntry>()
-  for (const event of events) {
-    const entry = projectEvent(event)
+  for (const { entry } of events) {
     const key = `${entry.kind}:${entry.id}`
     const earlier = grouped.get(key)
     if (!earlier) {
