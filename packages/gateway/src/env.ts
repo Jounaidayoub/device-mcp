@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
   DEFAULT_MAX_TOOL_CALLS,
@@ -10,6 +11,15 @@ export const DEFAULT_TOKEN_BUDGET = 2_000;
 export const DEFAULT_DEVICE_CALL_TIMEOUT_MS = 120_000;
 export const DEFAULT_SOCKET_STALE_THRESHOLD_MS = 75_000;
 export const DEFAULT_ONLINE_PROBE_TIMEOUT_MS = 1_500;
+const blankText = z.literal("").transform(() => undefined);
+const positiveIntTextSchema = z.string().trim().pipe(z.union([
+  blankText,
+  z.string().regex(/^\d+$/).transform(Number).pipe(z.int().positive()),
+])).optional();
+const booleanTextSchema = z.string().trim().pipe(z.union([
+  blankText,
+  z.stringbool({ truthy: ["true", "1"], falsy: ["false", "0"] }),
+])).optional();
 
 export interface Env {
   DB: D1Database;
@@ -55,31 +65,24 @@ export interface GatewayConfig {
 
 export function parsePositiveIntEnv(
   name: string,
-  value: string | undefined,
+  value: unknown,
   fallback: number,
 ): number {
-  const trimmed = value?.trim();
-  if (!trimmed) return fallback;
-  if (!/^\d+$/.test(trimmed)) {
+  const parsed = positiveIntTextSchema.safeParse(value);
+  if (!parsed.success) {
     throw new GatewayConfigError(`${name} must be a positive integer`);
   }
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-    throw new GatewayConfigError(`${name} must be a positive integer`);
-  }
-  return parsed;
+  return parsed.data ?? fallback;
 }
 
 export function parseBooleanEnv(
   name: string,
-  value: string | undefined,
+  value: unknown,
   fallback: boolean,
 ): boolean {
-  const normalized = value?.trim().toLowerCase();
-  if (!normalized) return fallback;
-  if (normalized === "true" || normalized === "1") return true;
-  if (normalized === "false" || normalized === "0") return false;
-  throw new GatewayConfigError(`${name} must be a boolean`);
+  const parsed = booleanTextSchema.safeParse(value);
+  if (!parsed.success) throw new GatewayConfigError(`${name} must be a boolean`);
+  return parsed.data ?? fallback;
 }
 
 export function readGatewayConfig(env: Env): GatewayConfig {

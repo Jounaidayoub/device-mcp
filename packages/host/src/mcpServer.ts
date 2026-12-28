@@ -3,9 +3,13 @@ import type { ChildProcess } from "node:child_process";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
 import type { Tool } from "@modelcontextprotocol/client";
-import { contentSchema, jsonObjectSchema, toolCallResultSchema } from "@device-mcp/core";
+import { contentSchema, jsonObjectSchema, toolCallResultSchema, toolDefinitionSchema } from "@device-mcp/core";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import type { ToolCallContent, ToolCallResult, ToolDefinition } from "@device-mcp/core";
+import type {
+  ToolCallContent,
+  ToolCallResult,
+  ToolDefinition,
+} from "@device-mcp/core";
 import type { HostActivity } from "./activity/events.js";
 import { emitHostActivity } from "./activity/observe.js";
 import type { McpExecutor, McpServerConfig } from "./mcp.js";
@@ -72,15 +76,18 @@ function mapTools(
   const originals = new Map<string, string>();
   const tools: ToolDefinition[] = [];
   for (const tool of list) {
-    const schema = jsonObjectSchema.safeParse(tool.inputSchema);
-    if (!schema.success) continue;
     const prefixed = `${serverName}_${tool.name}`;
-    originals.set(prefixed, tool.name);
-    tools.push({
+    const parsed = toolDefinitionSchema.safeParse({
       name: prefixed,
       description: tool.description ?? "",
-      inputSchema: schema.data,
+      inputSchema: tool.inputSchema,
     });
+    if (!parsed.success) continue;
+    if (originals.has(prefixed)) {
+      throw new Error(`duplicate MCP tool name "${tool.name}"`);
+    }
+    originals.set(prefixed, tool.name);
+    tools.push(parsed.data);
   }
   return { tools, originals };
 }
@@ -128,7 +135,15 @@ export async function startMcpServer(
                 return;
               }
               if (!ready || !updated) return;
-              const mapped = mapTools(name, updated);
+              let mapped: ReturnType<typeof mapTools>;
+              try {
+                mapped = mapTools(name, updated);
+              } catch (error) {
+                options.onError?.(
+                  error instanceof Error ? error : new Error(String(error)),
+                );
+                return;
+              }
               if (isDeepStrictEqual(tools, mapped.tools)) return;
               tools = mapped.tools;
               originals = mapped.originals;

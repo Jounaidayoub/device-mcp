@@ -2,8 +2,35 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import stripJsonComments from "strip-json-comments";
+import { z } from "zod";
 
 const usage = `Usage: node scripts/selfhost-config.mjs --name <worker-name> --d1-name <database-name> --d1-id <database-id> --public-url <https-origin>`;
+const optionSchema = z.object({
+  name: z.string().regex(
+    /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/,
+    "--name must be 1-63 alphanumeric or hyphen characters, starting and ending with an alphanumeric character",
+  ),
+  "d1-name": z.string().regex(
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/,
+    "--d1-name must be 1-64 alphanumeric, underscore, or hyphen characters, starting with an alphanumeric character",
+  ),
+  "d1-id": z.guid("--d1-id must be a UUID"),
+  "public-url": z.string()
+    .refine((value) => URL.canParse(value), { error: "--public-url must be a valid HTTPS origin", abort: true })
+    .refine((value) => {
+      const url = new URL(value);
+      return url.protocol === "https:" && url.origin === value;
+    }, "--public-url must be an HTTPS origin with no path, query, fragment, credentials, or trailing slash"),
+});
+const databaseIdError = "Base wrangler.jsonc must define a D1 database_id";
+const databaseSchema = z.looseObject({
+  database_id: z.string(databaseIdError).min(1, databaseIdError),
+}, "Base wrangler.jsonc has an invalid d1_databases binding");
+const baseConfigSchema = z.looseObject({
+  d1_databases: z.tuple([databaseSchema], "Base wrangler.jsonc must define exactly one d1_databases binding"),
+  vars: z.looseObject({}).optional().catch(undefined),
+}, "Base wrangler.jsonc must be a JSON object");
 
 function fail(message) {
   throw new Error(message);
@@ -31,45 +58,32 @@ function parseOptions() {
     console.log(usage);
     process.exit(0);
   }
-  const { name, "d1-name": d1Name, "d1-id": d1Id, "public-url": publicUrl } = parsed.values;
-  const missing = [["--name", name], ["--d1-name", d1Name], ["--d1-id", d1Id], ["--public-url", publicUrl]]
-    .filter(([, value]) => !value)
-    .map(([flag]) => flag);
+  const missing = Object.keys(optionSchema.shape)
+    .filter((key) => !parsed.values[key])
+    .map((key) => `--${key}`);
   if (missing.length > 0) fail(`Missing required option(s): ${missing.join(", ")}\n${usage}`);
-  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(name)) {
-    fail("--name must be 1-63 alphanumeric or hyphen characters, starting and ending with an alphanumeric character");
-  }
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(d1Name)) {
-    fail("--d1-name must be 1-64 alphanumeric, underscore, or hyphen characters, starting with an alphanumeric character");
-  }
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(d1Id)) {
-    fail("--d1-id must be a UUID");
-  }
-  let url;
-  try {
-    url = new URL(publicUrl);
-  } catch {
-    fail("--public-url must be a valid HTTPS origin");
-  }
-  if (url.protocol !== "https:" || url.origin !== publicUrl) {
-    fail("--public-url must be an HTTPS origin with no path, query, fragment, credentials, or trailing slash");
-  }
+  const { name, "d1-name": d1Name, "d1-id": d1Id, "public-url": publicUrl } = validate(optionSchema, parsed.values);
   return { name, d1Name, d1Id, publicUrl };
+}
+
+function validate(schema, input) {
+  const result = schema.safeParse(input);
+  if (!result.success) fail(result.error.issues[0].message);
+  return result.data;
 }
 
 try {
   const options = parseOptions();
   const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const base = JSON.parse(readFileSync(join(packageDir, "wrangler.jsonc"), "utf8"));
-  if (!base || typeof base !== "object" || Array.isArray(base)) fail("Base wrangler.jsonc must be a JSON object");
-  if (!Array.isArray(base.d1_databases) || base.d1_databases.length !== 1) {
-    fail("Base wrangler.jsonc must define exactly one d1_databases binding");
+  const source = readFileSync(join(packageDir, "wrangler.jsonc"), "utf8");
+  let raw;
+  try {
+    raw = JSON.parse(stripJsonComments(source, { trailingCommas: true }));
+  } catch {
+    fail("Base wrangler.jsonc contains invalid JSONC");
   }
+  const base = validate(baseConfigSchema, raw);
   const database = base.d1_databases[0];
-  if (!database || typeof database !== "object" || Array.isArray(database)) fail("Base wrangler.jsonc has an invalid d1_databases binding");
-  if (typeof database.database_id !== "string" || database.database_id.length === 0) {
-    fail("Base wrangler.jsonc must define a D1 database_id");
-  }
   if (options.d1Id.toLowerCase() === database.database_id.toLowerCase()) {
     fail("--d1-id must not match the base config database_id");
   }
@@ -79,7 +93,7 @@ try {
     ...baseConfig,
     name: options.name,
     vars: {
-      ...(base.vars && typeof base.vars === "object" && !Array.isArray(base.vars) ? base.vars : {}),
+      ...base.vars,
       PUBLIC_GATEWAY_URL: options.publicUrl,
     },
     d1_databases: [{ ...cleanDatabase, database_name: options.d1Name, database_id: options.d1Id }],

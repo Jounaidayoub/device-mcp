@@ -8,6 +8,7 @@ import {
   ToolExecutionError,
   deviceInfoSchema,
   parseProtocolMessage,
+  parseToolCallInput,
 } from "@device-mcp/core";
 import type {
   DeviceInfo,
@@ -24,11 +25,12 @@ import {
   type Env,
 } from "./env";
 
-const socketTimeSchema = z.object({ acceptedAt: z.number() });
-const attachmentSchema = socketTimeSchema.extend({
-  deviceId: z.string(),
-  connectionId: z.string(),
+const attachmentSchema = z.object({
+  deviceId: z.string().min(1),
+  connectionId: z.uuid(),
+  acceptedAt: z.number().nonnegative().optional(),
 });
+
 type Attachment = z.infer<typeof attachmentSchema>;
 
 interface Pending {
@@ -95,8 +97,9 @@ export function selectActiveSocket<T extends SocketLike>(
   let newestAcceptedAt = -1;
   for (const ws of sockets) {
     if (ws.readyState !== WebSocket.OPEN) continue;
-    const attachment = socketTimeSchema.safeParse(ws.deserializeAttachment()).data;
-    const acceptedAt = attachment?.acceptedAt ?? 0;
+    const attachment = attachmentSchema.safeParse(ws.deserializeAttachment());
+    if (!attachment.success) continue;
+    const acceptedAt = attachment.data.acceptedAt ?? 0;
     const lastSeen = getAutoResponseTimestamp(ws)?.getTime() ?? acceptedAt;
     if (now - lastSeen > staleThresholdMs) continue;
     if (acceptedAt >= newestAcceptedAt) {
@@ -162,7 +165,13 @@ export class DeviceChannel extends DurableObject<Env> {
   }
 
   private async storedDeviceInfo(): Promise<DeviceInfo | undefined> {
-    return deviceInfoSchema.safeParse(await this.ctx.storage.get(DEVICE_INFO_KEY)).data;
+    return this.parseStoredDeviceInfo(await this.ctx.storage.get(DEVICE_INFO_KEY));
+  }
+
+  private parseStoredDeviceInfo(value: unknown): DeviceInfo | undefined {
+    if (value === undefined) return undefined;
+    const parsed = deviceInfoSchema.safeParse(value);
+    return parsed.success && parsed.data.id === this.deviceId() ? parsed.data : undefined;
   }
 
   private async markDisconnected(): Promise<void> {
@@ -268,8 +277,12 @@ export class DeviceChannel extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
-    const attachment = attachmentSchema.safeParse(ws.deserializeAttachment()).data ?? null;
-    const expected = attachment?.deviceId ?? this.deviceId();
+    const attachment = attachmentSchema.safeParse(ws.deserializeAttachment());
+    if (!attachment.success || attachment.data.deviceId !== this.deviceId()) {
+      ws.close(1008, "invalid connection attachment");
+      return;
+    }
+    const expected = attachment.data.deviceId;
     let parsed: ReturnType<typeof parseProtocolMessage>;
     try {
       const text =
@@ -301,7 +314,7 @@ export class DeviceChannel extends DurableObject<Env> {
         }
         await this.ctx.storage.put(DEVICE_INFO_KEY, parsed.info);
         await this.ctx.storage.delete(CATALOG_NOTICE_KEY);
-        await this.observeConnect(ws, parsed.info, attachment).catch(() => {});
+        await this.observeConnect(ws, parsed.info, attachment.data).catch(() => {});
         return;
       }
       case "hostChanged": {
@@ -319,11 +332,7 @@ export class DeviceChannel extends DurableObject<Env> {
           return;
         }
         const current = await this.storedDeviceInfo();
-        if (
-          !current ||
-          current.id !== parsed.info.id ||
-          current.id !== this.deviceId()
-        ) {
+        if (!current || current.id !== parsed.info.id) {
           ws.close(
             1008,
             closeReason(
@@ -377,8 +386,7 @@ export class DeviceChannel extends DurableObject<Env> {
   async describe(): Promise<DeviceInfo | null> {
     if (!this.activeSocket()) return null;
     const info = await this.storedDeviceInfo();
-    if (!info || info.id !== this.deviceId()) return null;
-    return info;
+    return info ?? null;
   }
 
   async snapshot(): Promise<{
@@ -390,9 +398,12 @@ export class DeviceChannel extends DurableObject<Env> {
       DEVICE_INFO_KEY,
       CATALOG_NOTICE_KEY,
     ]);
-    const info = deviceInfoSchema.safeParse(values.get(DEVICE_INFO_KEY)).data;
-    if (!info || info.id !== this.deviceId()) return null;
-    return { info, notice: noticeSchema.safeParse(values.get(CATALOG_NOTICE_KEY)).data ?? null };
+    const info = this.parseStoredDeviceInfo(values.get(DEVICE_INFO_KEY));
+    if (!info) return null;
+    return {
+      info,
+      notice: noticeSchema.safeParse(values.get(CATALOG_NOTICE_KEY)).data ?? null,
+    };
   }
 
   async clearNotice(token: string): Promise<void> {
@@ -408,6 +419,7 @@ export class DeviceChannel extends DurableObject<Env> {
     input: ToolCallInput,
     timeoutMs?: number,
   ): Promise<ToolCallResult> {
+    input = parseToolCallInput(input);
     const effectiveTimeoutMs =
       timeoutMs ?? readGatewayConfig(this.env).deviceCallTimeoutMs;
     const ws = this.activeSocket();

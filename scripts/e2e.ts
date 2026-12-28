@@ -4,6 +4,47 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { z } from "zod";
+
+const targetSchema = z.enum(["local", "prod"]);
+const gatewayUrlSchema = z.string().refine((value) => {
+  const url = URL.parse(value);
+  return (url?.protocol === "https:" || url?.protocol === "http:") &&
+    !url.username && !url.password && !/[?#]/.test(value);
+});
+const sessionSchema = z.object({ token: z.string() });
+const credentialsSchema = z.object({ email: z.string(), password: z.string() });
+const accountSchema = z.looseObject({ mcp_client_id: z.string().optional().catch(undefined) });
+const clientRegistrationSchema = z.object({ client_id: z.string() });
+const pendingClaimSchema = z.object({ status: z.literal("pending") });
+const approvedClaimSchema = z.object({ success: z.literal(true) });
+const redirectSchema = z.object({ url: z.string() });
+const accessTokenSchema = z.object({ access_token: z.string() });
+const probeSchema = z.object({ status: z.literal("ready") });
+const toolsSchema = z.object({ tools: z.array(z.object({ name: z.string() })).nullish() });
+const contentSchema = z.object({ content: z.array(z.looseObject({ type: z.string() })).nullish() });
+const textBlockSchema = z.object({ type: z.literal("text"), text: z.string() });
+const devicesSchema = z.object({
+  devices: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    online: z.boolean(),
+    namespace: z.string().nullable(),
+  })),
+});
+const statusSchema = z.object({
+  registered: z.boolean(),
+  connected: z.boolean(),
+  deviceId: z.string().nullable(),
+});
+const cookiesSchema = z.record(z.string(), z.unknown());
+const cookiePairSchema = z.tuple([
+  z.string().regex(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/),
+  z.string().refine((value) => {
+    const octets = value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+    return /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/.test(octets) && value !== '"';
+  }),
+]);
 
 interface StepRecord {
   name: string;
@@ -26,10 +67,8 @@ class CookieJar {
 
   load(raw: string) {
     try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      for (const [k, v] of Object.entries(parsed)) {
-        if (typeof v === "string") this.cookies.set(k, v);
-      }
+      const parsed = validate(cookiesSchema, JSON.parse(raw), "Invalid saved cookies");
+      for (const entry of Object.entries(parsed)) this.setCookie(entry);
     } catch {}
   }
 
@@ -43,9 +82,14 @@ class CookieJar {
       if (!parts) continue;
       const idx = parts.indexOf("=");
       if (idx > 0) {
-        this.cookies.set(parts.slice(0, idx), parts.slice(idx + 1));
+        this.setCookie([parts.slice(0, idx), parts.slice(idx + 1)]);
       }
     }
+  }
+
+  private setCookie(entry: unknown) {
+    const parsed = cookiePairSchema.safeParse(entry);
+    if (parsed.success) this.cookies.set(...parsed.data);
   }
 
   header(): string | undefined {
@@ -56,9 +100,15 @@ class CookieJar {
   }
 }
 
-function resolveGatewayUrl(target: string, explicitUrl?: string): string {
-  if (explicitUrl) return explicitUrl.replace(/\/+$/, "");
-  if (process.env.GATEWAY_URL) return process.env.GATEWAY_URL.replace(/\/+$/, "");
+function resolveGatewayUrl(target: z.infer<typeof targetSchema>, explicitUrl?: string): string {
+  const configured = explicitUrl || process.env.GATEWAY_URL;
+  if (configured) {
+    return validate(
+      gatewayUrlSchema,
+      configured,
+      "Gateway URL must use HTTP or HTTPS without credentials, a query, or a fragment",
+    ).replace(/\/+$/, "");
+  }
   if (target === "prod") return "https://device-mcp-gateway.jounaidayoub1.workers.dev";
   return "http://localhost:8787";
 }
@@ -67,8 +117,33 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function requireCondition(condition: boolean, message: string) {
+function requireCondition(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
+}
+
+function validate<S extends z.ZodType>(schema: S, input: unknown, message: string): z.output<S> {
+  const result = schema.safeParse(input);
+  requireCondition(result.success, message);
+  return result.data;
+}
+
+function decodeJson(text: string, message: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(message);
+  }
+}
+
+function validateResponse<S extends z.ZodType>(
+  schema: S,
+  response: { status: number; body: unknown },
+  status: number,
+  operation: string,
+): z.output<S> {
+  const message = `${operation} failed: HTTP ${response.status}`;
+  requireCondition(response.status === status, message);
+  return validate(schema, response.body, message);
 }
 
 async function requestJson(
@@ -104,7 +179,7 @@ async function requestJson(
   const text = await response.text();
   let parsed: unknown = text;
   try {
-    parsed = text ? (JSON.parse(text) as unknown) : null;
+      parsed = text ? JSON.parse(text) : null;
   } catch {}
   return { status: response.status, headers: response.headers, body: parsed };
 }
@@ -134,7 +209,7 @@ function runMcpjam(args: string[], cwd: string): unknown {
     const err = (result.stderr || result.stdout || "").slice(0, 1000);
     throw new Error(`MCPJam ${args.slice(0, 2).join(" ")} failed: ${err}`);
   }
-  return JSON.parse(result.stdout);
+  return decodeJson(result.stdout, `MCPJam ${args.slice(0, 2).join(" ")} returned invalid JSON`);
 }
 
 async function waitForProcessExit(
@@ -167,9 +242,7 @@ async function stopProcess(proc: ChildProcess, timeoutMs = 5000): Promise<number
 }
 
 function listToolsViaMcpjam(authArgs: string[], cwd: string): string[] {
-  const listed = runMcpjam(["tools", "list", ...authArgs], cwd) as {
-    tools?: Array<{ name: string }>;
-  };
+  const listed = validate(toolsSchema, runMcpjam(["tools", "list", ...authArgs], cwd), "Invalid MCPJam tool list");
   return (listed.tools ?? []).map((t) => t.name).sort();
 }
 
@@ -178,7 +251,7 @@ function callCodeModeViaMcpjam(
   cwd: string,
   code: string,
 ): string {
-  const call = runMcpjam(
+  const output = runMcpjam(
     [
       "tools",
       "call",
@@ -191,32 +264,24 @@ function callCodeModeViaMcpjam(
       "--validate-response",
     ],
     cwd,
-  ) as { content?: Array<{ type: string; text: string }> };
-  return (call.content?.find((b) => b.type === "text")?.text ?? "").trim();
+  );
+  const message = "Invalid MCPJam Code Mode content";
+  const call = validate(contentSchema, output, message);
+  const textBlock = call.content?.find((block) => block.type === "text");
+  return textBlock === undefined ? "" : validate(textBlockSchema, textBlock, message).text.trim();
 }
 
 function listDevicesViaMcpjam(
   authArgs: string[],
   cwd: string,
-): Array<{
-  id: string;
-  name: string;
-  online: boolean;
-  namespace: string | null;
-}> {
+) {
   const text = callCodeModeViaMcpjam(
     authArgs,
     cwd,
     "return await tools.list_devices();",
   );
-  const parsed = JSON.parse(text) as {
-    devices: Array<{
-      id: string;
-      name: string;
-      online: boolean;
-      namespace: string | null;
-    }>;
-  };
+  const message = "Invalid Code Mode device list";
+  const parsed = validate(devicesSchema, decodeJson(text, message), message);
   return parsed.devices;
 }
 
@@ -305,12 +370,12 @@ Options:
     process.exit(0);
   }
 
-  const isJson = Boolean(values.json);
-  const target = String(values.target ?? "local");
-  const baseUrl = resolveGatewayUrl(target, values["gateway-url"] as string | undefined);
-  const home = path.resolve(String(values.home ?? "/tmp/device-mcp-e2e"));
-  const deviceName = String(values["device-name"] ?? "e2e-host");
-  const createUser = Boolean(values["create-user"]);
+  const isJson = values.json;
+  const target = validate(targetSchema, values.target, "--target must be local or prod");
+  const baseUrl = resolveGatewayUrl(target, values["gateway-url"]);
+  const home = path.resolve(values.home);
+  const deviceName = values["device-name"];
+  const createUser = values["create-user"];
 
   const repoRoot = path.resolve(import.meta.dirname, "..");
   const cliDist = path.join(repoRoot, "packages/cli/dist/index.js");
@@ -391,8 +456,8 @@ Options:
   }
 
   try {
-    let sessionToken = "";
-    let account: Record<string, unknown> = {};
+    let sessionToken: string;
+    let account: z.infer<typeof accountSchema>;
 
     if (createUser) {
       requireCondition(!fs.existsSync(accountPath), `Saved account exists at ${accountPath}; use it or specify another --home`);
@@ -404,48 +469,41 @@ Options:
         body: { name: "Device MCP Test User", email, password },
         jar,
       });
-      const signupData = signup.body as Record<string, unknown> | null;
-      requireCondition(
-        signup.status === 200 && typeof signupData?.token === "string",
-        `signup failed: HTTP ${signup.status}`,
-      );
-      sessionToken = signupData!.token as string;
+      sessionToken = validateResponse(sessionSchema, signup, 200, "signup").token;
       account = { email, password };
       fs.writeFileSync(accountPath, JSON.stringify(account, null, 2) + "\n", { mode: 0o600 });
       logStep("created one reusable test account", `saved credentials: ${accountPath}`);
     } else {
       if (fs.existsSync(accountPath)) {
-        account = JSON.parse(fs.readFileSync(accountPath, "utf8")) as Record<string, unknown>;
+        const message = "Invalid saved account";
+        account = validate(accountSchema, decodeJson(fs.readFileSync(accountPath, "utf8"), message), message);
       } else {
         const email = values.email ?? process.env.DEVICE_MCP_TEST_EMAIL;
         const password = values.password ?? process.env.DEVICE_MCP_TEST_PASSWORD;
         requireCondition(
-          Boolean(email && password),
+          email && password,
           `No saved account at ${accountPath}; use --create-user or set DEVICE_MCP_TEST_EMAIL and DEVICE_MCP_TEST_PASSWORD`,
         );
         account = { email, password };
         fs.writeFileSync(accountPath, JSON.stringify(account, null, 2) + "\n", { mode: 0o600 });
       }
-      const email = String(values.email ?? account.email);
-      const password = String(values.password ?? account.password);
+      const credentials = validate(credentialsSchema, {
+        email: values.email ?? account.email,
+        password: values.password ?? account.password,
+      }, "Saved account must provide an email and password");
       const signin = await requestJson(`${baseUrl}/api/auth/sign-in/email`, {
         method: "POST",
         headers: { Origin: baseUrl, "Content-Type": "application/json" },
-        body: { email, password },
+        body: credentials,
         jar,
       });
-      const signinData = signin.body as Record<string, unknown> | null;
-      requireCondition(
-        signin.status === 200 && typeof signinData?.token === "string",
-        `sign-in failed: HTTP ${signin.status}`,
-      );
-      sessionToken = signinData!.token as string;
+      sessionToken = validateResponse(sessionSchema, signin, 200, "sign-in").token;
       logStep("signed into saved test account");
     }
 
     fs.writeFileSync(cookiesPath, jar.dump() + "\n", { mode: 0o600 });
 
-    let clientId = typeof account.mcp_client_id === "string" ? account.mcp_client_id : undefined;
+    let clientId = account.mcp_client_id;
     if (!clientId) {
       const dcr = await requestJson(`${baseUrl}/api/auth/oauth2/register`, {
         method: "POST",
@@ -460,12 +518,7 @@ Options:
           scope: "openid profile email offline_access",
         },
       });
-      const dcrData = dcr.body as Record<string, unknown> | null;
-      requireCondition(
-        dcr.status === 201 && typeof dcrData?.client_id === "string",
-        `DCR failed: HTTP ${dcr.status}`,
-      );
-      clientId = dcrData!.client_id as string;
+      clientId = validateResponse(clientRegistrationSchema, dcr, 201, "DCR").client_id;
       account.mcp_client_id = clientId;
       fs.writeFileSync(accountPath, JSON.stringify(account, null, 2) + "\n", { mode: 0o600 });
       logStep("OAuth client registration; client ID saved");
@@ -495,22 +548,14 @@ Options:
           jar,
         },
       );
-      const claimData = claim.body as Record<string, unknown> | null;
-      requireCondition(
-        claim.status === 200 && claimData?.status === "pending",
-        `device claim failed: HTTP ${claim.status}`,
-      );
+      validateResponse(pendingClaimSchema, claim, 200, "device claim");
       const approve = await requestJson(`${baseUrl}/api/auth/device/approve`, {
         method: "POST",
         headers: { Origin: baseUrl, "Content-Type": "application/json" },
         body: { userCode },
         jar,
       });
-      const approveData = approve.body as Record<string, unknown> | null;
-      requireCondition(
-        approve.status === 200 && approveData?.success === true,
-        `device approval failed: HTTP ${approve.status}`,
-      );
+      validateResponse(approvedClaimSchema, approve, 200, "device approval");
       const connectedMatch = await waitForCliOutput(
         cliProc,
         cliLog,
@@ -520,7 +565,7 @@ Options:
       deviceId = connectedMatch[1];
     }
 
-    requireCondition(Boolean(deviceId), "CLI did not connect");
+    requireCondition(deviceId, "CLI did not connect");
     registeredDeviceId = deviceId;
     logStep(`CLI connected device ${deviceId}`, `credentials persist under ${configHome}`);
 
@@ -547,14 +592,9 @@ Options:
       },
     );
 
-    let location = authorize.headers.get("location");
-    if (!location && typeof authorize.body === "object" && authorize.body !== null) {
-      location = (authorize.body as Record<string, unknown>).url as string | undefined;
-    }
-    requireCondition(
-      (authorize.status === 200 || authorize.status === 302) && typeof location === "string",
-      `OAuth authorize failed: HTTP ${authorize.status}`,
-    );
+    const authorizeError = `OAuth authorize failed: HTTP ${authorize.status}`;
+    requireCondition(authorize.status === 200 || authorize.status === 302, authorizeError);
+    const location = authorize.headers.get("location") || validate(redirectSchema, authorize.body, authorizeError).url;
 
     const authLocationUrl = new URL(location, baseUrl);
     let code = authLocationUrl.searchParams.get("code");
@@ -567,25 +607,21 @@ Options:
         body: { accept: true, oauth_query: oauthQueryString },
         jar,
       });
-      const consentData = consent.body as Record<string, unknown> | null;
-      requireCondition(
-        consent.status === 200 && typeof consentData?.url === "string",
-        `OAuth consent failed: HTTP ${consent.status}`,
-      );
-      const consentUrl = new URL(consentData!.url as string, baseUrl);
+      const consentData = validateResponse(redirectSchema, consent, 200, "OAuth consent");
+      const consentUrl = new URL(consentData.url, baseUrl);
       code = consentUrl.searchParams.get("code");
       logStep("OAuth consent");
     } else {
       logStep("existing OAuth consent reused");
     }
 
-    requireCondition(Boolean(code), "OAuth consent returned no code");
+    requireCondition(code, "OAuth consent returned no code");
 
     const tokenParams = new URLSearchParams({
       grant_type: "authorization_code",
       client_id: clientId,
       redirect_uri: `${baseUrl}/e2e-callback`,
-      code: code!,
+      code,
       code_verifier: verifier,
       resource: `${baseUrl}/mcp`,
     });
@@ -595,11 +631,7 @@ Options:
       headers: { Origin: baseUrl, "Content-Type": "application/x-www-form-urlencoded" },
       body: tokenParams.toString(),
     });
-    const tokenData = tokenResp.body as Record<string, unknown> | null;
-    requireCondition(
-      tokenResp.status === 200 && typeof tokenData?.access_token === "string",
-      `token exchange failed: HTTP ${tokenResp.status}`,
-    );
+    const tokenData = validateResponse(accessTokenSchema, tokenResp, 200, "token exchange");
 
     fs.writeFileSync(
       clientPath,
@@ -607,7 +639,7 @@ Options:
         {
           version: 1,
           serverUrl: `${baseUrl}/mcp`,
-          accessToken: tokenData!.access_token,
+          accessToken: tokenData.access_token,
           tokenType: "Bearer",
           expiresAt: new Date(Date.now() + 3600000).toISOString(),
           protocolVersion: "2025-11-25",
@@ -625,8 +657,7 @@ Options:
     const hostReadDisplayPath = path.relative(repoRoot, hostReadPath);
     const expectedReadContent = fs.readFileSync(hostReadPath, "utf8").trim();
 
-    const probe = runMcpjam(["server", "probe", ...authArgs], repoRoot) as Record<string, unknown>;
-    requireCondition(probe.status === "ready", "MCPJam probe was not ready");
+    validate(probeSchema, runMcpjam(["server", "probe", ...authArgs], repoRoot), "MCPJam probe was not ready");
     logStep("MCPJam initialize/probe");
 
     const toolNames = listToolsViaMcpjam(authArgs, repoRoot);
@@ -639,10 +670,10 @@ Options:
     const devices = listDevicesViaMcpjam(authArgs, repoRoot);
     const activeDevice = devices.find((d) => d.id === deviceId && d.online);
     requireCondition(
-      Boolean(activeDevice && activeDevice.namespace),
+      activeDevice?.namespace,
       "device was not online with a namespace",
     );
-    const namespace = activeDevice!.namespace!;
+    const namespace = activeDevice.namespace;
     logStep("codemode tools.list_devices reports online", namespace);
 
     const readText = callReadFileViaMcpjam(authArgs, repoRoot, namespace, hostReadPath);
@@ -670,14 +701,14 @@ Options:
     const devicesAfterReplace = listDevicesViaMcpjam(authArgs, repoRoot);
     const replacedDevice = devicesAfterReplace.find((d) => d.id === deviceId && d.online);
     requireCondition(
-      Boolean(replacedDevice && replacedDevice.namespace),
+      replacedDevice?.namespace,
       "device was not online after competing daemon was rejected",
     );
     const replacedMarker = `e2e-replaced-${crypto.randomBytes(4).toString("hex")}`;
     const replacedBash = callBashViaMcpjam(
       authArgs,
       repoRoot,
-      replacedDevice!.namespace!,
+      replacedDevice.namespace,
       `printf %s ${replacedMarker}`,
     );
     requireCondition(
@@ -687,7 +718,7 @@ Options:
     const readAfterReplace = callReadFileViaMcpjam(
       authArgs,
       repoRoot,
-      replacedDevice!.namespace!,
+      replacedDevice.namespace,
       hostReadPath,
     );
     requireCondition(
@@ -715,9 +746,10 @@ Options:
     logStep("clean disconnect", "device offline; codemode remains exposed");
 
     command("start");
+    const statusError = "Invalid CLI status";
     const connectDeadline = Date.now() + 20_000;
     for (;;) {
-      const status = JSON.parse(command("status")) as { connected: boolean; deviceId: string };
+      const status = validate(statusSchema, decodeJson(command("status"), statusError), statusError);
       if (status.connected && status.deviceId === deviceId) break;
       requireCondition(Date.now() < connectDeadline, "background daemon did not reconnect");
       await sleep(150);
@@ -726,7 +758,7 @@ Options:
     const devicesReconnected = listDevicesViaMcpjam(authArgs, repoRoot);
     const reconnectedDevice = devicesReconnected.find((d) => d.id === deviceId && d.online);
     requireCondition(
-      Boolean(reconnectedDevice && reconnectedDevice.namespace),
+      reconnectedDevice?.namespace,
       "device did not report online after reconnect",
     );
     const toolNamesReconnected = listToolsViaMcpjam(authArgs, repoRoot);
@@ -738,7 +770,7 @@ Options:
     const reconnectedBash = callBashViaMcpjam(
       authArgs,
       repoRoot,
-      reconnectedDevice!.namespace!,
+      reconnectedDevice.namespace,
       `printf %s ${reconnectedMarker}`,
     );
     requireCondition(
@@ -748,7 +780,7 @@ Options:
     const readAfterReconnect = callReadFileViaMcpjam(
       authArgs,
       repoRoot,
-      reconnectedDevice!.namespace!,
+      reconnectedDevice.namespace,
       hostReadPath,
     );
     requireCondition(
@@ -774,7 +806,7 @@ Options:
 
     if (binary && target === "local") {
       command("logout");
-      const loggedOut = JSON.parse(command("status")) as { registered: boolean; connected: boolean };
+      const loggedOut = validate(statusSchema, decodeJson(command("status"), statusError), statusError);
       requireCondition(!loggedOut.registered && !loggedOut.connected, "packaged daemon kept logged-out registration");
       requireCondition(!listDevicesViaMcpjam(authArgs, repoRoot).some((device) => device.id === deviceId), "packaged logout did not revoke the device");
       command("stop");

@@ -12,6 +12,7 @@ import { connectWindows, listenWindows } from "./windows.js";
 export { DaemonAlreadyRunningError, DaemonUnavailableError } from "./errors.js";
 export { lockUnixAutostart } from "./unix.js";
 export { RpcError } from "./rpc.js";
+export { daemonStatusSchema } from "./rpc.js";
 export type {
   AuthorizationDetails,
   ConnectOptions,

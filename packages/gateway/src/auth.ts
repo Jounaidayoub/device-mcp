@@ -2,15 +2,26 @@ import { betterAuth } from "better-auth";
 import { bearer, deviceAuthorization, jwt } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
+import { z } from "zod";
 import type { GatewayActivity } from "./activity/events";
 import { observeOAuthWrites } from "./activity/oauth";
 import { createDb } from "./db";
 import * as schema from "./db/schema";
-import type { Env } from "./env";
+import { GatewayConfigError, type Env } from "./env";
+
+const publicGatewayUrlSchema = z.string().trim().refine((value) => {
+  if (!value) return true;
+  const url = URL.parse(value);
+  return url !== null && /^https?:\/\//i.test(value) &&
+    !url.username && !url.password && !/[?#\\]/.test(value);
+}).optional();
 
 export function publicGatewayUrl(env: Env, origin: string) {
-  const configured = env.PUBLIC_GATEWAY_URL?.trim();
-  return configured ? configured.replace(/\/$/, "") : origin;
+  const configured = publicGatewayUrlSchema.safeParse(env.PUBLIC_GATEWAY_URL);
+  if (!configured.success) {
+    throw new GatewayConfigError("PUBLIC_GATEWAY_URL must be an HTTP or HTTPS base URL without credentials, a query, or a fragment");
+  }
+  return configured.data ? configured.data.replace(/\/$/, "") : origin;
 }
 
 export function createAuth(env: Env, origin: string, activity?: GatewayActivity) {

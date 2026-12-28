@@ -6,6 +6,7 @@ import {
   DEFAULT_SOCKET_STALE_THRESHOLD_MS,
   DEFAULT_TOKEN_BUDGET,
   GatewayConfigError,
+  parseBooleanEnv,
   parsePositiveIntEnv,
   readGatewayConfig,
   type Env,
@@ -143,6 +144,13 @@ describe("gateway runtime env", () => {
     ).toBe("https://explicit.example");
   });
 
+  it("rejects invalid public gateway URLs", () => {
+    for (const value of ["/relative", "file:///tmp", "https://user@example.com", "https://example.com/#fragment"]) {
+      expect(() => publicGatewayUrl(envWith({ PUBLIC_GATEWAY_URL: value }), "http://localhost:8787"))
+        .toThrow(GatewayConfigError);
+    }
+  });
+
   it("derives device call timeout so it never precedes codemode timeout", () => {
     const raised = readGatewayConfig(
       envWith({
@@ -199,6 +207,8 @@ describe("gateway runtime env", () => {
     expect(() =>
       parsePositiveIntEnv("X", "0", 1),
     ).toThrow(GatewayConfigError);
+    expect(() => parsePositiveIntEnv("X", 42, 1)).toThrow(GatewayConfigError);
+    expect(() => parseBooleanEnv("X", true, false)).toThrow(GatewayConfigError);
     expect(parsePositiveIntEnv("X", "42", 1)).toBe(42);
     expect(parsePositiveIntEnv("X", undefined, 1)).toBe(1);
   });

@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { isAbsolute, join, resolve } from "node:path";
 import { Duplex } from "node:stream";
 import { gzipSync } from "node:zlib";
+import { z } from "zod";
 import { DaemonAlreadyRunningError, DaemonUnavailableError, errorCode } from "./errors.js";
 import { WINDOWS_PIPE_HELPER_SOURCE } from "./windows-helper.js";
 
@@ -10,6 +11,8 @@ const CHUNK = 16 * 1024, MAX_FRAME = 64 * 1024, MAX_CLIENTS = 32;
 const SOURCE_ENV = "DEVICE_MCP_WINDOWS_PIPE_HELPER_SOURCE";
 const MODE_ENV = "DEVICE_MCP_HELPER_MODE";
 const SCOPE_ENV = "DEVICE_MCP_HELPER_SCOPE";
+const helperTypeSchema = z.number().int().min(READY).max(DRAIN);
+const helperErrorCodeSchema = z.number().int().min(0).max(3);
 const POWERSHELL_SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
 $b = [Convert]::FromBase64String($env:DEVICE_MCP_WINDOWS_PIPE_HELPER_SOURCE)
 $m = New-Object IO.MemoryStream(,$b)
@@ -90,7 +93,10 @@ function dataFrame(id: number, data: Buffer): Buffer {
 }
 
 function parseHelperError(payload: Buffer): Error {
-  if (payload.length < 4) return new Error("Device MCP Windows pipe helper failed");
+  if (payload.length < 4 || payload.length > MAX_FRAME ||
+      !helperErrorCodeSchema.safeParse(payload.readUInt32LE(0)).success) {
+    return new Error("Device MCP Windows pipe helper failed");
+  }
   const code = payload.readUInt32LE(0);
   const message = payload.subarray(4).toString("utf8").trim();
   if (code === 1) return new DaemonUnavailableError();
@@ -119,11 +125,14 @@ class FrameReader {
 
   push(chunk: Buffer): void {
     if (this.failed) return;
+    if (!Buffer.isBuffer(chunk)) return this.fail(new Error("Device MCP Windows pipe helper sent an invalid frame"));
     this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
     while (this.buffer.length >= 5) {
       const type = this.buffer.readUInt8(0);
       const length = this.buffer.readUInt32LE(1);
-      if (length > MAX_FRAME) return this.fail(new Error("Device MCP Windows pipe helper sent an invalid frame"));
+      if (!helperTypeSchema.safeParse(type).success || length > MAX_FRAME) {
+        return this.fail(new Error("Device MCP Windows pipe helper sent an invalid frame"));
+      }
       if (this.buffer.length < 5 + length) return;
       const payload = Buffer.from(this.buffer.subarray(5, 5 + length));
       this.buffer = this.buffer.subarray(5 + length);
@@ -338,7 +347,8 @@ export async function connectWindows(signal?: AbortSignal): Promise<Duplex> {
           return;
         }
         if (type === READY && payload.length === 0) {
-          if (settled || !helper) return;
+          if (settled) return protocolError();
+          if (!helper) return protocolError();
           const current = helper;
           settled = true;
           removeAbort();
@@ -432,7 +442,8 @@ export async function listenWindows(accept: (socket: Duplex) => void): Promise<{
           return;
         }
         if (type === READY && payload.length === 0) {
-          if (ready || rejected || !helper) return;
+          if (ready) return failSession(new Error("Device MCP Windows pipe helper sent an unexpected frame"));
+          if (rejected || !helper) return;
           const current = helper;
           ready = true;
           clearTimeout(startTimer);
@@ -451,7 +462,7 @@ export async function listenWindows(accept: (socket: Duplex) => void): Promise<{
         if (!ready) return rejectStart(new Error("Device MCP Windows pipe helper sent an unexpected frame"));
         if (type === OPEN && payload.length === 4) {
           const id = payload.readUInt32LE(0);
-          if (closing || connections.size >= MAX_CLIENTS || connections.has(id)) {
+          if (id === 0 || closing || connections.size >= MAX_CLIENTS || connections.has(id)) {
             void helper?.writeId(CLOSE, id).catch(() => {});
             return;
           }

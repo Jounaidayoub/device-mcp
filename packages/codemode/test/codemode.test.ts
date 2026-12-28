@@ -116,6 +116,29 @@ describe("@device-mcp/codemode", () => {
     );
   });
 
+  it("preserves tool names that collide with object prototype properties", async () => {
+    const tool = createCodeModeTool([
+      {
+        name: "__proto__",
+        tools: [
+          makeCallable("constructor", "Prototype-colliding tool", async () => ({
+            content: [{ type: "text", text: "safe" }],
+          })),
+        ],
+      },
+    ]);
+
+    const result = await tool.execute(
+      `return await tools["__proto__"]["constructor"]();`,
+    );
+
+    assert.equal(result.isError, undefined);
+    assert.equal(
+      (result.content[0] as { type: "text"; text: string }).text,
+      "safe",
+    );
+  });
+
   it("supports BM25 progressive search, namespace filtering, pagination, and tools.search alias", async () => {
     const entries: ToolEntry[] = [
       {

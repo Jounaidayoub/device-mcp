@@ -1,9 +1,9 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
+import { z } from "zod";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { z } from "zod";
 import {
   DEFAULT_MAX_INLINE_OUTPUT_BYTES,
   mcpServersSchema,
@@ -17,6 +17,25 @@ export const DEFAULT_PING_INTERVAL_MS = 30_000;
 export const DEFAULT_PONG_TIMEOUT_MS = 10_000;
 export const DEFAULT_GATEWAY_STALE_THRESHOLD_MS = 75_000;
 
+const positiveIntTextSchema = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().positive());
+const daemonStateSchema = z.object({
+  desiredConnected: z.boolean(),
+  setupSeen: z.boolean(),
+});
+const daemonStateReadSchema = daemonStateSchema.partial();
+const mcpConfigSchema = z.object({ servers: mcpServersSchema });
+const credentialString = (limit: number) => z.string().refine(
+  (value) => value.length <= limit && value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value),
+);
+const credentialLabelSchema = credentialString(512).optional();
+const credentialShapeSchema = z.object({
+  gatewayUrl: z.string(),
+  deviceId: credentialLabelSchema,
+  deviceToken: credentialString(8192).refine((value) => !/\s/.test(value)).optional(),
+  deviceName: credentialLabelSchema,
+  platform: credentialLabelSchema,
+});
+
 export interface StoredCredential {
   gatewayUrl: string;
   deviceId?: string;
@@ -25,10 +44,7 @@ export interface StoredCredential {
   platform?: string;
 }
 
-export interface DaemonState {
-  desiredConnected: boolean;
-  setupSeen: boolean;
-}
+export type DaemonState = z.infer<typeof daemonStateSchema>;
 
 export interface DeviceRuntimeConfig {
   maxInlineOutputBytes: number;
@@ -132,14 +148,11 @@ export function parsePositiveIntEnv(
 ): number {
   const trimmed = value?.trim();
   if (!trimmed) return fallback;
-  if (!/^\d+$/.test(trimmed)) {
+  const parsed = positiveIntTextSchema.safeParse(trimmed);
+  if (!parsed.success) {
     throw new Error(`${name} must be a positive integer`);
   }
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-    throw new Error(`${name} must be a positive integer`);
-  }
-  return parsed;
+  return parsed.data;
 }
 
 export function deviceRuntimeConfigFromEnv(
@@ -181,8 +194,6 @@ export function deviceRuntimeConfigFromEnv(
   };
 }
 
-const mcpConfigFile = z.object({ servers: mcpServersSchema });
-
 export async function readMcpServers(): Promise<McpServers> {
   const path = mcpConfigPath();
   let raw: string;
@@ -192,61 +203,34 @@ export async function readMcpServers(): Promise<McpServers> {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return {};
   }
-  const parsed = mcpConfigFile.safeParse(JSON.parse(raw));
-  if (!parsed.success) {
+  const parsed: unknown = JSON.parse(raw);
+  const root = mcpConfigSchema.safeParse(parsed);
+  if (!root.success) {
     throw new Error(`${path}: expected { "servers": { ... } }`);
   }
-  return parsed.data.servers;
-}
-
-function optionalCredentialString(
-  record: Record<string, unknown>,
-  key: string,
-  path: string,
-): string | undefined {
-  if (!Object.hasOwn(record, key) || record[key] === undefined) return undefined;
-  const value = record[key];
-  const limit = key === "deviceToken" ? 8192 : 512;
-  if (
-    typeof value !== "string" ||
-    value.length > limit ||
-    !value.trim() ||
-    /[\u0000-\u001f\u007f]/.test(value)
-  ) {
-    throw new Error(`${path}: invalid credential field ${key}`);
-  }
-  if (key === "deviceToken" && /\s/.test(value)) {
-    throw new Error(`${path}: invalid credential field ${key}`);
-  }
-  return key === "deviceToken" ? value : value.trim();
+  return root.data.servers;
 }
 
 function parseCredentialValue(
   value: unknown,
   path = credentialPath(),
 ): CredentialFile {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  const parsed = credentialShapeSchema.safeParse(value);
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path[0];
+    if (typeof field === "string" && Object.hasOwn(credentialShapeSchema.shape, field)) {
+      throw new Error(`${path}: invalid credential field ${field}`);
+    }
     throw new Error(`${path}: invalid credential`);
   }
-  const record = value as Record<string, unknown>;
-  const hadSessionToken = Object.prototype.hasOwnProperty.call(
-    record,
-    "sessionToken",
-  );
-  if (typeof record.gatewayUrl !== "string") {
-    throw new Error(`${path}: invalid credential field gatewayUrl`);
-  }
-  const gatewayUrl = normalizeGatewayUrl(record.gatewayUrl);
-  const deviceId = optionalCredentialString(record, "deviceId", path);
-  const deviceToken = optionalCredentialString(record, "deviceToken", path);
-  const deviceName = optionalCredentialString(record, "deviceName", path);
-  const platform = optionalCredentialString(record, "platform", path);
+  const { gatewayUrl, deviceId, deviceToken, deviceName, platform } = parsed.data;
+  const hadSessionToken = Object.prototype.hasOwnProperty.call(value, "sessionToken");
   const credential: StoredCredential = {
-    gatewayUrl,
-    ...(deviceId !== undefined ? { deviceId } : {}),
+    gatewayUrl: normalizeGatewayUrl(gatewayUrl),
+    ...(deviceId !== undefined ? { deviceId: deviceId.trim() } : {}),
     ...(deviceToken !== undefined ? { deviceToken } : {}),
-    ...(deviceName !== undefined ? { deviceName } : {}),
-    ...(platform !== undefined ? { platform } : {}),
+    ...(deviceName !== undefined ? { deviceName: deviceName.trim() } : {}),
+    ...(platform !== undefined ? { platform: platform.trim() } : {}),
   };
   return { credential, hadSessionToken };
 }
@@ -344,19 +328,15 @@ export async function readDaemonState(): Promise<StateFile> {
   } catch {
     throw new Error(`${path}: invalid daemon state JSON`);
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`${path}: invalid daemon state`);
-  }
-  const record = parsed as Record<string, unknown>;
+  const stateData = daemonStateReadSchema.safeParse(parsed);
+  if (!stateData.success) throw new Error(`${path}: invalid daemon state`);
+  const record = stateData.data;
   const desiredConnected =
     record.desiredConnected === undefined
       ? defaultDaemonState.desiredConnected
       : record.desiredConnected;
   const setupSeen =
     record.setupSeen === undefined ? defaultDaemonState.setupSeen : record.setupSeen;
-  if (typeof desiredConnected !== "boolean" || typeof setupSeen !== "boolean") {
-    throw new Error(`${path}: invalid daemon state`);
-  }
   return {
     state: { desiredConnected, setupSeen },
     exists: true,
@@ -364,16 +344,12 @@ export async function readDaemonState(): Promise<StateFile> {
 }
 
 export async function writeDaemonState(state: DaemonState): Promise<void> {
-  if (
-    typeof state.desiredConnected !== "boolean" ||
-    typeof state.setupSeen !== "boolean"
-  ) {
-    throw new Error("invalid daemon state");
-  }
+  const parsed = daemonStateSchema.safeParse(state);
+  if (!parsed.success) throw new Error("invalid daemon state");
   const content = `${JSON.stringify(
     {
-      desiredConnected: state.desiredConnected,
-      setupSeen: state.setupSeen,
+      desiredConnected: parsed.data.desiredConnected,
+      setupSeen: parsed.data.setupSeen,
     },
     null,
     2,

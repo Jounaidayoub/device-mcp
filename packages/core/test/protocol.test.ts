@@ -10,6 +10,7 @@ import {
   coreErrorToResult,
   deviceInfoSchema,
   isCoreError,
+  jsonValueSchema,
   isProtocolMessage,
   parseDeviceInfo,
   parseProtocolMessage,
@@ -162,6 +163,34 @@ describe("invalid wire", () => {
     assert.throws(() => parseProtocolMessage({ type: "cancel" }), InvalidWireError);
     assert.throws(() => parseProtocolMessage(null), InvalidWireError);
     assert.throws(() => parseProtocolMessage("hello"), InvalidWireError);
+  });
+
+  it("rejects nested cyclic JSON values", () => {
+    const objectCycle: Record<string, unknown> = {};
+    objectCycle.nested = { back: objectCycle };
+    const arrayCycle: unknown[] = [];
+    arrayCycle.push({ nested: arrayCycle });
+
+    assert.equal(jsonValueSchema.safeParse(objectCycle).success, false);
+    assert.equal(jsonValueSchema.safeParse(arrayCycle).success, false);
+    assert.equal(
+      isProtocolMessage({
+        type: "call",
+        call: {
+          id: "00000000-0000-4000-8000-000000000006",
+          name: "read",
+          arguments: objectCycle,
+        },
+      }),
+      false,
+    );
+  });
+
+  it("accepts shared acyclic JSON values", () => {
+    const shared = { value: "ok" };
+    const value = { first: shared, second: shared };
+
+    assert.deepEqual(jsonValueSchema.parse(value), value);
   });
 });
 

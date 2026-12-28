@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
+import { z } from "zod";
 
-export interface DaemonStatus {
-  running: boolean; registered: boolean; connected: boolean;
-  gatewayUrl: string | null; deviceId: string | null; name: string | null;
-}
-export interface DaemonLog { sequence: number; timestamp: string; event: string }
+export const daemonStatusSchema = z.strictObject({
+  running: z.boolean(), registered: z.boolean(), connected: z.boolean(),
+  gatewayUrl: z.string().nullable(), deviceId: z.string().nullable(), name: z.string().nullable(),
+});
+export type DaemonStatus = z.infer<typeof daemonStatusSchema>;
+export type DaemonLog = z.infer<typeof logSchema>;
 export interface ConnectOptions { gatewayUrl?: string; name?: string }
-export interface AuthorizationDetails { verificationUrl: string; userCode: string }
+export type AuthorizationDetails = z.infer<typeof authSchema>;
 export interface DaemonMethods {
   status: { params: undefined; result: DaemonStatus };
   logs: { params: { after?: number }; result: DaemonLog[] };
@@ -58,99 +60,82 @@ const invalidResp = err(-32003, "Invalid response");
 
 class InvalidPayload extends Error {}
 const fail = (): never => { throw new InvalidPayload(); };
-const rec = (v: unknown): Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : fail();
-const hasExact = (o: Record<string, unknown>, keys: readonly string[]): boolean =>
-  Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
-const shape = (v: unknown, keys: readonly string[], partial = false): Record<string, unknown> => {
-  const o = rec(v);
-  const names = Object.keys(o);
-  const ok = names.every((k) => keys.includes(k)) && (partial || names.length === keys.length);
-  return ok ? o : fail();
+const parsed = <T>(schema: z.ZodType<T>, value: unknown): T => {
+  const result = schema.safeParse(value);
+  return result.success ? result.data : fail();
 };
-const exact = (v: unknown, keys: readonly string[]): Record<string, unknown> => shape(v, keys);
-const allowed = (v: unknown, keys: readonly string[]): Record<string, unknown> => shape(v, keys, true);
-const str = (v: unknown, min = 0, max = 2048): string =>
-  typeof v === "string" && v.length >= min && v.length <= max ? v : fail();
-const bool = (v: unknown): boolean => (typeof v === "boolean" ? v : fail());
-const uint = (v: unknown): number =>
-  typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : fail();
-const int = (v: unknown): number => (typeof v === "number" && Number.isSafeInteger(v) ? v : fail());
-const rid = (v: unknown): string | number => {
-  if (typeof v === "string") return v.length > 0 && v.length <= MAX_ID_LENGTH ? v : fail();
-  return int(v);
-};
-const nstr = (v: unknown): string | null => (v === null ? null : str(v));
-const isMethod = (v: unknown): v is keyof DaemonMethods =>
-  typeof v === "string" && (METHODS as readonly string[]).includes(v);
+const stringSchema = (min = 0, max = 2048) =>
+  z.string().refine((value) => value.length >= min && value.length <= max);
+const uintSchema = z.int().nonnegative();
+const intSchema = z.int();
+const rpcIdSchema = z.union([stringSchema(1, MAX_ID_LENGTH), intSchema]);
+const nullableStatusString = stringSchema().nullable();
+const statusSchema = daemonStatusSchema.extend({
+  gatewayUrl: nullableStatusString, deviceId: nullableStatusString, name: nullableStatusString,
+});
+const logSchema = z.strictObject({
+  sequence: uintSchema, timestamp: stringSchema(1, 64), event: stringSchema(1, 128),
+});
+const authSchema = z.strictObject({
+  verificationUrl: stringSchema(1).refine((value) => {
+    const url = URL.parse(value);
+    return url !== null && (url.protocol === "https:" || url.protocol === "http:") &&
+      !url.username && !url.password && !/[\s\\\u0000-\u001f\u007f-\u009f]/.test(value);
+  }),
+  userCode: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
+});
+const rpcVersion = z.literal("2.0");
+const methodSchema = z.enum(METHODS);
+const requestEnvelopeSchema = z.strictObject({
+  jsonrpc: rpcVersion, id: rpcIdSchema, method: z.string().min(1), params: z.unknown().optional(),
+});
+const requestIdSchema = z.object({ id: rpcIdSchema });
+const notificationEnvelopeSchema = z.strictObject({
+  jsonrpc: rpcVersion, method: z.literal("authorization"), params: authSchema.extend({ requestId: rpcIdSchema }),
+});
+const resultEnvelopeSchema = z.strictObject({
+  jsonrpc: rpcVersion, id: rpcIdSchema, result: z.unknown(),
+});
+const errorEnvelopeSchema = z.strictObject({
+  jsonrpc: rpcVersion, id: rpcIdSchema, error: z.strictObject({ code: intSchema, message: stringSchema(1) }),
+});
+const logsParamsSchema = z.strictObject({ after: uintSchema.exactOptional() });
+const connectParamsSchema = z.strictObject({
+  gatewayUrl: stringSchema().exactOptional(), name: stringSchema(0, 512).exactOptional(),
+});
+const logsResultSchema = z.array(logSchema).max(200);
+const connectResultSchema = z.strictObject({ status: statusSchema, firstSetup: z.boolean() });
+const logoutResultSchema = z.strictObject({ status: statusSchema, revokeConfirmed: z.boolean() });
+const isMethod = (value: unknown): value is keyof DaemonMethods => methodSchema.safeParse(value).success;
 
-function statusVal(v: unknown): DaemonStatus {
-  const o = exact(v, ["running", "registered", "connected", "gatewayUrl", "deviceId", "name"]);
-  return {
-    running: bool(o.running), registered: bool(o.registered), connected: bool(o.connected),
-    gatewayUrl: nstr(o.gatewayUrl), deviceId: nstr(o.deviceId), name: nstr(o.name),
-  };
-}
-function logVal(v: unknown): DaemonLog {
-  const o = exact(v, ["sequence", "timestamp", "event"]);
-  return { sequence: uint(o.sequence), timestamp: str(o.timestamp, 1, 64), event: str(o.event, 1, 128) };
-}
-function authVal(v: unknown): AuthorizationDetails {
-  const o = exact(v, ["verificationUrl", "userCode"]);
-  const verificationUrl = str(o.verificationUrl, 1);
-  const userCode = str(o.userCode, 1, 64);
-  const url = new URL(verificationUrl);
-  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password ||
-      /[\s\\\u0000-\u001f\u007f-\u009f]/.test(verificationUrl) || !/^[A-Za-z0-9-]+$/.test(userCode)) fail();
-  return { verificationUrl, userCode };
-}
 function paramsVal(method: keyof DaemonMethods, has: boolean, v: unknown): unknown {
   if (method === "logs") {
-    if (!has) return fail();
-    const o = allowed(v, ["after"]);
-    return Object.hasOwn(o, "after") ? { after: uint(o.after) } : {};
+    return has ? parsed(logsParamsSchema, v) : fail();
   }
   if (method === "connect") {
-    if (!has) return fail();
-    const o = allowed(v, ["gatewayUrl", "name"]);
-    const out: ConnectOptions = {};
-    if (Object.hasOwn(o, "gatewayUrl")) out.gatewayUrl = str(o.gatewayUrl);
-    if (Object.hasOwn(o, "name")) out.name = str(o.name, 0, 512);
-    return out;
+    return has ? parsed(connectParamsSchema, v) : fail();
   }
   return has ? fail() : undefined;
 }
 function resultVal(method: keyof DaemonMethods, v: unknown): unknown {
-  if (method === "status" || method === "disconnect") return statusVal(v);
-  if (method === "logs") return Array.isArray(v) && v.length <= 200 ? v.map(logVal) : fail();
-  if (method === "connect") {
-    const o = exact(v, ["status", "firstSetup"]);
-    return { status: statusVal(o.status), firstSetup: bool(o.firstSetup) };
-  }
-  if (method === "logout") {
-    const o = exact(v, ["status", "revokeConfirmed"]);
-    return { status: statusVal(o.status), revokeConfirmed: bool(o.revokeConfirmed) };
-  }
+  if (method === "status" || method === "disconnect") return parsed(statusSchema, v);
+  if (method === "logs") return Array.isArray(v) && v.length <= 200 ? parsed(logsResultSchema, v) : fail();
+  if (method === "connect") return parsed(connectResultSchema, v);
+  if (method === "logout") return parsed(logoutResultSchema, v);
   return v === null ? null : fail();
 }
 
 type Request = { id: string | number; method: keyof DaemonMethods; params: unknown };
 function parseRequest(v: unknown): Request | { id: string | number | null; error: RpcError } {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return { id: null, error: invalidReq() };
-  const o = v as Record<string, unknown>;
-  let id: string | number | null = null;
-  if (Object.hasOwn(o, "id")) {
-    try { id = rid(o.id); } catch { id = null; }
+  const envelope = requestEnvelopeSchema.safeParse(v);
+  if (!envelope.success) {
+    const candidate = requestIdSchema.safeParse(v);
+    return { id: candidate.success ? candidate.data.id : null, error: invalidReq() };
   }
-  if (!Object.keys(o).every((k) => ["jsonrpc", "id", "method", "params"].includes(k))) {
-    return { id, error: invalidReq() };
-  }
-  if (o.jsonrpc !== "2.0" || id === null || typeof o.method !== "string" || !o.method) {
-    return { id, error: invalidReq() };
-  }
-  if (!isMethod(o.method)) return { id, error: methodErr() };
+  const { id, method, params } = envelope.data;
+  if (!isMethod(method)) return { id, error: methodErr() };
   try {
-    return { id, method: o.method, params: paramsVal(o.method, Object.hasOwn(o, "params"), o.params) };
+    return { id, method, params: paramsVal(method, Object.hasOwn(envelope.data, "params"), params) };
   } catch {
     return { id, error: invalidParams() };
   }
@@ -363,7 +348,7 @@ async function serve(duplex: Duplex, handlers: DaemonHandlers): Promise<void> {
   const authorize = (details: AuthorizationDetails): void => {
     if (request.method !== "connect" || closed || answered || authSent || controller.signal.aborted) return;
     let clean: AuthorizationDetails;
-    try { clean = authVal(details); } catch { throw internalErr(); }
+    try { clean = parsed(authSchema, details); } catch { throw internalErr(); }
     let bytes: Uint8Array;
     try {
       bytes = encode({
@@ -465,33 +450,26 @@ export function requestOverConnection<M extends keyof DaemonMethods>(
         return false;
       }
       try {
-        const o = rec(value);
-        if (Object.hasOwn(o, "method")) {
-          const n = exact(o, ["jsonrpc", "method", "params"]);
-          if (method !== "connect" || n.jsonrpc !== "2.0" || n.method !== "authorization") return fail();
-          const p = exact(n.params, ["requestId", "verificationUrl", "userCode"]);
-          if (rid(p.requestId) !== requestId || authReceived) return fail();
-          const details = authVal({ verificationUrl: p.verificationUrl, userCode: p.userCode });
+        if (value === null || typeof value !== "object") return fail();
+        if (Object.hasOwn(value, "method")) {
+          const { params: { requestId: notificationId, ...details } } = parsed(notificationEnvelopeSchema, value);
+          if (method !== "connect" || notificationId !== requestId || authReceived) return fail();
           authReceived = true;
           if (initial !== null) clearTimeout(initial);
           initial = null;
           options?.onAuthorization?.(details);
           return true;
         }
-        const hasResult = Object.hasOwn(o, "result");
-        if (hasResult === Object.hasOwn(o, "error")) return fail();
-        if (hasResult) {
-          if (!hasExact(o, ["jsonrpc", "id", "result"]) || o.jsonrpc !== "2.0" || rid(o.id) !== requestId) {
-            return fail();
-          }
-          const result = resultVal(method, o.result);
+        if (Object.hasOwn(value, "result")) {
+          const { id, result: payload } = parsed(resultEnvelopeSchema, value);
+          if (id !== requestId) return fail();
+          const result = resultVal(method, payload);
           finish(() => resolve(result as DaemonMethods[M]["result"]));
           return false;
         }
-        if (!hasExact(o, ["jsonrpc", "id", "error"]) || o.jsonrpc !== "2.0") return fail();
-        if (rid(o.id) !== requestId) return fail();
-        const e = exact(o.error, ["code", "message"]);
-        finish(() => reject(new RpcError(int(e.code), str(e.message, 1))));
+        const { id, error } = parsed(errorEnvelopeSchema, value);
+        if (id !== requestId) return fail();
+        finish(() => reject(new RpcError(error.code, error.message)));
         return false;
       } catch {
         failWith(invalidResp(), true);
