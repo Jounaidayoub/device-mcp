@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { DaemonUnavailableError, requestDaemon, type DaemonStatus } from "@device-mcp/client";
 
@@ -43,7 +44,7 @@ export function openBrowser(url: string): void {
   if (process.platform === "darwin") return launchDetached("open", [url]);
   if (process.platform === "win32") {
     return launchDetached(
-      "powershell.exe",
+      resolve(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-Command", "Start-Process $env:DEVICE_MCP_OPEN_URL"],
       { ...process.env, DEVICE_MCP_OPEN_URL: url },
     );
@@ -117,19 +118,19 @@ export async function daemonStatusOrNull(): Promise<DaemonStatus | null> {
   catch (error) { if (error instanceof DaemonUnavailableError) return null; throw error; }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export async function ensureDaemon(resume: boolean): Promise<{ status: DaemonStatus; started: boolean }> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const existing = await daemonStatusOrNull();
-    if (existing) return { status: existing, started: false };
+    if (existing?.running) return { status: existing, started: false };
+    if (existing) {
+      await waitForStop();
+      continue;
+    }
     const outcome = await launchDaemon(resume);
     const deadline = Date.now() + (outcome === "started" ? 2000 : 5000);
     while (Date.now() < deadline) {
       const status = await daemonStatusOrNull();
-      if (status) return { status, started: outcome === "started" };
+      if (status?.running) return { status, started: outcome === "started" };
       await sleep(50);
     }
   }
@@ -139,9 +140,14 @@ export async function ensureDaemon(resume: boolean): Promise<{ status: DaemonSta
 export async function stopDaemonAndWait(): Promise<"stopped" | "not-running"> {
   try { await requestDaemon("stop", undefined); }
   catch (error) { if (error instanceof DaemonUnavailableError) return "not-running"; throw error; }
-  const deadline = Date.now() + 5000;
+  await waitForStop();
+  return "stopped";
+}
+
+async function waitForStop(): Promise<void> {
+  const deadline = Date.now() + (process.platform === "win32" ? 35_000 : 20_000);
   while (Date.now() < deadline) {
-    try { if (!(await daemonStatusOrNull())) return "stopped"; } catch {}
+    try { if (!(await daemonStatusOrNull())) return; } catch {}
     await sleep(25);
   }
   throw new Error("daemon did not stop in time");

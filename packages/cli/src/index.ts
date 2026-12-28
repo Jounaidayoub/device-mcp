@@ -273,7 +273,7 @@ async function main(): Promise<void> {
   const [command = "", ...args] = process.argv.slice(2);
   if (!command || command === "--help" || command === "-h" || command === "help") return console.log(usage);
   if (command === "--version") return console.log(manifest.version);
-  const run = commands[command];
+  const run = Object.hasOwn(commands, command) ? commands[command] : undefined;
   if (!run) {
     console.error(usage);
     process.exit(1);
