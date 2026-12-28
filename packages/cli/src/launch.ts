@@ -4,12 +4,18 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { DaemonUnavailableError, requestDaemon, type DaemonStatus } from "@device-mcp/client";
+import { DaemonUnavailableError, RpcError, requestDaemon, type DaemonStatus } from "@device-mcp/client";
 
 const SIGNAL_PREFIX = "@@device-mcp-daemon@@";
 export const DAEMON_CHILD_ENV = "DEVICE_MCP_DAEMON_CHILD";
 export const DAEMON_RESUME_ENV = "DEVICE_MCP_DAEMON_RESUME";
 export type DaemonChildSignal = { type: "ready" } | { type: "already-running" } | { type: "error"; message: string };
+
+let entryUrl = new URL("./index.js", import.meta.url).href;
+
+export function setCliEntryUrl(url: string): void {
+  entryUrl = url;
+}
 
 export function isDaemonChild(): boolean {
   return process.env[DAEMON_CHILD_ENV] === "1";
@@ -54,12 +60,11 @@ export function openBrowser(url: string): void {
 
 export function daemonLaunchCommand(): { command: string; args: string[] } {
   const script = process.argv[1];
-  const virtual = (script?.includes("$bunfs") ?? false) || import.meta.url.includes("$bunfs");
+  const virtualEntry = /(?:^|[/\\])(?:\$bunfs|~bun)(?:[/\\]|$)/i;
+  const virtual = virtualEntry.test(script ?? "") || virtualEntry.test(decodeURI(entryUrl));
   const standalone = process.versions.bun !== undefined && (virtual || !script || !existsSync(script));
   if (standalone) return { command: resolve(process.execPath), args: [] };
-  const compiled = fileURLToPath(new URL("./index.js", import.meta.url));
-  const entry = existsSync(compiled) ? compiled : fileURLToPath(new URL("./index.ts", import.meta.url));
-  return { command: resolve(process.execPath), args: [entry] };
+  return { command: resolve(process.execPath), args: [fileURLToPath(entryUrl)] };
 }
 
 function firstSignal(child: ChildProcess): Promise<DaemonChildSignal> {
@@ -76,8 +81,8 @@ function firstSignal(child: ChildProcess): Promise<DaemonChildSignal> {
   const onError = (error: Error) => finish(error);
   const onClose = (code: number | null, signal: NodeJS.Signals | null) =>
     finish(new Error(`daemon exited during startup (${signal ?? `code ${code ?? "unknown"}`})`));
-  rl.once("line", (line) => {
-    if (!line.startsWith(SIGNAL_PREFIX)) return finish(new Error("invalid daemon readiness"));
+  rl.on("line", (line) => {
+    if (!line.startsWith(SIGNAL_PREFIX)) return;
     try {
       const s = JSON.parse(line.slice(SIGNAL_PREFIX.length)) as { type?: unknown; message?: unknown };
       if (s.type === "ready" || s.type === "already-running") return finish(null, s.type === "ready" ? { type: "ready" } : { type: "already-running" });
@@ -115,7 +120,14 @@ export async function launchDaemon(resume: boolean): Promise<"started" | "alread
 
 export async function daemonStatusOrNull(): Promise<DaemonStatus | null> {
   try { return await requestDaemon("status", undefined); }
-  catch (error) { if (error instanceof DaemonUnavailableError) return null; throw error; }
+  catch (error) {
+    if (error instanceof DaemonUnavailableError || isClosedRequest(error)) return null;
+    throw error;
+  }
+}
+
+function isClosedRequest(error: unknown): boolean {
+  return error instanceof RpcError && error.code === -32002;
 }
 
 export async function ensureDaemon(resume: boolean): Promise<{ status: DaemonStatus; started: boolean }> {
@@ -139,7 +151,10 @@ export async function ensureDaemon(resume: boolean): Promise<{ status: DaemonSta
 
 export async function stopDaemonAndWait(): Promise<"stopped" | "not-running"> {
   try { await requestDaemon("stop", undefined); }
-  catch (error) { if (error instanceof DaemonUnavailableError) return "not-running"; throw error; }
+  catch (error) {
+    if (error instanceof DaemonUnavailableError) return "not-running";
+    if (!isClosedRequest(error)) throw error;
+  }
   await waitForStop();
   return "stopped";
 }
