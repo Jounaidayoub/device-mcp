@@ -87,13 +87,23 @@ jobs:
         run: |
           set -euo pipefail
           smoke_dir="$(mktemp -d)"
-          trap 'rm -rf "$smoke_dir"' EXIT
           mkdir -p "$smoke_dir/app" "$smoke_dir/cwd"
           tar -C "$smoke_dir/app" -xzf release/device-mcp-linux-x64.tar.gz
           test -f "$smoke_dir/app/photon_rs_bg.wasm"
+          export DEVICE_MCP_CONFIG_DIR="$smoke_dir/config"
+          export DEVICE_MCP_RUNTIME_DIR="$smoke_dir/runtime"
+          export GATEWAY_URL=http://localhost:9
+          cli="$smoke_dir/app/device-mcp"
+          trap '"$cli" stop >/dev/null 2>&1 || true; rm -rf "$smoke_dir"' EXIT
           expected_version="$(node -p 'JSON.parse(require("node:fs").readFileSync("packages/cli/package.json", "utf8")).version')"
-          actual_version="$(cd "$smoke_dir/cwd" && "$smoke_dir/app/device-mcp" --version)"
+          cd "$smoke_dir/cwd"
+          actual_version="$("$cli" --version)"
           test "$actual_version" = "$expected_version"
+          "$cli" start
+          "$cli" status | jq -e '.running and (.connected | not) and (.registered | not)'
+          "$cli" restart
+          "$cli" stop
+          "$cli" status | jq -e '.running | not'
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
