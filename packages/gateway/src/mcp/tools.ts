@@ -6,15 +6,22 @@ import {
   type ToolNamespace,
 } from "@device-mcp/codemode";
 import type { JsonObject, ToolCallResult } from "@device-mcp/core";
+import type { ActivityOutcome, GatewayActivity } from "../activity/events";
 import type { GatewayConfig } from "../env.js";
-import type { Device, UserDevices } from "./devices";
+import type { Device, DeviceCallContext, UserDevices } from "./devices";
 import { CODE_MODE_USAGE_HINT } from "./guide";
 
 export interface ToolSpec {
   name: string;
   description: string;
-  inputSchema: z.ZodType;
+  inputSchema: z.ZodType<JsonObject>;
   handler(args: JsonObject, signal: AbortSignal): Promise<ToolCallResult>;
+}
+
+export interface BuildToolsOptions extends Partial<GatewayConfig> {
+  readonly ownerId?: string;
+  readonly oauthAppId?: string;
+  readonly activity?: GatewayActivity;
 }
 
 const RESERVED_ROOT_NAMES = new Set(["list_devices", "search"]);
@@ -59,7 +66,11 @@ function assignDeviceNamespaces(
   return map;
 }
 
-function adaptDevicesToEntries(devices: UserDevices, namespaceById: ReadonlyMap<string, string>): ToolEntry[] {
+function adaptDevicesToEntries(
+  devices: UserDevices,
+  namespaceById: ReadonlyMap<string, string>,
+  context?: DeviceCallContext,
+): ToolEntry[] {
   const all = devices.list();
   const online = all.filter((dev) => dev.online);
 
@@ -106,7 +117,7 @@ function adaptDevicesToEntries(devices: UserDevices, namespaceById: ReadonlyMap<
         inputSchema: tool.inputSchema,
         ...(PINNED_DEVICE_TOOLS.has(tool.name) ? { pinned: true } : {}),
         execute(args, signal) {
-          return dev.call(tool.name, args, signal);
+          return dev.call(tool.name, args, signal, context);
         },
       }),
     ),
@@ -176,22 +187,87 @@ async function takeCatalogNotice(
   return text;
 }
 
+function resultText(result: ToolCallResult): string {
+  return result.content
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("\n");
+}
+
+function executionOutcome(
+  result: ToolCallResult,
+  signal: AbortSignal,
+): ActivityOutcome {
+  if (!result.isError) return "succeeded";
+  if (signal.aborted) return "cancelled";
+  if (resultText(result).startsWith("TimeoutExceeded:")) return "timed_out";
+  return "failed";
+}
+
 export function buildTools(
   devices: UserDevices,
-  options: Partial<GatewayConfig> = {},
+  options: BuildToolsOptions = {},
 ): ToolSpec[] {
   const online = devices.list().filter((dev) => dev.online);
   const namespaceById = assignDeviceNamespaces(online);
   const entries = adaptDevicesToEntries(devices, namespaceById);
   const tool = createCodeModeTool(entries, options.codemode);
+  const ownerId = options.ownerId ?? "";
+  const oauthAppId = options.oauthAppId;
+  const activity = options.activity;
   return [
     {
       name: tool.definition.name,
       description: `${tool.definition.description}\n\n${CODE_MODE_USAGE_HINT}`,
       inputSchema: codeModeInputSchema,
       async handler(args, signal) {
-        const code = typeof args.code === "string" ? args.code : "";
-        const result = await tool.execute(code, signal);
+        const code = codeModeInputSchema.safeParse(args).data?.code ?? "";
+        const executionId = crypto.randomUUID();
+        const startedAt = Date.now();
+        activity?.publish({
+          type: "execution.started",
+          at: startedAt,
+          ownerId,
+          executionId,
+          ...(oauthAppId !== undefined ? { oauthAppId } : {}),
+          ...(activity?.capture.code ? { code } : {}),
+        });
+        let result: ToolCallResult;
+        try {
+          const runEntries = adaptDevicesToEntries(devices, namespaceById, {
+            executionId,
+            oauthAppId,
+          });
+          const runTool = createCodeModeTool(runEntries, options.codemode);
+          result = await runTool.execute(code, signal);
+        } catch (error) {
+          const endedAt = Date.now();
+          activity?.publish({
+            type: "execution.ended",
+            at: endedAt,
+            ownerId,
+            executionId,
+            oauthAppId,
+            outcome: signal.aborted ? "cancelled" : "failed",
+            detail: activity.capture.errors && error instanceof Error ? error.message : undefined,
+            durationMs: endedAt - startedAt,
+          });
+          throw error;
+        }
+        const endedAt = Date.now();
+        activity?.publish({
+          type: "execution.ended",
+          at: endedAt,
+          ownerId,
+          executionId,
+          ...(oauthAppId !== undefined ? { oauthAppId } : {}),
+          outcome: executionOutcome(result, signal),
+          ...(activity?.capture.output ? { output: result } : {}),
+          ...(result.isError && activity?.capture.errors
+            ? { detail: resultText(result) }
+            : {}),
+          durationMs: endedAt - startedAt,
+        });
         const notice = await takeCatalogNotice(
           devices,
           namespaceById,

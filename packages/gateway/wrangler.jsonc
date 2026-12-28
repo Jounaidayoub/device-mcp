@@ -17,7 +17,10 @@
   "secrets": {
     "required": ["BETTER_AUTH_SECRET"]
   },
-  "observability": { "enabled": true },
+  "observability": {
+    "redact_query_string": true,
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
   "upload_source_maps": true,
   "assets": {
     "directory": "./test-ui",
@@ -27,6 +30,7 @@
       "/api/*",
       "/devices",
       "/devices/*",
+      "/activity",
       "/device",
       "/device/*",
       "/mcp",

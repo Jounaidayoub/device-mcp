@@ -1,25 +1,36 @@
 import { Hono, type Context } from "hono";
+import { z } from "zod";
+import { createGatewayActivity } from "./activity/observe";
 import { createAuth, publicGatewayUrl } from "./auth";
 import { createDb } from "./db";
 import { findDeviceByToken, registerDevice } from "./devices";
 import { mcpRouter } from "./mcp";
 import { DeviceChannel } from "./deviceChannel";
 import type { Env } from "./env";
+import { activityRoutes } from "./routes/activity";
 import { deviceRoutes } from "./routes/devices";
 import { testUi } from "./testUi";
 
 export { DeviceChannel };
 
 const app = new Hono<{ Bindings: Env }>();
+const registrationBody = z.object({
+  name: z.string().min(1),
+  platform: z.string().min(1),
+});
 
 app.get("/", (c) => c.redirect("/dashboard"));
 app.get("/health", (c) => c.json({ ok: true }));
 
 app.route("/", deviceRoutes);
+app.route("/", activityRoutes);
 app.route("/", testUi);
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => {
-  const auth = createAuth(c.env, new URL(c.req.url).origin);
+  const activity = createGatewayActivity(c.env, (task) =>
+    c.executionCtx.waitUntil(task),
+  );
+  const auth = createAuth(c.env, new URL(c.req.url).origin, activity);
   return auth.handler(c.req.raw);
 });
 
@@ -52,24 +63,16 @@ app.post("/devices/register", async (c) => {
   const auth = createAuth(c.env, new URL(c.req.url).origin);
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!session) return c.json({ error: "unauthorized" }, 401);
-  const body = (await c.req.json().catch(() => null)) as {
-    name?: unknown;
-    platform?: unknown;
-  } | null;
-  if (
-    !body ||
-    typeof body.name !== "string" ||
-    body.name.length === 0 ||
-    typeof body.platform !== "string" ||
-    body.platform.length === 0
-  ) {
+  const body = registrationBody.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) {
     return c.json({ error: "name and platform are required" }, 400);
   }
   const device = await registerDevice(
     c.env,
     session.user.id,
-    body.name,
-    body.platform,
+    body.data.name,
+    body.data.platform,
+    createGatewayActivity(c.env, (task) => c.executionCtx.waitUntil(task)),
   );
   return c.json(device, 201);
 });

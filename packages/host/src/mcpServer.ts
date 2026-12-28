@@ -1,17 +1,17 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ChildProcess } from "node:child_process";
+import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
 import type { Tool } from "@modelcontextprotocol/client";
+import { contentSchema, jsonObjectSchema, toolCallResultSchema } from "@device-mcp/core";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import type {
-  JsonObject,
-  ToolCallContent,
-  ToolCallResult,
-  ToolDefinition,
-} from "@device-mcp/core";
+import type { ToolCallContent, ToolCallResult, ToolDefinition } from "@device-mcp/core";
+import type { HostActivity } from "./activity/events.js";
+import { emitHostActivity } from "./activity/observe.js";
 import type { McpExecutor, McpServerConfig } from "./mcp.js";
 
 export interface StartMcpServerOptions {
+  activity?: HostActivity;
   drainTimeoutMs?: number;
   listChangedDebounceMs?: number;
   stderr?: "ignore" | "inherit";
@@ -50,25 +50,17 @@ class ManagedStdioTransport extends StdioClientTransport {
   }
 }
 
-interface RawBlock {
-  type: string;
-  text?: string;
-  data?: string;
-  mimeType?: string;
-}
+const mcpResultSchema = toolCallResultSchema.extend({
+  content: z.array(z.unknown()).catch([]).default([]),
+  structuredContent: toolCallResultSchema.shape.structuredContent.catch(undefined),
+  isError: toolCallResultSchema.shape.isError.catch(undefined),
+});
 
-function toContent(blocks: readonly RawBlock[]): ToolCallContent[] {
+function toContent(blocks: readonly unknown[]): ToolCallContent[] {
   const content: ToolCallContent[] = [];
   for (const block of blocks) {
-    if (block.type === "text" && typeof block.text === "string") {
-      content.push({ type: "text", text: block.text });
-    } else if (
-      block.type === "image" &&
-      typeof block.data === "string" &&
-      typeof block.mimeType === "string"
-    ) {
-      content.push({ type: "image", data: block.data, mimeType: block.mimeType });
-    }
+    const parsed = contentSchema.safeParse(block);
+    if (parsed.success) content.push(parsed.data);
   }
   return content;
 }
@@ -78,15 +70,18 @@ function mapTools(
   list: readonly Tool[],
 ): { tools: ToolDefinition[]; originals: Map<string, string> } {
   const originals = new Map<string, string>();
-  const tools: ToolDefinition[] = list.map((tool) => {
+  const tools: ToolDefinition[] = [];
+  for (const tool of list) {
+    const schema = jsonObjectSchema.safeParse(tool.inputSchema);
+    if (!schema.success) continue;
     const prefixed = `${serverName}_${tool.name}`;
     originals.set(prefixed, tool.name);
-    return {
+    tools.push({
       name: prefixed,
       description: tool.description ?? "",
-      inputSchema: tool.inputSchema as JsonObject,
-    };
-  });
+      inputSchema: schema.data,
+    });
+  }
   return { tools, originals };
 }
 
@@ -95,8 +90,14 @@ export async function startMcpServer(
   config: McpServerConfig,
   options: StartMcpServerOptions = {},
 ): Promise<McpExecutor> {
+  const activity = options.activity;
   const [command, ...args] = config.command;
   if (!command) {
+    emitHostActivity(activity, {
+      type: "mcp.failed",
+      serverName: name,
+      outcome: "start_failed",
+    });
     throw new Error("command is empty");
   }
   let tools: ToolDefinition[] = [];
@@ -118,6 +119,11 @@ export async function startMcpServer(
             onChanged(error: Error | null, updated: Tool[] | null): void {
               if (closed) return;
               if (error) {
+                emitHostActivity(activity, {
+                  type: "mcp.failed",
+                  serverName: name,
+                  outcome: "refresh_failed",
+                });
                 options.onError?.(error);
                 return;
               }
@@ -136,10 +142,25 @@ export async function startMcpServer(
     listChanged ? { listChanged } : undefined,
   );
   client.onerror = (error) => {
-    if (!closed) options.onError?.(error);
+    if (closed) return;
+    if (ready) {
+      emitHostActivity(activity, {
+        type: "mcp.failed",
+        serverName: name,
+        outcome: "transport_error",
+      });
+    }
+    options.onError?.(error);
   };
   client.onclose = () => {
     if (closed) return;
+    if (ready) {
+      emitHostActivity(activity, {
+        type: "mcp.failed",
+        serverName: name,
+        outcome: "closed",
+      });
+    }
     const error = new Error(`mcp server ${name} closed`);
     if (options.onDead) options.onDead(error);
     else options.onError?.(error);
@@ -164,6 +185,7 @@ export async function startMcpServer(
     tools = mapped.tools;
     originals = mapped.originals;
     ready = true;
+    emitHostActivity(activity, { type: "mcp.started", serverName: name, toolCount: tools.length });
     const notifyDrained = (): void => {
       if (activeCalls !== 0) return;
       for (const wake of drainWaiters) wake();
@@ -207,20 +229,13 @@ export async function startMcpServer(
             { name: original, arguments: toolArgs },
             signal ? { signal } : undefined,
           );
-          const structured = (result as { structuredContent?: unknown })
-            .structuredContent;
+          const parsed = mcpResultSchema.safeParse(result);
+          if (!parsed.success) throw new Error("Invalid MCP tool result");
+          const { content, structuredContent, isError } = parsed.data;
           return {
-            content: toContent(
-              ((result as { content?: unknown }).content ?? []) as RawBlock[],
-            ),
-            ...(structured !== null &&
-            typeof structured === "object" &&
-            !Array.isArray(structured)
-              ? { structuredContent: structured as Record<string, unknown> }
-              : {}),
-            ...((result as { isError?: boolean }).isError !== undefined
-              ? { isError: (result as { isError?: boolean }).isError as boolean }
-              : {}),
+            content: toContent(content),
+            ...(structuredContent !== undefined ? { structuredContent } : {}),
+            ...(isError !== undefined ? { isError } : {}),
           };
         } finally {
           activeCalls -= 1;
@@ -234,12 +249,18 @@ export async function startMcpServer(
           await waitForDrain();
           await client.close().catch(() => {});
           await transport.close().catch(() => {});
+          emitHostActivity(activity, { type: "mcp.stopped", serverName: name });
         })();
         return closingPromise;
       },
     };
   } catch (error) {
     closed = true;
+    emitHostActivity(activity, {
+      type: "mcp.failed",
+      serverName: name,
+      outcome: "start_failed",
+    });
     await client.close().catch(() => {});
     await transport.close().catch(() => {});
     throw error;

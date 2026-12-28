@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
 import { createCodingTools } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/index.js";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
@@ -16,6 +17,9 @@ import type {
   ToolCallResult,
   ToolDefinition,
 } from "@device-mcp/core";
+import type { CallOutcome, HostActivity } from "./activity/events.js";
+import { gatewayDisconnectReason } from "./activity/events.js";
+import { emitHostActivity } from "./activity/observe.js";
 import type { McpCatalog, McpExecutor } from "./mcp.js";
 
 export interface DeviceHostOptions {
@@ -26,11 +30,13 @@ export interface DeviceHostOptions {
   mcpCatalog?: McpCatalog;
   maxInlineOutputBytes?: number;
   spillDir?: string;
+  activity?: HostActivity;
 }
 
 export const DEFAULT_MAX_INLINE_OUTPUT_BYTES = 65_536;
 
 const MCP_INSTRUCTIONS_TOOL = "mcp_instructions";
+const instructionsServer = z.string().trim().optional();
 const MCP_INSTRUCTIONS_MAX_CHARS = 4_000;
 const MCP_INSTRUCTIONS_SUMMARY_MAX_CHARS = 160;
 const MCP_INSTRUCTIONS_TITLE_MAX_CHARS = 80;
@@ -58,6 +64,20 @@ export interface DeviceHost {
   subscribe(listener: (info: DeviceInfo) => void): () => void;
   execute(input: ToolCallInput, signal?: AbortSignal): Promise<ToolCallResult>;
   close?(): Promise<void> | void;
+}
+
+function failedCallOutcome(error: unknown, signal?: AbortSignal): CallOutcome {
+  if (error instanceof ToolNotFoundError) return "not_found";
+  const cause = error instanceof ToolExecutionError ? error.cause : error;
+  if (
+    signal?.aborted &&
+    (cause === signal.reason ||
+      (cause instanceof Error &&
+        (cause.name === "AbortError" || cause.message === "Operation aborted")))
+  ) {
+    return signal.reason === gatewayDisconnectReason ? "interrupted" : "cancelled";
+  }
+  return "failed";
 }
 
 function toToolCallResult(result: AgentToolResult): ToolCallResult {
@@ -205,14 +225,14 @@ function readInstructions(
   servers: readonly McpServerEntry[],
   args: JsonObject,
 ): ToolCallResult {
-  const serverArg = args.server;
-  if (serverArg !== undefined && typeof serverArg !== "string") {
+  const serverArg = instructionsServer.safeParse(args.server);
+  if (!serverArg.success) {
     return {
       content: [{ type: "text", text: "Expected server to be a string." }],
       isError: true,
     };
   }
-  const requested = serverArg?.trim();
+  const requested = serverArg.data;
   if (!requested) {
     const items = servers.map(
       ({ executor, title, description, summary, instructions }) => ({
@@ -280,6 +300,7 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
   const builtInNames = new Set(byName.keys());
   const platform = process.platform;
   const mcpCatalog = options.mcpCatalog;
+  const activity = options.activity;
   const staticExecutors = options.mcp ?? [];
   const currentExecutors = (): readonly McpExecutor[] =>
     mcpCatalog ? mcpCatalog.executors() : staticExecutors;
@@ -307,6 +328,10 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
     const changed = !isDeepStrictEqual(snapshot.info.tools, next.info.tools);
     snapshot = next;
     if (!changed) return;
+    emitHostActivity(activity, {
+      type: "mcp.catalog_changed",
+      toolCount: next.info.tools.length,
+    });
     for (const listener of [...listeners]) {
       try {
         listener(next.info);
@@ -316,6 +341,44 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
   if (mcpCatalog) {
     unsubscribeCatalog = mcpCatalog.subscribe(rebuild);
   }
+  const invoke: DeviceHost["execute"] = async (input, signal) => {
+    const current = snapshot;
+    if (current.servers.length > 0 && input.name === MCP_INSTRUCTIONS_TOOL) {
+      return readInstructions(current.servers, input.arguments);
+    }
+    const proxied = current.mcpByName.get(input.name);
+    if (proxied) {
+      try {
+        const res = await proxied.execute(input.name, input.arguments, signal);
+        return spillLargeTextResult(
+          res,
+          maxInlineOutputBytes,
+          input.id,
+          options.name,
+          spillDir,
+        );
+      } catch (error) {
+        throw new ToolExecutionError(input.id, input.name, error);
+      }
+    }
+    const tool = byName.get(input.name);
+    if (!tool) {
+      throw new ToolNotFoundError(input.name);
+    }
+    try {
+      const result = await tool.execute(input.id, input.arguments, signal);
+      return spillLargeTextResult(
+        toToolCallResult(result),
+        maxInlineOutputBytes,
+        input.id,
+        options.name,
+        spillDir,
+      );
+    } catch (error) {
+      throw new ToolExecutionError(input.id, input.name, error);
+    }
+  };
+  emitHostActivity(activity, { type: "host.started" });
   return {
     get info(): DeviceInfo {
       return snapshot.info;
@@ -330,44 +393,43 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
         listeners.delete(listener);
       };
     },
-    async execute(
-      input: ToolCallInput,
-      signal?: AbortSignal,
-    ): Promise<ToolCallResult> {
-      const current = snapshot;
-      if (current.servers.length > 0 && input.name === MCP_INSTRUCTIONS_TOOL) {
-        return readInstructions(current.servers, input.arguments);
-      }
-      const proxied = current.mcpByName.get(input.name);
-      if (proxied) {
-        try {
-          const res = await proxied.execute(input.name, input.arguments, signal);
-          return spillLargeTextResult(
-            res,
-            maxInlineOutputBytes,
-            input.id,
-            options.name,
-            spillDir,
-          );
-        } catch (error) {
-          throw new ToolExecutionError(input.id, input.name, error);
-        }
-      }
-      const tool = byName.get(input.name);
-      if (!tool) {
-        throw new ToolNotFoundError(input.name);
-      }
+    async execute(input, signal) {
+      if (!activity) return invoke(input, signal);
+      const started = performance.now();
+      const call = {
+        callId: input.id,
+        toolName: input.name,
+        operation: input.name === MCP_INSTRUCTIONS_TOOL ? "discovery" : "device",
+      } as const;
+      emitHostActivity(activity, {
+        ...call,
+        type: "call.started",
+        arguments: activity.capture.arguments ? input.arguments : undefined,
+      });
       try {
-        const result = await tool.execute(input.id, input.arguments, signal);
-        return spillLargeTextResult(
-          toToolCallResult(result),
-          maxInlineOutputBytes,
-          input.id,
-          options.name,
-          spillDir,
-        );
+        const result = await invoke(input, signal);
+        emitHostActivity(activity, {
+          ...call,
+          type: "call.ended",
+          durationMs: performance.now() - started,
+          outcome: result.isError ? "tool_error" : "succeeded",
+          output: activity.capture.output ? result : undefined,
+          detail: activity.capture.errors && result.isError
+            ? result.content.flatMap((block) => block.type === "text" ? [block.text] : [])
+            : undefined,
+        });
+        return result;
       } catch (error) {
-        throw new ToolExecutionError(input.id, input.name, error);
+        emitHostActivity(activity, {
+          ...call,
+          type: "call.ended",
+          durationMs: performance.now() - started,
+          outcome: failedCallOutcome(error, signal),
+          detail: activity.capture.errors && error instanceof Error
+            ? error.message
+            : undefined,
+        });
+        throw error;
       }
     },
     async close(): Promise<void> {
@@ -376,13 +438,17 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       unsubscribeCatalog?.();
       unsubscribeCatalog = null;
       listeners.clear();
-      if (mcpCatalog) {
-        await mcpCatalog.close();
-        return;
+      try {
+        if (mcpCatalog) {
+          await mcpCatalog.close();
+        } else {
+          await Promise.all(
+            staticExecutors.map((executor) => executor.close().catch(() => {})),
+          );
+        }
+      } finally {
+        emitHostActivity(activity, { type: "host.stopped" });
       }
-      await Promise.all(
-        staticExecutors.map((executor) => executor.close().catch(() => {})),
-      );
     },
   };
 }

@@ -1,21 +1,25 @@
 import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
 import type {
   JsonObject,
   ToolCallResult,
   ToolDefinition,
 } from "@device-mcp/core";
+import type { HostActivity } from "./activity/events.js";
+import { emitHostActivity } from "./activity/observe.js";
 import { startMcpServer } from "./mcpServer.js";
 import { watchConfig } from "./watchConfig.js";
 import type { ConfigWatcher } from "./watchConfig.js";
 
-export interface McpServerConfig {
-  command: string[];
-  env?: Record<string, string>;
-  cwd?: string;
-  enabled?: boolean;
-}
-
-export type McpServers = Record<string, McpServerConfig>;
+const mcpServerConfigSchema = z.object({
+  command: z.array(z.string()).min(1),
+  env: z.record(z.string(), z.string()).optional(),
+  cwd: z.string().optional(),
+  enabled: z.boolean().optional(),
+});
+export const mcpServersSchema = z.record(z.string(), mcpServerConfigSchema);
+export type McpServerConfig = z.infer<typeof mcpServerConfigSchema>;
+export type McpServers = z.infer<typeof mcpServersSchema>;
 
 export interface McpExecutor {
   readonly name: string;
@@ -33,6 +37,7 @@ export interface McpExecutor {
 
 export interface StartMcpOptions {
   onError?(serverName: string, error: unknown): void;
+  activity?: HostActivity;
 }
 
 export interface McpCatalog {
@@ -43,7 +48,7 @@ export interface McpCatalog {
 }
 
 export interface StartMcpCatalogOptions {
-  readConfig(): Promise<McpServers>;
+  readConfig(): Promise<unknown>;
   configPath?: string;
   pollIntervalMs?: number;
   debounceMs?: number;
@@ -53,6 +58,7 @@ export interface StartMcpCatalogOptions {
   signal?: AbortSignal;
   onError?(serverName: string, error: unknown): void;
   onConfigError?(error: unknown): void;
+  activity?: HostActivity;
 }
 
 interface CatalogEntry {
@@ -61,59 +67,6 @@ interface CatalogEntry {
   executor: McpExecutor | null;
   dead: boolean;
   deadError: unknown;
-}
-
-function validateServers(value: unknown): McpServers {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("MCP config must be an object");
-  }
-  const servers: McpServers = {};
-  for (const [name, raw] of Object.entries(value)) {
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-      throw new Error(`MCP server "${name}" config must be an object`);
-    }
-    const entry = raw as Record<string, unknown>;
-    const command = entry.command;
-    if (
-      !Array.isArray(command) ||
-      command.length === 0 ||
-      !command.every((part) => typeof part === "string")
-    ) {
-      throw new Error(`MCP server "${name}" needs a non-empty command array`);
-    }
-    let env: Record<string, string> | undefined;
-    if (entry.env !== undefined) {
-      if (
-        typeof entry.env !== "object" ||
-        entry.env === null ||
-        Array.isArray(entry.env)
-      ) {
-        throw new Error(`MCP server "${name}" env must be an object`);
-      }
-      env = {};
-      for (const [key, val] of Object.entries(entry.env)) {
-        if (typeof val !== "string") {
-          throw new Error(`MCP server "${name}" env values must be strings`);
-        }
-        env[key] = val;
-      }
-    }
-    if (entry.cwd !== undefined && typeof entry.cwd !== "string") {
-      throw new Error(`MCP server "${name}" cwd must be a string`);
-    }
-    if (entry.enabled !== undefined && typeof entry.enabled !== "boolean") {
-      throw new Error(`MCP server "${name}" enabled must be a boolean`);
-    }
-    servers[name] = {
-      command: [...(command as string[])],
-      ...(env !== undefined ? { env } : {}),
-      ...(entry.cwd !== undefined ? { cwd: entry.cwd as string } : {}),
-      ...(entry.enabled !== undefined
-        ? { enabled: entry.enabled as boolean }
-        : {}),
-    };
-  }
-  return servers;
 }
 
 function compareNames(a: string, b: string): number {
@@ -139,7 +92,7 @@ export async function startMcpServers(
   const started = await Promise.all(
     entries.map(async ([name, config]) => {
       try {
-        return await startMcpServer(name, config);
+        return await startMcpServer(name, config, { activity: options.activity });
       } catch (error) {
         options.onError?.(name, error);
         return null;
@@ -180,9 +133,8 @@ export async function startMcpCatalog(
     void closeExecutor(entry.executor);
   };
 
-  const reconcile = async (): Promise<void> => {
+  const reconcile = async (servers: McpServers): Promise<void> => {
     if (closing || options.signal?.aborted) return;
-    const servers = validateServers(await options.readConfig());
     const desired = Object.entries(servers)
       .filter(([, config]) => config.enabled !== false)
       .sort(([a], [b]) => compareNames(a, b));
@@ -207,6 +159,7 @@ export async function startMcpCatalog(
       };
       try {
         const executor = await startMcpServer(name, config, {
+          activity: options.activity,
           ...(options.drainTimeoutMs !== undefined
             ? { drainTimeoutMs: options.drainTimeoutMs }
             : {}),
@@ -247,10 +200,32 @@ export async function startMcpCatalog(
   };
 
   const doReload = async (): Promise<void> => {
+    if (closing || options.signal?.aborted) return;
+    let servers: McpServers;
     try {
-      await reconcile();
+      const parsed = mcpServersSchema.safeParse(await options.readConfig());
+      if (!parsed.success) throw new Error("Invalid MCP server configuration");
+      servers = parsed.data;
     } catch (error) {
+      emitHostActivity(options.activity, {
+        type: "host.config_reload_failed",
+        outcome: "invalid_config",
+      });
       options.onConfigError?.(error);
+      return;
+    }
+    try {
+      await reconcile(servers);
+    } catch (error) {
+      emitHostActivity(options.activity, {
+        type: "host.config_reload_failed",
+        outcome: "reload_failed",
+      });
+      options.onConfigError?.(error);
+      return;
+    }
+    if (!closing && !options.signal?.aborted) {
+      emitHostActivity(options.activity, { type: "host.config_reloaded" });
     }
   };
 

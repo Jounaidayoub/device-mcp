@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import type { DaemonStatus } from "@device-mcp/client";
+import { z } from "zod";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 const cliDist = path.join(repoRoot, "packages/cli/dist/index.js");
@@ -15,6 +16,9 @@ const cliExecutable = binary ? path.resolve(binary) : process.execPath;
 const cliPrefix = binary ? [] : [cliDist];
 const gatewaySecret = "cli-test-secret-32-characters-long!!";
 let baseUrl = "";
+const activityPage = z.object({
+  events: z.array(z.looseObject({ type: z.string(), deviceId: z.string().optional() })),
+});
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -761,11 +765,30 @@ describe("CLI lifecycle with a local Worker", () => {
         false,
       );
       assert.equal(logResult.output.includes(owner.token), false);
+      assert.match(logResult.output, /gateway\.connected/);
       assert.equal(readCredentialRaw(state), credentialBefore);
       const devices = await listDevices(owner);
       assert.equal(devices.length, 1);
       assert.equal(devices[0]?.id, connected.deviceId);
       assert.equal(devices[0]?.online, true);
+      const deadline = Date.now() + 5_000;
+      let eventTypes: string[] = [];
+      while (Date.now() < deadline) {
+        const history = await requestJson(
+          baseUrl,
+          "/activity",
+          { method: "GET", headers: { Authorization: `Bearer ${owner.token}` } },
+          owner.cookieHeader,
+        );
+        assert.equal(history.status, 200);
+        const { events } = activityPage.parse(history.body);
+        assert.equal(JSON.stringify(events).includes(String(parsedCredential.deviceToken)), false);
+        eventTypes = events.filter((event) => event.deviceId === connected.deviceId).map((event) => event.type);
+        if (eventTypes.includes("device.registered") && eventTypes.includes("device.connected")) break;
+        await sleep(50);
+      }
+      assert.ok(eventTypes.includes("device.registered"));
+      assert.ok(eventTypes.includes("device.connected"));
     } finally {
       await cleanupState(state);
     }

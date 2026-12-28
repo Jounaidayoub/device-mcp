@@ -23,6 +23,12 @@ export interface Env {
   GATEWAY_SOCKET_STALE_THRESHOLD_MS?: string;
   GATEWAY_ONLINE_PROBE_TIMEOUT_MS?: string;
   GATEWAY_CATALOG_NOTICES?: string;
+  GATEWAY_ACTIVITY_HISTORY?: string | boolean;
+  GATEWAY_ACTIVITY_LOG_LEVEL?: string;
+  GATEWAY_ACTIVITY_CAPTURE_CODE?: string | boolean;
+  GATEWAY_ACTIVITY_CAPTURE_ARGUMENTS?: string | boolean;
+  GATEWAY_ACTIVITY_CAPTURE_OUTPUT?: string | boolean;
+  GATEWAY_ACTIVITY_CAPTURE_ERRORS?: string | boolean;
   DEVICE_CHANNEL: DurableObjectNamespace<DeviceChannel>;
   ASSETS: Fetcher;
 }

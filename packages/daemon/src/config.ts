@@ -3,9 +3,10 @@ import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { z } from "zod";
 import {
   DEFAULT_MAX_INLINE_OUTPUT_BYTES,
-  type McpServerConfig,
+  mcpServersSchema,
   type McpServers,
 } from "@device-mcp/host";
 
@@ -180,6 +181,8 @@ export function deviceRuntimeConfigFromEnv(
   };
 }
 
+const mcpConfigFile = z.object({ servers: mcpServersSchema });
+
 export async function readMcpServers(): Promise<McpServers> {
   const path = mcpConfigPath();
   let raw: string;
@@ -189,30 +192,11 @@ export async function readMcpServers(): Promise<McpServers> {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return {};
   }
-  const parsed: unknown = JSON.parse(raw);
-  const servers =
-    typeof parsed === "object" && parsed !== null
-      ? (parsed as { servers?: unknown }).servers
-      : undefined;
-  if (typeof servers !== "object" || servers === null || Array.isArray(servers)) {
+  const parsed = mcpConfigFile.safeParse(JSON.parse(raw));
+  if (!parsed.success) {
     throw new Error(`${path}: expected { "servers": { ... } }`);
   }
-  const result: McpServers = Object.create(null) as McpServers;
-  for (const [name, value] of Object.entries(servers)) {
-    const entry = value as Partial<McpServerConfig> | null;
-    if (
-      !entry ||
-      typeof entry !== "object" ||
-      Array.isArray(entry) ||
-      !Array.isArray(entry.command) ||
-      entry.command.length === 0 ||
-      !entry.command.every((part) => typeof part === "string")
-    ) {
-      throw new Error(`${path}: server "${name}" needs a non-empty command array`);
-    }
-    result[name] = entry as McpServerConfig;
-  }
-  return result;
+  return parsed.data.servers;
 }
 
 function optionalCredentialString(

@@ -181,6 +181,10 @@ importers:
       '@device-mcp/daemon':
         specifier: workspace:*
         version: link:../daemon
+    devDependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/client: {}
 
@@ -213,6 +217,9 @@ importers:
       '@device-mcp/host':
         specifier: workspace:*
         version: link:../host
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/gateway:
     dependencies:
@@ -280,6 +287,9 @@ importers:
       ws:
         specifier: ^8.22.1
         version: 8.22.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/ws':
         specifier: ^8.18.2

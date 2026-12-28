@@ -1,10 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
+import { z } from "zod";
 import {
   DEVICE_REPLACED_CLOSE_CODE,
   DeviceIdentityMismatchError,
   DeviceOfflineError,
   InvalidWireError,
   ToolExecutionError,
+  deviceInfoSchema,
   parseProtocolMessage,
 } from "@device-mcp/core";
 import type {
@@ -12,26 +14,53 @@ import type {
   ToolCallInput,
   ToolCallResult,
 } from "@device-mcp/core";
+import type { GatewayActivity } from "./activity/events";
+import { activityHistoryEnabled } from "./activity/config";
+import { createGatewayActivity } from "./activity/observe";
+import { findDeviceOwnerById } from "./devices";
 import {
   DEFAULT_SOCKET_STALE_THRESHOLD_MS,
   readGatewayConfig,
   type Env,
 } from "./env";
 
-interface Attachment {
-  deviceId: string;
-  connectionId: string;
-  acceptedAt: number;
-}
+const socketTimeSchema = z.object({ acceptedAt: z.number() });
+const attachmentSchema = socketTimeSchema.extend({
+  deviceId: z.string(),
+  connectionId: z.string(),
+});
+type Attachment = z.infer<typeof attachmentSchema>;
 
 interface Pending {
   resolve: (result: ToolCallResult) => void;
   reject: (error: Error) => void;
 }
 
+const connectionRecordSchema = z.object({
+  connectionId: z.string(),
+  catalogSignature: z.string(),
+  connected: z.boolean(),
+});
+type ConnectionRecord = z.infer<typeof connectionRecordSchema>;
+const noticeSchema = z.string();
+
+type LifecycleType =
+  | "device.connected"
+  | "device.disconnected"
+  | "device.catalog_changed";
+
+interface LifecycleFields {
+  deviceId: string;
+  deviceName?: string;
+  platform?: string;
+  connectionId?: string;
+  toolCount?: number;
+}
+
 const DEFAULT_STALE_THRESHOLD_MS = DEFAULT_SOCKET_STALE_THRESHOLD_MS;
 const DEVICE_INFO_KEY = "deviceInfo";
 const CATALOG_NOTICE_KEY = "catalogNotice";
+const CONNECTION_KEY = "connection";
 
 function closeReason(message: string): string {
   const bytes = new TextEncoder().encode(message);
@@ -40,6 +69,16 @@ function closeReason(message: string): string {
   while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
   return new TextDecoder().decode(bytes.subarray(0, end));
 }
+
+async function catalogSignature(info: DeviceInfo): Promise<string> {
+  const data = new TextEncoder().encode(JSON.stringify(info.tools));
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return new Uint8Array(hash).toHex();
+}
+
+export type DeviceCallReply =
+  | { result: ToolCallResult }
+  | { outcome: "disconnected" | "timed_out"; message: string };
 
 export interface SocketLike {
   readonly readyState: number;
@@ -56,7 +95,7 @@ export function selectActiveSocket<T extends SocketLike>(
   let newestAcceptedAt = -1;
   for (const ws of sockets) {
     if (ws.readyState !== WebSocket.OPEN) continue;
-    const attachment = ws.deserializeAttachment() as Attachment | null;
+    const attachment = socketTimeSchema.safeParse(ws.deserializeAttachment()).data;
     const acceptedAt = attachment?.acceptedAt ?? 0;
     const lastSeen = getAutoResponseTimestamp(ws)?.getTime() ?? acceptedAt;
     if (now - lastSeen > staleThresholdMs) continue;
@@ -83,6 +122,30 @@ export class DeviceChannel extends DurableObject<Env> {
     return this.ctx.id.name ?? "";
   }
 
+  private activity(): GatewayActivity {
+    return createGatewayActivity(this.env, (task) => this.ctx.waitUntil(task));
+  }
+
+  private publishLifecycle(
+    type: LifecycleType,
+    fields: LifecycleFields,
+  ): void {
+    const at = Date.now();
+    const activity = this.activity();
+    if (!activityHistoryEnabled(this.env)) {
+      activity.publish({ type, ownerId: "", at, ...fields });
+      return;
+    }
+    this.ctx.waitUntil(
+      findDeviceOwnerById(this.env, this.deviceId())
+        .catch(() => null)
+        .then((owner) => activity.publish({
+          type, ownerId: owner?.ownerId ?? "", at, ...fields,
+        }))
+        .catch(() => {}),
+    );
+  }
+
   private activeSocket() {
     const config = readGatewayConfig(this.env);
     return selectActiveSocket(
@@ -98,9 +161,85 @@ export class DeviceChannel extends DurableObject<Env> {
     this.pending.clear();
   }
 
+  private async storedDeviceInfo(): Promise<DeviceInfo | undefined> {
+    return deviceInfoSchema.safeParse(await this.ctx.storage.get(DEVICE_INFO_KEY)).data;
+  }
+
+  private async markDisconnected(): Promise<void> {
+    const previous = await this.ctx.storage.transaction(async (transaction) => {
+      const current = connectionRecordSchema.safeParse(await transaction.get(CONNECTION_KEY)).data;
+      if (!current?.connected) return;
+      await transaction.put(CONNECTION_KEY, { ...current, connected: false });
+      return current;
+    });
+    if (!previous) return;
+    const info = await this.storedDeviceInfo();
+    this.publishLifecycle("device.disconnected", {
+      deviceId: this.deviceId(),
+      deviceName: info?.name,
+      platform: info?.platform,
+      connectionId: previous.connectionId,
+    });
+  }
+
   private async dropDevice() {
     this.failPending(new DeviceOfflineError(this.deviceId()));
+    await this.markDisconnected().catch(() => {});
     await this.ctx.storage.delete([DEVICE_INFO_KEY, CATALOG_NOTICE_KEY]);
+  }
+
+  private async observeConnect(
+    ws: WebSocket,
+    info: DeviceInfo,
+    attachment: Attachment | null,
+  ): Promise<void> {
+    const deviceId = this.deviceId();
+    const connectionId = attachment?.connectionId ?? "";
+    const signature = await catalogSignature(info);
+    if (this.activeSocket() !== ws) return;
+    const previous = connectionRecordSchema.safeParse(await this.ctx.storage.get(CONNECTION_KEY)).data;
+    const isNewConnection = !previous || previous.connectionId !== connectionId;
+    const catalogChanged = !!previous && previous.catalogSignature !== signature;
+    await this.ctx.storage.put(CONNECTION_KEY, {
+      connectionId,
+      catalogSignature: signature,
+      connected: true,
+    } satisfies ConnectionRecord);
+    const fields = { deviceId, deviceName: info.name, platform: info.platform };
+    if (isNewConnection) {
+      this.publishLifecycle(
+        "device.connected",
+        { ...fields, connectionId },
+      );
+    }
+    if (catalogChanged) {
+      this.publishLifecycle(
+        "device.catalog_changed",
+        { ...fields, toolCount: info.tools.length },
+      );
+    }
+  }
+
+  private async observeCatalogChange(ws: WebSocket, info: DeviceInfo): Promise<void> {
+    const deviceId = this.deviceId();
+    const signature = await catalogSignature(info);
+    if (this.activeSocket() !== ws) return;
+    const previous = connectionRecordSchema.safeParse(await this.ctx.storage.get(CONNECTION_KEY)).data;
+    const changed = !!previous && previous.catalogSignature !== signature;
+    if (previous) {
+      await this.ctx.storage.put(CONNECTION_KEY, {
+        ...previous,
+        catalogSignature: signature,
+      });
+    }
+    if (changed) {
+      this.publishLifecycle("device.catalog_changed", {
+        deviceId,
+        deviceName: info.name,
+        platform: info.platform,
+        toolCount: info.tools.length,
+      });
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -123,12 +262,13 @@ export class DeviceChannel extends DurableObject<Env> {
       connectionId: crypto.randomUUID(),
       acceptedAt,
     } satisfies Attachment);
+    await this.markDisconnected().catch(() => {});
     await this.ctx.storage.delete([DEVICE_INFO_KEY, CATALOG_NOTICE_KEY]);
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
-    const attachment = ws.deserializeAttachment() as Attachment | null;
+    const attachment = attachmentSchema.safeParse(ws.deserializeAttachment()).data ?? null;
     const expected = attachment?.deviceId ?? this.deviceId();
     let parsed: ReturnType<typeof parseProtocolMessage>;
     try {
@@ -161,6 +301,7 @@ export class DeviceChannel extends DurableObject<Env> {
         }
         await this.ctx.storage.put(DEVICE_INFO_KEY, parsed.info);
         await this.ctx.storage.delete(CATALOG_NOTICE_KEY);
+        await this.observeConnect(ws, parsed.info, attachment).catch(() => {});
         return;
       }
       case "hostChanged": {
@@ -177,7 +318,7 @@ export class DeviceChannel extends DurableObject<Env> {
           );
           return;
         }
-        const current = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
+        const current = await this.storedDeviceInfo();
         if (
           !current ||
           current.id !== parsed.info.id ||
@@ -195,6 +336,7 @@ export class DeviceChannel extends DurableObject<Env> {
           [DEVICE_INFO_KEY]: parsed.info,
           [CATALOG_NOTICE_KEY]: crypto.randomUUID(),
         });
+        await this.observeCatalogChange(ws, parsed.info).catch(() => {});
         return;
       }
       case "result": {
@@ -234,7 +376,7 @@ export class DeviceChannel extends DurableObject<Env> {
 
   async describe(): Promise<DeviceInfo | null> {
     if (!this.activeSocket()) return null;
-    const info = await this.ctx.storage.get<DeviceInfo>(DEVICE_INFO_KEY);
+    const info = await this.storedDeviceInfo();
     if (!info || info.id !== this.deviceId()) return null;
     return info;
   }
@@ -248,10 +390,9 @@ export class DeviceChannel extends DurableObject<Env> {
       DEVICE_INFO_KEY,
       CATALOG_NOTICE_KEY,
     ]);
-    const info = values.get(DEVICE_INFO_KEY) as DeviceInfo | undefined;
+    const info = deviceInfoSchema.safeParse(values.get(DEVICE_INFO_KEY)).data;
     if (!info || info.id !== this.deviceId()) return null;
-    const notice = values.get(CATALOG_NOTICE_KEY);
-    return { info, notice: typeof notice === "string" ? notice : null };
+    return { info, notice: noticeSchema.safeParse(values.get(CATALOG_NOTICE_KEY)).data ?? null };
   }
 
   async clearNotice(token: string): Promise<void> {
@@ -315,6 +456,23 @@ export class DeviceChannel extends DurableObject<Env> {
     }
   }
 
+  async callToolOutcome(
+    input: ToolCallInput,
+    timeoutMs?: number,
+  ): Promise<DeviceCallReply> {
+    try {
+      return { result: await this.callTool(input, timeoutMs) };
+    } catch (error) {
+      if (error instanceof DeviceOfflineError) {
+        return { outcome: "disconnected", message: error.message };
+      }
+      if (error instanceof ToolExecutionError) {
+        return { outcome: "timed_out", message: error.message };
+      }
+      throw error;
+    }
+  }
+
   async revoke(): Promise<void> {
     this.failPending(new DeviceOfflineError(this.deviceId()));
     for (const ws of this.ctx.getWebSockets()) {
@@ -322,6 +480,7 @@ export class DeviceChannel extends DurableObject<Env> {
         ws.close(4001, "device revoked");
       } catch {}
     }
+    await this.markDisconnected().catch(() => {});
     await this.ctx.storage.delete([DEVICE_INFO_KEY, CATALOG_NOTICE_KEY]);
   }
 }

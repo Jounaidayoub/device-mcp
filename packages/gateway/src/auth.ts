@@ -2,6 +2,8 @@ import { betterAuth } from "better-auth";
 import { bearer, deviceAuthorization, jwt } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
+import type { GatewayActivity } from "./activity/events";
+import { observeOAuthWrites } from "./activity/oauth";
 import { createDb } from "./db";
 import * as schema from "./db/schema";
 import type { Env } from "./env";
@@ -11,16 +13,16 @@ export function publicGatewayUrl(env: Env, origin: string) {
   return configured ? configured.replace(/\/$/, "") : origin;
 }
 
-export function createAuth(env: Env, origin: string) {
+export function createAuth(env: Env, origin: string, activity?: GatewayActivity) {
   const base = publicGatewayUrl(env, origin);
+  const database = drizzleAdapter(createDb(env), { provider: "sqlite", schema });
   return betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: `${base}/api/auth`,
     disabledPaths: ["/token"],
-    database: drizzleAdapter(createDb(env), {
-      provider: "sqlite",
-      schema,
-    }),
+    database: activity
+      ? (options) => observeOAuthWrites(database(options), activity)
+      : database,
     emailAndPassword: {
       enabled: true,
     },
