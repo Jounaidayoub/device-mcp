@@ -64,27 +64,93 @@ function Remove-FromUserPath {
     [Environment]::SetEnvironmentVariable("Path", ($kept -join ';'), "User")
 }
 
-function Remove-Autostart {
-    if (Test-Path $runKey) {
-        $item = Get-ItemProperty -Path $runKey -Name $runValue -ErrorAction SilentlyContinue
-        if ($null -ne $item -and $item.$runValue -eq "`"$installedExe`" run") {
-            Remove-ItemProperty -Path $runKey -Name $runValue
-        }
+function Get-LegacyAutostart {
+    if (-not (Test-Path $runKey)) { return $null }
+    $item = Get-ItemProperty -Path $runKey -Name $runValue -ErrorAction SilentlyContinue
+    if ($null -ne $item) { return $item.$runValue }
+}
+
+function Test-LegacyAutostart {
+    param([string]$Value)
+    if ($Value -notmatch '^\s*(?:"([^"]+)"|([^"]+?))\s+run\s*$') { return $false }
+    $path = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+    return $path -ieq $installedExe
+}
+
+function Remove-LegacyAutostart {
+    if (Test-LegacyAutostart -Value (Get-LegacyAutostart)) {
+        Remove-ItemProperty -Path $runKey -Name $runValue
+    }
+}
+
+function Test-DaemonCli {
+    param([string]$Executable)
+    if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { return $false }
+    $priorPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        & $Executable autostart --help *> $null
+        return $LASTEXITCODE -eq 0
+    } finally {
+        $ErrorActionPreference = $priorPreference
+    }
+}
+
+function Invoke-InstalledCli {
+    param([string[]]$Arguments)
+    & $installedExe @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "device-mcp $($Arguments -join ' ') failed with exit code $LASTEXITCODE."
     }
 }
 
 function Stop-InstalledProcess {
-    $processes = Get-Process -Name "device-mcp" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installedExe }
-    if ($processes) {
-        Write-Host "Stopping running device-mcp..."
-        $processes | Stop-Process -Force
-        $processes | Wait-Process -Timeout 10
+    if (Test-DaemonCli -Executable $installedExe) {
+        Invoke-InstalledCli -Arguments @("stop")
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $running = Get-Process -Name "device-mcp" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installedExe }
+        if (-not $running) { return }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Close all device-mcp commands and stop any legacy foreground 'device-mcp run' process before continuing."
+}
+
+function Set-InstalledAutostart {
+    param([bool]$Enabled)
+    $prior = Get-LegacyAutostart
+    if ($Enabled -and $null -ne $prior -and -not (Test-LegacyAutostart -Value $prior)) {
+        throw "A different device-mcp Run entry exists. Disable that installation's login startup before enabling this one."
+    }
+    Remove-LegacyAutostart
+    try {
+        if ($Enabled) {
+            Push-Location -LiteralPath $HOME
+            try {
+                Invoke-InstalledCli -Arguments @("autostart", "enable")
+            } finally {
+                Pop-Location
+            }
+        } else {
+            Invoke-InstalledCli -Arguments @("autostart", "disable")
+        }
+    } catch {
+        if ((Test-LegacyAutostart -Value $prior) -and $null -eq (Get-LegacyAutostart)) {
+            Set-ItemProperty -Path $runKey -Name $runValue -Value $prior
+        }
+        throw
     }
 }
 
 if ($Uninstall) {
+    if (Test-DaemonCli -Executable $installedExe) {
+        Set-InstalledAutostart -Enabled $false
+    } else {
+        Write-Warning "Could not check Task Scheduler using the installed CLI. If autostart was enabled, restore the executable and run 'device-mcp autostart disable'."
+    }
+    Remove-LegacyAutostart
     Stop-InstalledProcess
-    Remove-Autostart
     Remove-FromUserPath -Dir $InstallDir
     foreach ($file in @($installedExe, $installedWasm)) {
         if (Test-Path -LiteralPath $file -PathType Leaf) {
@@ -115,6 +181,7 @@ if ($Version -eq "latest") {
 
 $tempDir = Join-Path ([IO.Path]::GetTempPath()) ("device-mcp-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+$keepBackups = $false
 
 try {
     $zipPath = Join-Path $tempDir $asset
@@ -150,38 +217,73 @@ try {
     if ($LASTEXITCODE -ne 0 -or $versionOutput.Count -ne 1 -or -not $actualVersion -or ($Version -ne "latest" -and "v$actualVersion" -cne $tag)) {
         throw "Packaged device-mcp failed its version check."
     }
+    $daemonCli = Test-DaemonCli -Executable $sourceExe
+    $legacyAutostart = Test-LegacyAutostart -Value (Get-LegacyAutostart)
+    if (-not $daemonCli -and $Autostart) {
+        throw "This archive predates daemon autostart. Choose a daemon-capable release with -Autostart."
+    }
+    if (-not $daemonCli -and (Test-DaemonCli -Executable $installedExe)) {
+        throw "This archive predates daemon autostart. Uninstall the installed daemon version before downgrading."
+    }
     Stop-InstalledProcess
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    Copy-Item -LiteralPath $sourceExe -Destination $installedExe -Force
-    Copy-Item -LiteralPath $sourceWasm -Destination $installedWasm -Force
-    Unblock-File -LiteralPath $installedExe, $installedWasm
-
-    if (-not $NoPath) {
-        Add-ToUserPath -Dir $InstallDir
-        Write-Host "Added $InstallDir to user PATH (open a new terminal to use device-mcp)"
-    }
-
-    $wantAutostart = $false
-    if ($Autostart) {
-        $wantAutostart = $true
-    } elseif (-not $NoAutostart) {
-        $answer = Read-Host "Start device-mcp automatically at Windows sign-in? [y/N]"
-        if ($answer -match '^(?i:y|yes)$') {
-            $wantAutostart = $true
+    $backups = @{}
+    foreach ($destination in @($installedExe, $installedWasm)) {
+        if (Test-Path -LiteralPath $destination -PathType Leaf) {
+            $backup = Join-Path $tempDir ([IO.Path]::GetFileName($destination))
+            Copy-Item -LiteralPath $destination -Destination $backup
+            $backups[$destination] = $backup
         }
     }
-    if ($wantAutostart) {
-        if (-not (Test-Path $runKey)) {
-            New-Item -Path $runKey -Force | Out-Null
+    $attempted = @()
+    try {
+        $attempted += $installedExe
+        Copy-Item -LiteralPath $sourceExe -Destination $installedExe -Force
+        $attempted += $installedWasm
+        Copy-Item -LiteralPath $sourceWasm -Destination $installedWasm -Force
+        Unblock-File -LiteralPath $installedExe, $installedWasm
+    } catch {
+        foreach ($destination in $attempted) {
+            try {
+                if ($backups.ContainsKey($destination)) {
+                    Copy-Item -LiteralPath $backups[$destination] -Destination $destination -Force
+                } elseif (Test-Path -LiteralPath $destination -PathType Leaf) {
+                    Remove-Item -LiteralPath $destination -Force
+                }
+            } catch {
+                $keepBackups = $true
+                Write-Warning "Could not restore $destination. Any backed-up files remain in $tempDir."
+            }
         }
-        Set-ItemProperty -Path $runKey -Name $runValue -Value "`"$installedExe`" run"
-        Write-Host "Autostart enabled (current user, runs at sign-in)"
-    } else {
-        Remove-Autostart
+        throw
+    }
+
+    try {
+        if ($daemonCli) {
+            if ($NoAutostart) {
+                Set-InstalledAutostart -Enabled $false
+            } elseif ($Autostart -or $legacyAutostart) {
+                Set-InstalledAutostart -Enabled $true
+            }
+        } elseif ($NoAutostart) {
+            Remove-LegacyAutostart
+        }
+        if (-not $NoPath) {
+            Add-ToUserPath -Dir $InstallDir
+            Write-Host "Added $InstallDir to user PATH (open a new terminal to use device-mcp)"
+        }
+    } catch {
+        throw "The executable and WASM were installed at $InstallDir, but login startup or PATH setup did not complete: $_"
     }
 
     Write-Host "Installed device-mcp $actualVersion to $InstallDir"
-    Write-Host "Open a new terminal and run: device-mcp run"
+    if ($daemonCli) {
+        Write-Host "Open a new terminal and run: device-mcp connect"
+    } else {
+        Write-Host "Open a new terminal and run: device-mcp run"
+    }
 } finally {
-    Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not $keepBackups) {
+        Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }

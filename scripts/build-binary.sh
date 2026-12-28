@@ -38,9 +38,7 @@ mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
 echo "Building workspace packages..."
-pnpm --filter @device-mcp/core build
-pnpm --filter @device-mcp/host build
-pnpm --filter @device-mcp/cli build
+pnpm --filter '@device-mcp/cli...' build
 
 if ! WASM_SRC="$(node --input-type=module -e '
 import { findPackageJSON, createRequire } from "node:module";
@@ -60,6 +58,9 @@ fi
 
 if [[ "$MODE" == "local" ]]; then
   BIN_PATH="$OUT_DIR/device-mcp"
+  if [[ "$(node -p 'process.platform')" == "win32" ]]; then
+    BIN_PATH="$BIN_PATH.exe"
+  fi
   echo "Compiling standalone binary with Bun..."
   bun build --compile packages/cli/dist/index.js --outfile "$BIN_PATH"
   cp -f "$WASM_SRC" "$OUT_DIR/photon_rs_bg.wasm"
