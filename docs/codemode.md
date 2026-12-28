@@ -2,111 +2,73 @@
 
 Status: current implementation.
 
-## Current implementation
+## Runtime
 
-### Project-agnostic `@device-mcp/codemode` package
+Code Mode lives in the project-agnostic workspace package `@device-mcp/codemode` (`packages/codemode`) with zero knowledge of devices, Cloudflare Workers, Hono, or MCP. It wraps [`@opencode/codemode`](https://github.com/anomalyco/opencode/blob/dev/packages/codemode/README.md) (MIT, pure JS: `acorn` + `effect`) and hides `effect` behind `Effect.runPromise(...)` at the package boundary so the gateway and the rest of the repo never touch `effect`.
 
-Code Mode lives in its own ultra-thin, project-agnostic workspace package (`packages/codemode`, `@device-mcp/codemode`) with zero knowledge of devices, Cloudflare/Workers, Hono, or MCP. It wraps [`@opencode/codemode`](https://github.com/anomalyco/opencode/blob/dev/packages/codemode/README.md) (MIT, pure JS: `acorn` + `effect`) and hides `effect` completely behind `Effect.runPromise(...)` at the package boundary so `gateway` and the rest of the repo never touch `effect`.
+- **Input**: generic `ToolEntry` items (`CallableTool` and nested `ToolNamespace` groups) plus `CodeModeOptions` (`tokenBudget`, `timeoutMs`, `maxToolCalls`, `maxOutputBytes`).
+- **Output**: a single `CodeModeTool` (`{ definition: ToolDefinition, execute(code, signal?) }`) exposing `tools` and `search(...)` inside `@opencode/codemode`'s confined pure-JS interpreter (no `eval`, `new Function`, `worker_threads`, or Node-only `vm`). It runs on Cloudflare Workers (`workerd`) and self-hosted Node/Bun.
 
-- **Input**: a generic list of `ToolEntry` items (`CallableTool` and nested `ToolNamespace` groups) plus `CodeModeOptions` (`tokenBudget`, `timeoutMs`, `maxToolCalls`, `maxOutputBytes`).
-- **Output**: a single `CodeModeTool` (`{ definition: ToolDefinition, execute(code, signal?) }`) exposing `tools` and `search(...)` inside `@opencode/codemode`'s confined pure-JS interpreter (no `eval`, `new Function`, `worker_threads`, or Node-only `vm`), running cleanly on both Cloudflare Workers (`workerd`) and self-hosted Node/Bun.
+## Gateway adapter and `codemode` tool
 
-### Thin gateway device adapter (`packages/gateway/src/mcp/tools.ts`)
+The gateway adapter turns devices into generic entries: a pinned root `list_devices` tool plus one namespace per online device. Namespaces use the device's unique display name when usable, otherwise its `id`, and include platform/id metadata in the description. `bash`, `read`, `edit`, `write`, and `mcp_instructions` are pinned so they stay inline when the tool catalog is partial. The single `codemode` tool is exposed on `/mcp` even when no devices are online, keeping `tools/list` stable.
 
-`packages/gateway/src/mcp/tools.ts` is the only place that knows about devices:
+Each execution receives two host globals from `@opencode/codemode`:
 
-- Adapts `UserDevices` into generic `ToolEntry[]`: a pinned root `list_devices` tool plus one `ToolNamespace` per online device (keyed by unique display name or device `id`, with platform/id metadata in the namespace description).
-- Pins `bash`, `read`, `edit`, `write`, and `mcp_instructions` per device so their catalog lines stay inline even when the catalog is partial. `mcp_instructions` is a host-provided tool present whenever that device has proxied local MCP servers: its description lists the server names, `{}` returns per-server metadata with `hasInstructions`, and `{server}` returns that server's instructions when published.
-- Passes those entries into `createCodeModeTool(...)` and exposes the single `codemode` tool on `/mcp` — even when zero devices are online, keeping `tools/list` permanently stable.
+- `tools`: a lazy namespace trie over all provided tools and namespaces, supporting `Object.keys(tools)`, exact bracket notation such as `tools["my-node"]["my-tool"](...)`, and the `tools.search(...)` alias. Calling a missing path or a namespace directly returns a structured `UnknownTool` diagnostic with BM25 suggestions.
+- `search(query | opts)`: progressive tool discovery with BM25 field-weighted ranking over `name`, `namespace`, `description`, `namespaceDescription`, and `parameters`, plus `namespace`, `limit`, and `offset` filters. Each result's `path` is the complete call expression to write as code.
 
-### Sandbox globals and self-correcting errors (delegated to `@opencode/codemode`)
+## Using `codemode`
 
-Every `codemode` execution receives two host globals provided by `@opencode/codemode`:
+`codemode` accepts a non-empty `code` string containing plain JavaScript. Imports, `fetch`, direct filesystem access, and timers (`setTimeout`/sleep) are unavailable; all external access goes through `tools`. Send code exactly as written with no code fence or JSON wrapper, preserve exact paths and signatures including bracket notation, use an explicit `return` (otherwise the final top-level expression becomes the result), and await every call whose completion matters. Run independent calls concurrently with `await Promise.allSettled(...)`.
 
-- `tools`: a lazy namespace trie over all provided tools and namespaces (supporting `Object.keys(tools)`, exact bracket notation like `tools["my-node"]["my-tool"](...)`, and `tools.search(...)` alias). Calling a missing path or calling a namespace directly throws a structured `UnknownTool` diagnostic with BM25 "Did you mean...?" suggestions.
-- `search(query | opts)`: progressive tool discovery with BM25 field-weighted ranking (`name`, `namespace`, `description`, `namespaceDescription`, `parameters`), supporting `namespace`, `limit`, and `offset` filters. Each result's `path` is the complete call expression to write as code.
+- Start with `await tools.list_devices()` to see device namespaces, online status, tool counts, and the optional `{ device }` filter.
+- Discover tools with `search(query)` or `search({ namespace })`, and use search instead of guessing when the inline catalog is partial. Write each result's `path` expression as code, never as a key like `tools[path]`.
+- If a device namespace exposes `mcp_instructions`, call `await tools.<namespace>.mcp_instructions({})` for local MCP server metadata (`hasInstructions`) or `await tools.<namespace>.mcp_instructions({ server })` for one server's instructions.
+- Tool output may be truncated or spilled; prefer explicit `return` values and avoid dumping large data.
+
+## Behavior
+
+### Budgeted description and guidance
+
+The `codemode` tool description is rendered with a ~2,000-token inline budget (`tokenBudget`):
+
+- Includes plain-JS-only, no-code-fence, no-JSON-wrapper, boundary (`import`/`fetch`/`fs`/`setTimeout` unavailable), exact-path/bracket, explicit-`return`, and `Promise.allSettled` concurrency guidance.
+- Lists every namespace with tool counts and fills the remaining budget round-robin with compact 1-line signatures, always including pinned tools first.
+- When the inline catalog is complete, states `"The catalog is complete. Do not guess tool names."` and omits `search(...)`.
+- When partial, includes `SEARCH_SIGNATURE` and warns that each result's `path` is a call expression to write as code, never `tools[path]`.
+
+Static gateway instructions (`GATEWAY_INSTRUCTIONS`) are sent as MCP server `instructions` in `initialize` for clients that consume them. Clients that drop server instructions still receive `CODE_MODE_USAGE_HINT` appended to the `codemode` description. The static guide has no device names, catalogs, counts, or runtime limits, and covers `list_devices`, `search`, `mcp_instructions`, explicit `return`, and `Promise.allSettled`.
 
 ### Image and binary passthrough
 
-When any tool returns `{ type: "image", data, mimeType }` content blocks (such as browser screenshots), `@device-mcp/codemode` captures those blocks out-of-band per run ID and attaches them directly to the final `ToolCallResult.content` array. The JS script receives lightweight metadata (`{ type: "image", mimeType, captured: true, index }` or `{ text, images }`) so base64 payloads are never dumped into text output.
+When a tool returns `{ type: "image", data, mimeType }` content blocks (for example browser screenshots), `@device-mcp/codemode` captures them out-of-band per run and attaches them directly to the final `ToolCallResult.content`. The script sees lightweight metadata (`{ type: "image", mimeType, captured: true, index }` or `{ text, images }`) so base64 payloads are not dumped into text output. Captured image data is also replaced with lightweight references in `structuredContent`.
 
-### Safety, execution limits, and known limitations
+### Catalog updates
 
-- `timeoutMs`: wall-clock execution timeout (default `120_000` ms). Invalid limit values (such as `timeoutMs: 0`) are caught at initialization and returned as structured `ExecutionFailure` diagnostics rather than uncaught exceptions.
+Device tool catalogs can change while connected. See [host.md](host.md) for host catalog watching/reload and gateway snapshot mechanics, and [configuration.md](configuration.md) for `GATEWAY_CATALOG_NOTICES`. When an online device's tools change, the next `codemode` result can append a short informational changed-catalog hint; hints never cross device owners.
+
+## Interpreter limits and options
+
+`CodeModeOptions` and gateway environment overrides are documented in [configuration.md](configuration.md).
+
+- `timeoutMs`: wall-clock execution timeout (default `120000` ms). Invalid limit values such as `timeoutMs: 0` are caught at initialization and returned as structured `ExecutionFailure` diagnostics rather than uncaught exceptions.
 - `maxToolCalls`: maximum tool invocations per script run (default `25`).
-- `maxOutputBytes`: maximum retained output/log bytes (default `65_536` bytes).
-- `AbortSignal`: caller aborts and timeout interruptions cancel the Effect fiber and abort the underlying tool's `AbortSignal` (triggering `cancelCall` on `DeviceChannel` in the gateway).
-- **Known limitation on Cloudflare Workers (`workerd`)**: `@opencode/codemode` enforces `timeoutMs` via wall-clock checks without an independent bytecode step limit. Because Cloudflare `workerd` freezes `Date.now()` / `performance.now()` between I/O operations as a Spectre mitigation, a pure synchronous infinite loop with no awaited I/O will not advance the wall clock and is instead bounded by the Cloudflare Worker CPU time limit. Async waits and tool-call loops advance the clock normally and are interrupted by `timeoutMs` and `AbortSignal`.
+- `maxOutputBytes`: maximum retained output and log bytes (default `65536` bytes); truncation appends `[output truncated]`.
+- `tokenBudget`: inline `codemode` tool description budget (default `2000` tokens).
+- `AbortSignal`: caller aborts and timeout interruptions cancel the Effect fiber and abort the underlying tool's `AbortSignal`, triggering `cancelCall` on the gateway's device channel.
+- **Known limitation on Cloudflare Workers (`workerd`)**: `@opencode/codemode` enforces `timeoutMs` with wall-clock checks and no independent bytecode step limit. Because `workerd` freezes `Date.now()` and `performance.now()` between I/O operations as a Spectre mitigation, a pure synchronous infinite loop with no awaited I/O does not advance the wall clock and is bounded by the Worker CPU time limit instead. Async waits and tool-call loops advance the clock normally and are interrupted by `timeoutMs` and `AbortSignal`.
 
-### Static gateway guide
+## Results
 
-`packages/gateway/src/mcp/guide.ts` holds static usage instructions with no device names, catalogs, counts, or runtime limits. Devices go online and offline independently, so the guide is never regenerated per request; it persists in client context.
+Successful execution returns text content assembled from captured logs (if any), the serialized return/final value (if defined), warnings (if any), and `[output truncated]` when output was truncated. Captured images are appended as `image` content blocks.
 
-- `serveMcp` passes `GATEWAY_INSTRUCTIONS` as the MCP server `instructions` (`McpServer` options), delivered in `initialize` for clients that consume server instructions.
-- Clients that drop MCP server instructions still see `CODE_MODE_USAGE_HINT` appended to the `codemode` tool description, keeping the existing base guidance and catalog intact. The hint points to `list_devices`, `search(query)` / `search({ namespace })`, the partial-catalog search rule, and optional `tools.<namespace>.mcp_instructions({})`.
-- The guide covers: `codemode` exposes devices and their tools; start with `tools.list_devices()` for namespaces and online status; discover tools with `search(...)` and never guess tool names (use search when the catalog is partial); if a device's namespace exposes `mcp_instructions`, call it inside codemode as `await tools.<namespace>.mcp_instructions({})` to list local MCP servers or `await tools.<namespace>.mcp_instructions({ server })` to read one server's instructions; output may be truncated or spilled; use an explicit `return` and `await Promise.allSettled(...)`.
+Failed execution returns `isError: true` with `<kind>: <message>`, optional suggestions, captured logs, and `[output truncated]` when applicable. `TimeoutExceeded` failures also include up to the last 10 completed tool calls with `OK`/`ERR` status and previews under `Partial results before timeout:`. Invalid input or aborted execution returns a structured error (`InvalidToolInput`, `ExecutionFailure`, or `Aborted`) instead of throwing.
 
-### Budgeted tool description and LLM guidance
+## References
 
-The `codemode` tool description is rendered with a ~2,000-token inline budget:
-
-- Includes explicit plain-JS-only, no-code-fence, no-JSON-wrapper, boundary (`import`/`fetch`/`fs`/`setTimeout` unavailable), exact-path/bracket preservation, explicit `return`, and `Promise.allSettled` concurrency rules.
-- Lists every namespace with tool counts and fills the remaining budget round-robin with compact 1-line signatures rendered by `@opencode/codemode` (always including `pinned` tools first).
-- When the inline catalog is **complete**, states `"The catalog is complete. Do not guess tool names."` and omits `search(...)` from the description.
-- When **partial**, includes `SEARCH_SIGNATURE` and warns that each result's `path` is a call expression to write as code (never `tools[path]`).
-
-### Hot-reloaded device catalogs and ephemeral hints
-
-- The host watches its MCP config and upstream `tools.listChanged`, keeps a live catalog, removes dead server tools immediately, drains in-flight calls before closing replaced/removed servers, and sends `hostChanged` with the full `DeviceInfo` when its tool list changes. The device Durable Object stores the updated snapshot and pending notice token together in one atomic write.
-- Every `/mcp` request loads fresh device tools and the pending notice in one Durable Object RPC/storage read, so `tools/list`, `list_devices`, `search(...)`, `mcp_instructions`, and tool calls see the updated catalog on the next request without a D1 migration or stateful MCP session.
-- When an online device's tools change, the next `codemode` result appends a short informational hint for up to three changed devices (sorted, sanitized/truncated display names) plus an overflow summary. The hint notes the catalog change and current tool count, and lists available discovery paths (`await tools.list_devices()`, `search({ namespace })`, and conditionally `tools.<namespace>.mcp_instructions({})` when the device snapshot exposes that tool) without dictating steps. Clearing compares the shown notice token so a newer catalog change is not swallowed, and hints never cross device owners.
-- `GATEWAY_CATALOG_NOTICES` (default `true`) disables the hint without disabling catalog updates.
-- The gateway remains stateless legacy Streamable HTTP and does not send MCP protocol `notifications/tools/list_changed`.
-
-### Runtime configuration
-
-Precedence is package default < environment variable < explicit per-call/method option. Gateway env values are parsed and validated at request/config read time; invalid values fail with a configuration error. There are no per-request query overrides for limits.
-
-Gateway Worker env vars (`packages/gateway/src/env.ts`, `wrangler.jsonc` vars, `.dev.vars`):
-
-- `CODEMODE_TIMEOUT_MS` (default `120000`): passed to `buildTools` as `CodeModeOptions.timeoutMs`.
-- `CODEMODE_MAX_TOOL_CALLS` (default `25`): passed as `CodeModeOptions.maxToolCalls`.
-- `CODEMODE_MAX_OUTPUT_BYTES` (default `65536`): passed as `CodeModeOptions.maxOutputBytes`.
-- `CODEMODE_TOKEN_BUDGET` (default `2000`): passed as `CodeModeOptions.tokenBudget`.
-- `GATEWAY_DEVICE_CALL_TIMEOUT_MS` (default `120000`): timeout passed from `loadUserDevices` to `DeviceChannel.callTool` and used as the DO fallback. The effective value is derived as `max(configured, CODEMODE_TIMEOUT_MS)` so a device tool call never times out before the enclosing Code Mode script timeout; an explicit per-call `callTool(input, timeoutMs)` argument still overrides it.
-- `GATEWAY_SOCKET_STALE_THRESHOLD_MS` (default `75000`): active-socket staleness threshold read by `DeviceChannel` (`selectActiveSocket`) when checking online state and routing calls. Keep this greater than the host heartbeat `DEVICE_MCP_PING_INTERVAL_MS + DEVICE_MCP_PONG_TIMEOUT_MS` (defaults `30000 + 10000 = 40000 < 75000`).
-- `GATEWAY_ONLINE_PROBE_TIMEOUT_MS` (default `1500`): timeout used by `GET /devices` when probing each device Durable Object for online state.
-- `GATEWAY_CATALOG_NOTICES` (default `true`): controls the ephemeral `codemode` result hint for changed device catalogs.
-
-Host/CLI env vars (read by `device-mcp run` in `packages/cli/src/config.ts`):
-
-- `DEVICE_MCP_MAX_INLINE_OUTPUT_BYTES` (default `65536`): passed to `createDeviceHost` `maxInlineOutputBytes` (positive integer).
-- `DEVICE_MCP_SPILL_DIR` (default `<os tmpdir>/device-mcp-output`): passed to `createDeviceHost` `spillDir`; must be a non-empty path when set.
-- `DEVICE_MCP_CWD` (default process cwd): passed to `createDeviceHost` `cwd` for Pi tools.
-- `DEVICE_MCP_PING_INTERVAL_MS` (default `30000`) and `DEVICE_MCP_PONG_TIMEOUT_MS` (default `10000`): passed to `connectDevice` heartbeat options (positive integers). CLI validation requires `pingIntervalMs + pongTimeoutMs < gateway stale threshold` (`GATEWAY_SOCKET_STALE_THRESHOLD_MS` when present in the host environment, otherwise the gateway default `75000`); otherwise startup fails with a clear error.
-- `DEVICE_MCP_CONFIG_DIR`: overrides the app config directory (default `<OS app config>/device-mcp`); `credential.json` and `mcp.json` are resolved under this directory.
-
-## Repository layout
-
-- `packages/codemode/src/types.ts` — generic `CallableTool`, `ToolNamespace`, `ToolEntry`, `CodeModeOptions`, and `CodeModeTool` contracts.
-- `packages/codemode/src/catalog.ts` — budgeted tool description renderer and complete/partial LLM guidance.
-- `packages/codemode/src/index.ts` — thin `@opencode/codemode` wrapper (`createCodeModeTool`), Effect boundary, and out-of-band image passthrough.
-- `packages/codemode/test/codemode.test.ts` — generic unit, search, self-correcting error, catalog, isolation, limit, and image tests (`node --test`).
-- `packages/gateway/src/env.ts` — gateway env types, defaults, positive-integer validation, and derived runtime configuration.
-- `packages/gateway/src/mcp/tools.ts` — thin gateway adapter mapping `UserDevices` to `ToolEntry[]` (`list_devices` + per-device namespaces) and wrapping `createCodeModeTool` for `serveMcp`.
-- `packages/gateway/src/mcp/router.ts` and `packages/gateway/src/mcp/serve.ts` — `/mcp` Hono route and `McpServer` Streamable HTTP wiring, including static `instructions`.
-- `packages/gateway/src/mcp/guide.ts` — static `GATEWAY_INSTRUCTIONS` and `CODE_MODE_USAGE_HINT` with no dynamic device or catalog data.
-- `packages/gateway/src/mcp/devices.ts` — `loadUserDevices`, `resolveDevice`, and `DeviceChannel` RPC adapter with abort cancellation.
-- `packages/gateway/test/codemode.test.ts` — gateway `/mcp` and end-to-end `DeviceChannel` integration tests in `workerd`.
-
-## Future / not built
-
-- Runtime MCP `notifications/tools/list_changed` protocol delivery to already-connected MCP clients when devices connect, disconnect, or change tool catalogs mid-session (catalog updates and ephemeral `codemode` hints are current behavior; MCP protocol notifications are not built).
-- Durable/resumable long-running script suspension (`program.suspend` / `resume`) across requests.
-- Host-side or per-tool approval hooks and policy gates inside `codemode`.
-
-## Upstream references
-
+- [Configuration](configuration.md) — environment variables and overrides.
+- [Host MCP catalog and live updates](host.md) — catalog reload and gateway update behavior.
 - [OpenCode `@opencode/codemode`](https://github.com/anomalyco/opencode/blob/dev/packages/codemode/README.md) — pure-JS Code Mode runtime (`Tool`, `Namespace`, `CodeMode`, BM25 search, self-correcting errors).
 - [Psychoscript](https://github.com/anomalyco/psychoscript) — confined, pure-JS interpreter extracted from OpenCode Code Mode.
 - [Pi `@earendil-works/pi-codemode`](https://github.com/earendil-works/pi/blob/main/packages/codemode/README.md) — QuickJS-WASM Code Mode sandbox and image passthrough patterns.
