@@ -1,0 +1,106 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (for example v0.1.0)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Resolve release tag
+        id: release-tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$INPUT_TAG"
+          else
+            tag="$REF_NAME"
+          fi
+          if [[ -z "$tag" ]] || ! git check-ref-format "refs/tags/$tag"; then
+            echo "Invalid release tag: $tag" >&2
+            exit 1
+          fi
+          printf 'tag=%s\nref=refs/tags/%s\n' "$tag" "$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release-tag.outputs.ref }}
+      - name: Verify release tag
+        env:
+          RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
+        run: git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null
+      - name: Validate release tag
+        env:
+          RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.RELEASE_TAG;
+            const { version } = JSON.parse(fs.readFileSync("packages/cli/package.json", "utf8"));
+            const expected = `v${version}`;
+            if (tag !== expected) {
+              console.error(`Release tag ${tag} does not match packages/cli/package.json version ${version} (expected ${expected})`);
+              process.exit(1);
+            }
+          '
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm check
+      - run: pnpm check:tests
+      - run: pnpm test
+      - name: Package binaries
+        run: bash scripts/build-binary.sh --release release
+      - name: Checksum archives
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum device-mcp-linux-x64.tar.gz device-mcp-linux-arm64.tar.gz device-mcp-darwin-x64.tar.gz device-mcp-darwin-arm64.tar.gz device-mcp-windows-x64.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Verify packaged CLI
+        run: |
+          set -euo pipefail
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "$smoke_dir"' EXIT
+          mkdir -p "$smoke_dir/app" "$smoke_dir/cwd"
+          tar -C "$smoke_dir/app" -xzf release/device-mcp-linux-x64.tar.gz
+          test -f "$smoke_dir/app/photon_rs_bg.wasm"
+          expected_version="$(node -p 'JSON.parse(require("node:fs").readFileSync("packages/cli/package.json", "utf8")).version')"
+          actual_version="$(cd "$smoke_dir/cwd" && "$smoke_dir/app/device-mcp" --version)"
+          test "$actual_version" = "$expected_version"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release/* --clobber
+          else
+            gh release create "$RELEASE_TAG" release/* --title "$RELEASE_TAG" --generate-notes
+          fi
