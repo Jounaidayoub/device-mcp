@@ -7,6 +7,7 @@ import { clearDeviceCredential, credentialPath, deviceRuntimeConfigFromEnv, mcpC
 import { registerDevice, revokeSelf } from "./register.js";
 
 const DEFAULT_CLIENT_ID = "device-mcp-cli";
+const SHUTDOWN_TIMEOUT_MS = 10_000;
 const usage = `Usage: device-mcp <command> [--gateway-url <url>] [--name <name>]
 Commands:
   run     device-code auth, register, connect host
@@ -19,26 +20,6 @@ async function deviceCodeAuth(gatewayUrl: string, clientId: string): Promise<str
   console.log(`open ${code.verificationUriComplete}`);
   console.log(`enter user code ${code.userCode}`);
   return pollForSessionToken({ gatewayUrl, deviceCode: code.deviceCode, clientId, intervalSeconds: code.interval, expiresInSeconds: code.expiresIn });
-}
-
-async function closeHost(
-  host: { close?: () => Promise<void> | void },
-  timeoutMs = 3000,
-): Promise<void> {
-  if (!host.close) return;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      Promise.resolve(host.close()),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, timeoutMs);
-        timer.unref?.();
-      }),
-    ]);
-  } catch {
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
 }
 
 async function run(gatewayUrl: string, name?: string): Promise<void> {
@@ -74,42 +55,47 @@ async function run(gatewayUrl: string, name?: string): Promise<void> {
     maxInlineOutputBytes: runtime.maxInlineOutputBytes,
     ...(runtime.spillDir !== undefined ? { spillDir: runtime.spillDir } : {}),
   });
-  let resolveFatal: (error: Error) => void = () => {};
-  const fatal = new Promise<Error>((resolve) => { resolveFatal = resolve; });
-  const handle = connectDevice({
-    gatewayUrl,
-    deviceId,
-    token: deviceToken,
-    host,
-    onFatal: (error) => resolveFatal(error),
-    onOpen: () => console.log(`connected as ${deviceId}, ctrl-c to exit`),
-    pingIntervalMs: runtime.pingIntervalMs,
-    pongTimeoutMs: runtime.pongTimeoutMs,
-  });
+  const stopped = Promise.withResolvers<Error | undefined>();
+  const interrupt = () => stopped.resolve(undefined);
   const reloadOnHup = () => {
     void catalog.reload().catch((error) => {
       console.error(`mcp reload failed: ${error instanceof Error ? error.message : String(error)}`);
     });
   };
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
   process.on("SIGHUP", reloadOnHup);
-  const interrupted = new Promise<"interrupted">((resolve) => {
-    process.once("SIGINT", () => resolve("interrupted"));
-    process.once("SIGTERM", () => resolve("interrupted"));
-  });
-  const outcome = await Promise.race([
-    fatal.then((error) => ({ type: "fatal" as const, error })),
-    interrupted.then(() => ({ type: "signal" as const })),
-  ]);
-  process.off("SIGHUP", reloadOnHup);
-  handle.close();
-  await closeHost(host);
-  if (outcome.type !== "fatal") return;
-  if (outcome.error instanceof DeviceAuthRejectedError) {
+  let handle: ReturnType<typeof connectDevice> | undefined;
+  let error: Error | undefined;
+  try {
+    handle = connectDevice({
+      gatewayUrl,
+      deviceId,
+      token: deviceToken,
+      host,
+      onFatal: stopped.resolve,
+      onOpen: () => console.log(`connected as ${deviceId}, ctrl-c to exit`),
+      pingIntervalMs: runtime.pingIntervalMs,
+      pongTimeoutMs: runtime.pongTimeoutMs,
+    });
+    error = await stopped.promise;
+  } finally {
+    process.off("SIGHUP", reloadOnHup);
+    const deadline = setTimeout(() => {
+      console.error("host shutdown timed out");
+      process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS);
+    deadline.unref();
+    handle?.close();
+    await host.close?.();
+  }
+  if (!error) return;
+  if (error instanceof DeviceAuthRejectedError) {
     await clearDeviceCredential();
     console.error("device was revoked; the next run will re-register");
     process.exit(1);
   }
-  console.error(`error: ${outcome.error.message}`);
+  console.error(`error: ${error.message}`);
   process.exit(1);
 }
 

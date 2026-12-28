@@ -69,7 +69,7 @@ export function connectDevice(
   let attempt = 0;
   let helloSent = false;
   let unsubscribe: (() => void) | null = null;
-  const controllers = new Map<string, AbortController>();
+  let controllers: Map<string, AbortController> | null = null;
 
   function releaseSubscription(): void {
     unsubscribe?.();
@@ -87,17 +87,21 @@ export function connectDevice(
     }
   }
 
-  function send(message: unknown): void {
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify(message));
-    }
+  function sendTo(ws: WebSocket, message: unknown): void {
+    if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify(message));
   }
 
-  function abortCalls(): void {
-    for (const controller of controllers.values()) {
+  function send(message: unknown): void {
+    if (socket) sendTo(socket, message);
+  }
+
+  function abortCalls(map: Map<string, AbortController> | null): void {
+    if (!map) return;
+    for (const controller of map.values()) {
       controller.abort();
     }
-    controllers.clear();
+    map.clear();
   }
 
   function settle(error: Error): void {
@@ -110,7 +114,8 @@ export function connectDevice(
       clearTimeout(timer);
       timer = null;
     }
-    abortCalls();
+    abortCalls(controllers);
+    controllers = null;
     onFatal?.(error);
   }
 
@@ -124,7 +129,11 @@ export function connectDevice(
     }, delay);
   }
 
-  async function handleMessage(raw: string): Promise<void> {
+  async function handleMessage(
+    raw: string,
+    ws: WebSocket,
+    calls: Map<string, AbortController>,
+  ): Promise<void> {
     if (raw === "pong") return;
     let value: unknown;
     try {
@@ -138,12 +147,12 @@ export function connectDevice(
     switch (value.type) {
       case "call": {
         const controller = new AbortController();
-        controllers.set(value.call.id, controller);
+        calls.set(value.call.id, controller);
         try {
           const result = await host.execute(value.call, controller.signal);
-          send({ type: "result", id: value.call.id, result });
+          sendTo(ws, { type: "result", id: value.call.id, result });
         } catch (error) {
-          send({
+          sendTo(ws, {
             type: "result",
             id: value.call.id,
             result: coreErrorToResult(
@@ -154,12 +163,14 @@ export function connectDevice(
             ),
           });
         } finally {
-          controllers.delete(value.call.id);
+          if (calls.get(value.call.id) === controller) {
+            calls.delete(value.call.id);
+          }
         }
         return;
       }
       case "cancel":
-        controllers.get(value.id)?.abort();
+        calls.get(value.id)?.abort();
         return;
       case "hostChanged":
       case "hello":
@@ -174,9 +185,11 @@ export function connectDevice(
     const ws = new WebSocket(url, {
       headers: { Authorization: `Bearer ${token}` },
     });
+    const socketControllers = new Map<string, AbortController>();
     socket = ws;
+    controllers = socketControllers;
     ws.on("open", () => {
-      if (closed || fatal) {
+      if (closed || fatal || socket !== ws) {
         ws.close();
         return;
       }
@@ -199,6 +212,7 @@ export function connectDevice(
       onOpen?.();
     });
     ws.on("message", (data: WebSocket.RawData) => {
+      if (closed || fatal || socket !== ws) return;
       const text = data.toString();
       if (text === "pong") {
         if (pongTimer !== null) {
@@ -207,7 +221,7 @@ export function connectDevice(
         }
         return;
       }
-      void handleMessage(text);
+      void handleMessage(text, ws, socketControllers);
     });
     ws.on("unexpected-response", (request, response) => {
       response.resume();
@@ -227,12 +241,12 @@ export function connectDevice(
     });
     ws.on("error", () => {});
     ws.on("close", (code, reason) => {
-      if (socket === ws) {
-        socket = null;
-        helloSent = false;
-        clearHeartbeat();
-      }
-      abortCalls();
+      abortCalls(socketControllers);
+      if (socket !== ws) return;
+      socket = null;
+      controllers = null;
+      helloSent = false;
+      clearHeartbeat();
       if (closed || fatal) return;
       if (code === 4001) {
         settle(new DeviceAuthRejectedError(deviceId));
@@ -271,7 +285,8 @@ export function connectDevice(
         clearTimeout(timer);
         timer = null;
       }
-      abortCalls();
+      abortCalls(controllers);
+      controllers = null;
       if (socket) {
         socket.close();
         socket = null;

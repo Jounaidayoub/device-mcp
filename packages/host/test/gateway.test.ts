@@ -1,14 +1,18 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   DEVICE_REPLACED_CLOSE_CODE,
   DeviceAuthRejectedError,
 } from "@device-mcp/core";
 import type { DeviceInfo } from "@device-mcp/core";
-import { connectDevice } from "../dist/index.js";
+import { connectDevice, createDeviceHost } from "../dist/index.js";
 import type { ConnectDeviceOptions, DeviceHost } from "../dist/index.js";
 
 const sleep = (ms: number) =>
@@ -36,7 +40,7 @@ interface Harness {
   fatals: Error[];
   opens: number;
   resultMessages: unknown[];
-  setHostInfo: (info: DeviceInfo) => void;
+  setHostInfo?: (info: DeviceInfo) => void;
   close: () => Promise<void>;
 }
 
@@ -83,6 +87,7 @@ async function startGateway(
   extraOptions?: Partial<
     Pick<ConnectDeviceOptions, "pingIntervalMs" | "pongTimeoutMs">
   >,
+  realHost?: DeviceHost,
 ): Promise<Harness> {
   const server = createServer(
     (_req: IncomingMessage, res: ServerResponse) => {
@@ -128,15 +133,15 @@ async function startGateway(
   const address = server.address();
   const port =
     typeof address === "object" && address !== null ? address.port : 0;
-  const deviceId = crypto.randomUUID();
-  const stub = stubHost(deviceId);
+  const deviceId = realHost?.info.id ?? crypto.randomUUID();
+  const stub = realHost ? null : stubHost(deviceId);
   const fatals: Error[] = [];
   let opens = 0;
   const handle = connectDevice({
     gatewayUrl: `http://127.0.0.1:${port}`,
     deviceId,
     token: "device-token",
-    host: stub.host,
+    host: realHost ?? stub!.host,
     onFatal: (error) => {
       fatals.push(error);
     },
@@ -159,7 +164,7 @@ async function startGateway(
       return getOpens();
     },
     resultMessages,
-    setHostInfo: stub.setInfo,
+    setHostInfo: stub?.setInfo,
     close: async () => {
       handle.close();
       for (const client of wss.clients) client.terminate();
@@ -360,6 +365,109 @@ describe("connectDevice", () => {
     }
   });
 
+  it(
+    "does not send late result on a new socket after reconnect",
+    { skip: process.platform === "win32" },
+    async () => {
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "device-mcp-gateway-"));
+      const fifoPath = path.join(cwd, "pending");
+      execFileSync("mkfifo", [fifoPath]);
+      const host = createDeviceHost({
+        id: crypto.randomUUID(),
+        name: "host",
+        cwd,
+      });
+      const callId = crypto.randomUUID();
+      const nextCallId = crypto.randomUUID();
+      let firstSocket: WebSocket | null = null;
+      let secondSocket: WebSocket | null = null;
+      let pendingReader: fs.promises.FileHandle | null = null;
+      const gateway = await startGateway(
+        (ws, index) => {
+          if (index === 1) firstSocket = ws;
+          if (index === 2) secondSocket = ws;
+          if (index !== 1) return;
+          ws.on("message", (data) => {
+            const parsed = JSON.parse(data.toString()) as { type?: unknown };
+            if (parsed.type !== "hello") return;
+            ws.send(
+              JSON.stringify({
+                type: "call",
+                call: {
+                  id: callId,
+                  name: "write",
+                  arguments: {
+                    path: "pending",
+                    content: "x".repeat(8 * 1024 * 1024),
+                  },
+                },
+              }),
+            );
+          });
+        },
+        undefined,
+        undefined,
+        host,
+      );
+      try {
+        pendingReader = await fs.promises.open(
+          fifoPath,
+          fs.constants.O_RDONLY | fs.constants.O_NONBLOCK,
+        );
+        const probe = Buffer.alloc(1);
+        let writerStarted = false;
+        await waitFor(() => {
+          if (!writerStarted) {
+            try {
+              const bytes = fs.readSync(pendingReader!.fd, probe, 0, 1, null);
+              if (bytes > 0) writerStarted = true;
+            } catch (error) {
+              const code = (error as NodeJS.ErrnoException).code;
+              if (code !== "EAGAIN" && code !== "EWOULDBLOCK") throw error;
+            }
+          }
+          return writerStarted && gateway.hellos.length === 1;
+        }, "pending write");
+        firstSocket!.terminate();
+        await waitFor(
+          () => gateway.connections >= 2 && gateway.hellos.length >= 2,
+          "reconnect",
+        );
+        fs.unlinkSync(fifoPath);
+        fs.writeFileSync(fifoPath, "initial");
+        secondSocket!.send(
+          JSON.stringify({
+            type: "call",
+            call: {
+              id: nextCallId,
+              name: "write",
+              arguments: { path: "pending", content: "next" },
+            },
+          }),
+        );
+        await pendingReader.close();
+        pendingReader = null;
+        await waitFor(
+          () =>
+            fs.readFileSync(fifoPath, "utf8") === "next" &&
+            gateway.resultMessages.length >= 1,
+          "active call result",
+        );
+        const results = gateway.resultMessages.map(
+          (message) => (message as { id?: unknown }).id,
+        );
+        assert.deepEqual(results, [nextCallId]);
+        assert.notEqual(results.includes(callId), true);
+        assert.equal(gateway.fatals.length, 0);
+      } finally {
+        await pendingReader?.close().catch(() => {});
+        await gateway.close();
+        await host.close?.();
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("sends hello on open then hostChanged with full info on host change", async () => {
     const gateway = await startGateway(() => {});
     try {
@@ -376,7 +484,7 @@ describe("connectDevice", () => {
           },
         ],
       };
-      gateway.setHostInfo(nextInfo);
+      gateway.setHostInfo!(nextInfo);
       await waitFor(() => gateway.hostChanged.length === 1, "hostChanged");
       assert.deepEqual(gateway.hostChanged[0], {
         type: "hostChanged",
@@ -418,7 +526,7 @@ describe("connectDevice", () => {
           },
         ],
       };
-      gateway.setHostInfo(nextInfo);
+      gateway.setHostInfo!(nextInfo);
       assert.equal(gateway.hostChanged.length, 0);
       await waitFor(() => gateway.hellos.length >= 2, "reconnect hello");
       assert.equal(gateway.hostChanged.length, 0);
