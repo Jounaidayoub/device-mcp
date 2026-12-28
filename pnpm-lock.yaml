@@ -182,6 +182,8 @@ importers:
         specifier: workspace:*
         version: link:../host
 
+  packages/client: {}
+
   packages/codemode:
     dependencies:
       '@device-mcp/core':
@@ -199,6 +201,18 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+
+  packages/daemon:
+    dependencies:
+      '@device-mcp/client':
+        specifier: workspace:*
+        version: link:../client
+      '@device-mcp/core':
+        specifier: workspace:*
+        version: link:../core
+      '@device-mcp/host':
+        specifier: workspace:*
+        version: link:../host
 
   packages/gateway:
     dependencies:
