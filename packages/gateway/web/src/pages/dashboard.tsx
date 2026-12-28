@@ -126,7 +126,7 @@ export function DashboardPage() {
     <section className="flex flex-col gap-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex flex-col gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">Devices</h1>
+          <h1 className="workspace-title">Devices</h1>
           <p className="text-sm text-muted-foreground">
             Check connection status, pair a device, or revoke its access.
           </p>
@@ -171,7 +171,7 @@ export function DashboardPage() {
         </Alert>
       ) : null}
 
-      <Card>
+      <Card frame="inset">
         <CardHeader>
           <CardTitle>
             <h2>Paired devices</h2>
@@ -214,24 +214,24 @@ export function DashboardPage() {
                   <div className="flex min-w-0 flex-col gap-1">
                     <h3 className="font-medium wrap-anywhere">
                       <a
-                        className="underline-offset-4 hover:underline focus-visible:underline"
+                        className="underline decoration-muted-foreground/60 underline-offset-4 hover:text-primary hover:decoration-current"
                         href={`/dashboard?${new URLSearchParams({ device: device.id })}`}
                       >
                         {device.name}
                       </a>
                     </h3>
-                    <p className="text-sm text-muted-foreground">
-                      {device.platform}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      Added{" "}
-                      <time dateTime={device.createdAt}>
-                        {new Date(device.createdAt).toLocaleString()}
-                      </time>
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
+                      <span>{device.platform}</span>
+                      <span>
+                        · Added{" "}
+                        <time dateTime={device.createdAt}>
+                          {new Date(device.createdAt).toLocaleString()}
+                        </time>
+                      </span>
                     </p>
                   </div>
                   <div className="flex items-center justify-between gap-3 sm:justify-end">
-                    <Badge variant={device.online ? "default" : "outline"}>
+                    <Badge variant={device.online ? "success" : "outline"}>
                       {device.online ? "Online" : "Offline"}
                     </Badge>
                     <AlertDialog

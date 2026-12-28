@@ -192,9 +192,9 @@ export function ActivityPage() {
 
   return (
     <section className="flex flex-col gap-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex flex-col gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">Activity</h1>
+          <h1 className="workspace-title">Activity</h1>
           <p className="text-sm text-muted-foreground">
             Gateway-observed calls, runs, device changes, and OAuth activity.
           </p>
@@ -273,7 +273,7 @@ export function ActivityPage() {
         </Alert>
       ) : null}
 
-      <Card>
+      <Card frame="inset">
         <CardHeader>
           <CardTitle>History</CardTitle>
           <CardDescription>
@@ -282,8 +282,8 @@ export function ActivityPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <FieldGroup className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_1fr_1fr]">
-            <Field>
+          <FieldGroup className="grid gap-3 min-[360px]:grid-cols-2 sm:grid-cols-[minmax(0,2fr)_1fr_1fr]">
+            <Field className="min-[360px]:col-span-2 sm:col-span-1">
               <FieldLabel htmlFor="activity-search">
                 Search tool, app, or device
               </FieldLabel>
@@ -295,7 +295,7 @@ export function ActivityPage() {
                 placeholder="Search loaded activity"
               />
             </Field>
-            <Field>
+            <Field className="min-w-0">
               <FieldLabel htmlFor="activity-kind">Event type</FieldLabel>
               <NativeSelect
                 id="activity-kind"
@@ -312,7 +312,7 @@ export function ActivityPage() {
                 <NativeSelectOption value="oauth">OAuth</NativeSelectOption>
               </NativeSelect>
             </Field>
-            <Field>
+            <Field className="min-w-0">
               <FieldLabel htmlFor="activity-outcome">Outcome</FieldLabel>
               <NativeSelect
                 id="activity-outcome"

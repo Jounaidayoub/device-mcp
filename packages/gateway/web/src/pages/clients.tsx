@@ -82,9 +82,7 @@ export function ClientsPage() {
     <section className="flex flex-col gap-6">
       <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex flex-col gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Authorized apps
-          </h1>
+          <h1 className="workspace-title">Authorized apps</h1>
           <p className="text-sm text-muted-foreground">
             OAuth applications you have authorized to access Device MCP.
           </p>
@@ -108,7 +106,7 @@ export function ClientsPage() {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      <Card>
+      <Card frame="inset">
         <CardHeader>
           <CardTitle>
             <h2>Stored authorizations</h2>

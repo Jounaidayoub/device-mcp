@@ -76,12 +76,10 @@ export function ConsentPage() {
   }
 
   return (
-    <Card className="w-full">
+    <Card frame="inset" className="w-full">
       <CardHeader>
         <CardTitle>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Authorize access
-          </h1>
+          <h1 className="workspace-title">Authorize access</h1>
         </CardTitle>
         <CardDescription>
           Allow this application to access your Device MCP account?

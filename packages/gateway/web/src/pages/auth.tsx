@@ -69,10 +69,10 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const switchHref = `${isSignUp ? "/sign-in" : "/sign-up"}${location.search}`
 
   return (
-    <Card className="w-full">
+    <Card frame="inset" className="w-full">
       <CardHeader>
         <CardTitle>
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="workspace-title">
             {isSignUp ? "Create an account" : "Sign in"}
           </h1>
         </CardTitle>

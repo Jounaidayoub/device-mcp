@@ -49,9 +49,7 @@ export function SetupPage() {
   return (
     <section className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Connect your agent
-        </h1>
+        <h1 className="workspace-title">Connect your agent</h1>
         <p className="text-sm text-muted-foreground">
           Add this hosted MCP address to an MCP-compatible client, then connect
           a device to make its tools available.
@@ -76,7 +74,7 @@ export function SetupPage() {
         </Alert>
       )}
 
-      <Card>
+      <Card frame="inset">
         <CardHeader>
           <CardTitle>
             <h2>1. Add the MCP address to your client</h2>

@@ -114,12 +114,10 @@ export function PairPage() {
   }
 
   return (
-    <Card className="w-full">
+    <Card frame="inset" className="w-full">
       <CardHeader>
         <CardTitle>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Pair a device
-          </h1>
+          <h1 className="workspace-title">Pair a device</h1>
         </CardTitle>
         <CardDescription>
           Run <code>device-mcp connect</code> on the device you want to connect.

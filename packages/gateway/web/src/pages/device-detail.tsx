@@ -88,7 +88,7 @@ export function DeviceDetailPage({ id }: DeviceDetailPageProps) {
             <ArrowLeftIcon aria-hidden="true" />
             Back to devices
           </a>
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="workspace-title wrap-anywhere">
             {device?.name ?? "Device details"}
           </h1>
         </div>
@@ -126,7 +126,7 @@ export function DeviceDetailPage({ id }: DeviceDetailPageProps) {
       ) : null}
 
       {loading ? (
-        <Card>
+        <Card frame="inset">
           <CardContent>
             <div
               className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
@@ -167,7 +167,7 @@ export function DeviceDetailPage({ id }: DeviceDetailPageProps) {
               <div className="flex flex-col gap-2">
                 <dt className="text-sm text-muted-foreground">Status</dt>
                 <dd>
-                  <Badge variant={device.online ? "default" : "outline"}>
+                  <Badge variant={device.online ? "success" : "outline"}>
                     {device.online ? "Online" : "Offline"}
                   </Badge>
                 </dd>

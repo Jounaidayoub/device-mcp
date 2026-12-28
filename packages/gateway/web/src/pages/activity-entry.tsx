@@ -112,12 +112,16 @@ export function ActivityEntryCard({
     : null
 
   return (
-    <Card>
+    <Card size="sm">
       <CardHeader>
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline">{label}</Badge>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="min-w-0">
+            <h2 className="wrap-anywhere">{title}</h2>
+          </CardTitle>
           {outcome && (
-            <Badge variant={outcome === "succeeded" ? "secondary" : "outline"}>
+            <Badge
+              variant={outcome === "succeeded" ? "success" : "destructive"}
+            >
               {outcomes[outcome].label}
             </Badge>
           )}
@@ -125,10 +129,8 @@ export function ActivityEntryCard({
             <Badge variant="secondary">No completion recorded</Badge>
           )}
         </div>
-        <CardTitle>
-          <h2 className="wrap-anywhere">{title}</h2>
-        </CardTitle>
         <CardDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs">
+          <span>{label} ·</span>
           {dateTime(entry.startedAt ?? entry.at)}
           {entry.durationMs !== undefined && (
             <span>· {formatDuration(entry.durationMs)}</span>
@@ -138,7 +140,7 @@ export function ActivityEntryCard({
           </span>
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2 text-sm text-muted-foreground">
+      <CardContent className="flex flex-col gap-1.5 text-sm text-muted-foreground">
         {deviceId && (
           <p className="wrap-anywhere">
             Device:{" "}
@@ -153,7 +155,9 @@ export function ActivityEntryCard({
           </p>
         )}
         {oauthAppId && (
-          <p className="wrap-anywhere">OAuth application ID: {oauthAppId}</p>
+          <p className="wrap-anywhere">
+            OAuth application ID: <code className="text-xs">{oauthAppId}</code>
+          </p>
         )}
         {isCall && (
           <p className="wrap-anywhere">

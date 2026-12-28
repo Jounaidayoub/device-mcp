@@ -134,7 +134,7 @@ export default function App() {
     <Page />
   ) : (
     <div className="flex flex-col items-start gap-4">
-      <h1 className="text-2xl font-semibold tracking-tight">Page not found</h1>
+      <h1 className="workspace-title">Page not found</h1>
       <a href="/dashboard" className={buttonVariants()}>
         Go to devices
       </a>
@@ -149,13 +149,19 @@ export default function App() {
 
   return (
     <>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-10 focus:rounded-md focus:bg-popover focus:px-3 focus:py-2"
+      >
+        Skip to content
+      </a>
       <header className="border-b border-border bg-background">
         <div className="mx-auto flex min-h-16 w-full max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
           <a
             href="/"
             className="inline-flex min-h-10 items-center gap-2.5 rounded-md font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
           >
-            <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground">
+            <span className="grid size-8 place-items-center rounded-lg border border-action-edge bg-action text-primary">
               <NetworkIcon className="size-4" aria-hidden="true" />
             </span>
             Device MCP
@@ -169,8 +175,10 @@ export default function App() {
         </div>
       </header>
       <main
+        id="main-content"
+        tabIndex={-1}
         className={cn(
-          "workspace-frame mx-auto min-h-[calc(100svh-4rem)] w-full px-4 sm:px-8",
+          "workspace-frame mx-auto w-full grow px-4 sm:px-8",
           isDashboard ? "max-w-5xl py-8 sm:py-12" : "max-w-lg py-10 sm:py-16"
         )}
       >
