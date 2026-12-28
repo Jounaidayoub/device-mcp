@@ -1,0 +1,156 @@
+import { CircleAlertIcon, NetworkIcon } from "lucide-react"
+import { useEffect, useState } from "react"
+
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
+import { errorMessage, request } from "@/lib/api"
+import { cn } from "@/lib/utils"
+import { ActivityPage } from "@/pages/activity"
+import { AuthPage } from "@/pages/auth"
+import { ConsentPage } from "@/pages/consent"
+import { DashboardPage } from "@/pages/dashboard"
+import { DeviceDetailPage } from "@/pages/device-detail"
+import { PairPage } from "@/pages/pair"
+import { SetupPage } from "@/pages/setup"
+
+const pages = {
+  "/dashboard": { title: "Devices", Page: DashboardPage },
+  "/device": { title: "Pair a device", Page: PairPage },
+  "/sign-in": { title: "Sign in", Page: () => <AuthPage mode="sign-in" /> },
+  "/sign-up": {
+    title: "Create an account",
+    Page: () => <AuthPage mode="sign-up" />,
+  },
+  "/consent": { title: "Authorize access", Page: ConsentPage },
+}
+
+const dashboardLinks = [
+  { name: "Devices", href: "/dashboard" },
+  { name: "Activity", href: "/dashboard?view=activity" },
+  { name: "Setup", href: "/dashboard?view=setup" },
+]
+
+function DashboardNavigation({ current }: { current: string }) {
+  return (
+    <nav
+      aria-label="Main navigation"
+      className="order-3 flex w-full flex-wrap items-center gap-1 font-mono sm:order-none sm:ml-4 sm:w-auto"
+    >
+      {dashboardLinks.map(({ name, href }) => (
+        <a
+          key={href}
+          href={href}
+          aria-current={name === current ? "page" : undefined}
+          className={buttonVariants({
+            variant: name === current ? "secondary" : "ghost",
+            size: "lg",
+          })}
+        >
+          {name}
+        </a>
+      ))}
+    </nav>
+  )
+}
+
+function SignOut() {
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState("")
+
+  async function signOut() {
+    setPending(true)
+    setError("")
+    try {
+      await request("/api/auth/sign-out", { method: "POST", body: "{}" })
+      window.location.assign("/sign-in")
+    } catch (error) {
+      setError(errorMessage(error))
+      setPending(false)
+    }
+  }
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="lg"
+        disabled={pending}
+        onClick={signOut}
+        className="ml-auto"
+      >
+        {pending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+        {pending ? "Signing out…" : "Sign out"}
+      </Button>
+      {error && (
+        <Alert variant="destructive" className="basis-full">
+          <CircleAlertIcon aria-hidden="true" />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+    </>
+  )
+}
+
+export default function App() {
+  const path = window.location.pathname
+  const query = new URLSearchParams(window.location.search)
+  const isDashboard = path === "/dashboard"
+  const device = query.get("device")
+  const view = query.get("view")
+  const current = view === "activity" ? "Activity" : view === "setup" ? "Setup" : "Devices"
+  const page = Object.hasOwn(pages, path)
+    ? pages[path as keyof typeof pages]
+    : null
+  const Page = page?.Page
+
+  useEffect(() => {
+    const title = isDashboard ? (device && current === "Devices" ? "Device details" : current) : page?.title
+    document.title = `${title ?? "Page not found"} · Device MCP`
+  }, [current, device, isDashboard, page])
+
+  let content = Page ? <Page /> : (
+    <div className="flex flex-col items-start gap-4">
+      <h1 className="text-2xl font-semibold tracking-tight">Page not found</h1>
+      <a href="/dashboard" className={buttonVariants()}>Go to devices</a>
+    </div>
+  )
+  if (isDashboard) {
+    if (current === "Activity") content = <ActivityPage />
+    else if (current === "Setup") content = <SetupPage />
+    else if (device) content = <DeviceDetailPage id={device} />
+  }
+
+  return (
+    <>
+      <header className="border-b border-border bg-background">
+        <div className="mx-auto flex min-h-16 w-full max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
+          <a
+            href="/"
+            className="inline-flex min-h-10 items-center gap-2.5 rounded-md font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+          >
+            <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground">
+              <NetworkIcon className="size-4" aria-hidden="true" />
+            </span>
+            Device MCP
+          </a>
+          {isDashboard && (
+            <>
+              <DashboardNavigation current={current} />
+              <SignOut />
+            </>
+          )}
+        </div>
+      </header>
+      <main
+        className={cn(
+          "workspace-frame mx-auto min-h-[calc(100svh-4rem)] w-full px-4 sm:px-8",
+          isDashboard ? "max-w-5xl py-8 sm:py-12" : "max-w-lg py-10 sm:py-16"
+        )}
+      >
+        {content}
+      </main>
+    </>
+  )
+}

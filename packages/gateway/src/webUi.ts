@@ -9,12 +9,13 @@ const pages = new Set([
   "/dashboard",
 ]);
 
-export const testUi = new Hono<{ Bindings: Env }>();
+export const webUi = new Hono<{ Bindings: Env }>();
 
 for (const path of pages) {
-  testUi.get(path, (c) => {
+  webUi.get(path, (c) => {
     const assetUrl = new URL(c.req.url);
-    assetUrl.pathname = path;
+    assetUrl.pathname = "/dist/";
+    assetUrl.search = "";
     return c.env.ASSETS.fetch(new Request(assetUrl, c.req.raw));
   });
 }
