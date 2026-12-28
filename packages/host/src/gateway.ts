@@ -16,6 +16,7 @@ export interface ConnectDeviceOptions {
   host: DeviceHost;
   onFatal?: (error: Error) => void;
   onOpen?: () => void;
+  onDisconnected?: () => void;
   pingIntervalMs?: number;
   pongTimeoutMs?: number;
 }
@@ -209,6 +210,7 @@ export function connectDevice(
           }
         }, pongTimeoutMs);
       }, pingIntervalMs);
+      ws.once("close", () => options.onDisconnected?.());
       onOpen?.();
     });
     ws.on("message", (data: WebSocket.RawData) => {
