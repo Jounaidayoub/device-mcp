@@ -85,8 +85,8 @@ export function SetupPage() {
         </CardHeader>
         <CardContent className="flex flex-col items-start gap-3">
           {endpoint ? (
-            <>
-              <code className="block w-full rounded-md border bg-muted px-3 py-2 text-sm wrap-anywhere">
+            <div className="flex w-full flex-col items-start gap-2 sm:flex-row sm:items-stretch">
+              <code className="block w-full min-w-0 grow rounded-md border bg-muted px-3 py-2 text-sm wrap-anywhere">
                 {endpoint}
               </code>
               <Button
@@ -96,7 +96,7 @@ export function SetupPage() {
               >
                 Copy address
               </Button>
-            </>
+            </div>
           ) : (
             !error && (
               <p
@@ -107,7 +107,10 @@ export function SetupPage() {
               </p>
             )
           )}
-          <p className="text-sm text-muted-foreground" role="status">
+          <p
+            className="text-sm text-muted-foreground empty:sr-only"
+            role="status"
+          >
             {copyStatus}
           </p>
           <p className="text-sm text-muted-foreground">

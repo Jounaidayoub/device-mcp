@@ -3,7 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent px-3 text-sm font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow,translate] duration-100 ease-out select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive motion-safe:active:not-aria-[haspopup]:translate-y-px motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow,translate] duration-100 ease-out select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive motion-safe:active:not-aria-[haspopup]:translate-y-px motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -14,10 +14,10 @@ const buttonVariants = cva(
         secondary:
           "control-physical border-border bg-secondary text-secondary-foreground hover:border-control-edge hover:bg-accent active:bg-control-pressed aria-expanded:bg-accent",
         ghost:
-          "text-muted-foreground hover:bg-control-hover hover:text-foreground active:bg-control-pressed aria-expanded:bg-control-hover aria-expanded:text-foreground",
+          "border-transparent text-muted-foreground hover:bg-control-hover hover:text-foreground active:bg-control-pressed aria-expanded:bg-control-hover aria-expanded:text-foreground",
         destructive:
           "control-physical border-destructive/55 bg-destructive/10 text-destructive hover:bg-destructive/20 active:bg-destructive/15",
-        link: "text-primary underline-offset-4 hover:underline",
+        link: "border-transparent text-primary underline-offset-4 hover:underline",
       },
       size: {
         default: "h-9 gap-1.5",
