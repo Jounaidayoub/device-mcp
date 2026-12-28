@@ -10,6 +10,9 @@ import type { DaemonStatus } from "@device-mcp/client";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 const cliDist = path.join(repoRoot, "packages/cli/dist/index.js");
+const binary = process.env.DEVICE_MCP_E2E_BINARY?.trim();
+const cliExecutable = binary ? path.resolve(binary) : process.execPath;
+const cliPrefix = binary ? [] : [cliDist];
 const gatewaySecret = "cli-test-secret-32-characters-long!!";
 let baseUrl = "";
 
@@ -327,8 +330,8 @@ async function startAuthProcess(
     `cli-${crypto.randomUUID()}.log`,
   );
   const logFd = fs.openSync(logPath, "w", 0o600);
-  const proc = spawn(process.execPath, [cliDist, ...args], {
-    cwd: repoRoot,
+  const proc = spawn(cliExecutable, [...cliPrefix, ...args], {
+    cwd: binary ? state.configDir : repoRoot,
     env: cliEnv(state, envExtra),
     stdio: ["ignore", logFd, logFd],
   });
@@ -408,8 +411,8 @@ function runCliCommand(
   args: string[],
   envExtra?: Record<string, string | undefined>,
 ): CliResult {
-  const result = spawnSync(process.execPath, [cliDist, ...args], {
-    cwd: repoRoot,
+  const result = spawnSync(cliExecutable, [...cliPrefix, ...args], {
+    cwd: binary ? state.configDir : repoRoot,
     env: cliEnv(state, envExtra),
     encoding: "utf8",
     timeout: 30000,
@@ -433,8 +436,8 @@ function runCliAsync(
   timeoutMs = 30000,
 ): Promise<CliResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [cliDist, ...args], {
-      cwd: repoRoot,
+    const child = spawn(cliExecutable, [...cliPrefix, ...args], {
+      cwd: binary ? state.configDir : repoRoot,
       env: cliEnv(state, envExtra),
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -1055,8 +1058,8 @@ describe("CLI lifecycle with a local Worker", () => {
       try {
         const logPath = path.join(state.configDir, "daemon.log");
         logFd = fs.openSync(logPath, "w", 0o600);
-        proc = spawn(process.execPath, [cliDist, "daemon"], {
-          cwd: repoRoot,
+        proc = spawn(cliExecutable, [...cliPrefix, "daemon"], {
+          cwd: binary ? state.configDir : repoRoot,
           env: cliEnv(state),
           stdio: ["ignore", logFd, logFd],
         });
