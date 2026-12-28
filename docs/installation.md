@@ -27,11 +27,11 @@ node packages/cli/dist/index.js stop
 
 ## Daemon commands
 
-- `connect` starts the background daemon. On first use it prints a browser verification URL and user code. Later connections reuse the saved device. `--gateway-url` takes precedence over `GATEWAY_URL`; with neither set, a saved gateway takes precedence over the built-in default. Use `logout` on the old gateway before selecting a different one.
+- `connect` starts the background daemon. On first use it prints a browser verification URL and user code and offers login startup in an interactive terminal (default off). Later connections reuse the saved device. `--gateway-url` takes precedence over `GATEWAY_URL`; with neither set, a saved gateway takes precedence over the built-in default. Use `logout` on the old gateway before selecting a different one.
 - `start`, `stop`, and `restart` manage the daemon. `start` resumes a saved connection if it was not explicitly disconnected. `status` works while stopped. `logs` shows recent daemon events from the current process.
 - `disconnect` takes the device offline and preserves its registration. `logout` asks the gateway to revoke the device and removes the local credential. If the gateway cannot confirm the revoke, use the gateway's device dashboard.
 - `daemon` runs in the foreground for troubleshooting. The legacy `run` command still connects in the foreground; `revoke` remains a `logout` alias.
-- `autostart enable` and `autostart disable` control login startup through the OS user service manager independently of the running daemon. Choose a stable install path and run `enable` from the working directory you want for device tools. Re-enable after intentionally moving the installation.
+- `autostart enable` and `autostart disable` configure future logins through systemd user units, a macOS LaunchAgent, or Windows Task Scheduler. Choose a stable install path and run `enable` from the working directory you want for device tools. Re-enable after intentionally moving the installation.
 
 Linux uses the system util-linux `flock` utility; macOS uses system Perl for the same lock. On both platforms the socket defaults to `~/.device-mcp-runtime`. If a long or network-mounted home path cannot host the socket, use the same absolute `DEVICE_MCP_RUNTIME_DIR` on a local filesystem for all device commands. On Windows the daemon uses inbox Windows PowerShell for protected named pipes. Manual startup does not require a login service manager.
 
