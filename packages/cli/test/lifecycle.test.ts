@@ -173,8 +173,24 @@ async function runCliProcess(
   return { proc, logPath, logFd, deviceId };
 }
 
+async function waitForExit(proc: ChildProcess, timeoutMs: number): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  await new Promise<void>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const onExit = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    timer = setTimeout(() => {
+      proc.off("exit", onExit);
+      reject(new Error(`process did not exit within ${timeoutMs}ms`));
+    }, timeoutMs);
+    proc.once("exit", onExit);
+  });
+}
+
 async function stopProcess(proc: ChildProcess, logFd?: number): Promise<void> {
-  if (proc.exitCode !== null) {
+  if (proc.exitCode !== null || proc.signalCode !== null) {
     if (logFd !== undefined) {
       try {
         fs.closeSync(logFd);
@@ -185,7 +201,7 @@ async function stopProcess(proc: ChildProcess, logFd?: number): Promise<void> {
   proc.kill("SIGTERM");
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
-    if (proc.exitCode !== null) {
+    if (proc.exitCode !== null || proc.signalCode !== null) {
       if (logFd !== undefined) {
         try {
           fs.closeSync(logFd);
@@ -370,6 +386,33 @@ describe("CLI lifecycle with a local Worker", () => {
       await stopProcess(proc, logFd);
       fs.rmSync(configHome, { recursive: true, force: true });
     }
+    assert.equal(proc.exitCode, 0);
+  });
+
+  it("exits cleanly on repeated SIGINT", async () => {
+    const configHome = fs.mkdtempSync(
+      path.join(os.tmpdir(), "device-mcp-cli-"),
+    );
+    const approver = await createSession(baseUrl);
+    const { proc, logFd } = await runCliProcess(
+      baseUrl,
+      configHome,
+      "cli-signal-host",
+      approver,
+    );
+    try {
+      proc.kill("SIGINT");
+      await sleep(10);
+      if (proc.exitCode === null && proc.signalCode === null) {
+        proc.kill("SIGINT");
+      }
+      await waitForExit(proc, 10_000);
+    } finally {
+      await stopProcess(proc, logFd);
+      fs.rmSync(configHome, { recursive: true, force: true });
+    }
+    assert.equal(proc.signalCode, null);
+    assert.equal(proc.exitCode, 0);
   });
 
   it("revoked credential exits 1, clears, and re-registers", async () => {

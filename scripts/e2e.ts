@@ -219,15 +219,16 @@ function listDevicesViaMcpjam(
   return parsed.devices;
 }
 
-function callReadHostnameViaMcpjam(
+function callReadFileViaMcpjam(
   authArgs: string[],
   cwd: string,
   namespace: string,
+  filePath: string,
 ): string {
   return callCodeModeViaMcpjam(
     authArgs,
     cwd,
-    `return await tools[${JSON.stringify(namespace)}].read({ path: "/etc/hostname" });`,
+    `return await tools[${JSON.stringify(namespace)}].read({ path: ${JSON.stringify(filePath)} });`,
   );
 }
 
@@ -599,7 +600,9 @@ Options:
 
     const authArgs = ["--url", `${baseUrl}/mcp`, "--credentials-file", clientPath];
     const expectedTools = ["codemode"];
-    const expectedHostname = fs.readFileSync("/etc/hostname", "utf8").trim();
+    const hostReadPath = path.join(repoRoot, "packages/cli/package.json");
+    const hostReadDisplayPath = path.relative(repoRoot, hostReadPath);
+    const expectedReadContent = fs.readFileSync(hostReadPath, "utf8").trim();
 
     const probe = runMcpjam(["server", "probe", ...authArgs], repoRoot) as Record<string, unknown>;
     requireCondition(probe.status === "ready", "MCPJam probe was not ready");
@@ -621,9 +624,9 @@ Options:
     const namespace = activeDevice!.namespace!;
     logStep("codemode tools.list_devices reports online", namespace);
 
-    const readText = callReadHostnameViaMcpjam(authArgs, repoRoot, namespace);
-    requireCondition(readText === expectedHostname, "real host read did not match");
-    logStep("codemode read /etc/hostname", readText);
+    const readText = callReadFileViaMcpjam(authArgs, repoRoot, namespace, hostReadPath);
+    requireCondition(readText === expectedReadContent, "real host read did not match");
+    logStep("codemode read repository file", `${hostReadDisplayPath} (${readText.length} chars)`);
 
     const initialMarker = `e2e-initial-${crypto.randomBytes(4).toString("hex")}`;
     const initialBash = callBashViaMcpjam(authArgs, repoRoot, namespace, `printf %s ${initialMarker}`);
@@ -667,13 +670,14 @@ Options:
       replacedBash.includes(replacedMarker),
       `bash output after replacement mismatch: ${replacedBash}`,
     );
-    const readAfterReplace = callReadHostnameViaMcpjam(
+    const readAfterReplace = callReadFileViaMcpjam(
       authArgs,
       repoRoot,
       replacedDevice!.namespace!,
+      hostReadPath,
     );
     requireCondition(
-      readAfterReplace === expectedHostname,
+      readAfterReplace === expectedReadContent,
       "read after host replacement did not match",
     );
     logStep("codemode execution after host replacement", replacedMarker);
@@ -723,13 +727,14 @@ Options:
       reconnectedBash.includes(reconnectedMarker),
       `bash output after reconnect mismatch: ${reconnectedBash}`,
     );
-    const readAfterReconnect = callReadHostnameViaMcpjam(
+    const readAfterReconnect = callReadFileViaMcpjam(
       authArgs,
       repoRoot,
       reconnectedDevice!.namespace!,
+      hostReadPath,
     );
     requireCondition(
-      readAfterReconnect === expectedHostname,
+      readAfterReconnect === expectedReadContent,
       "read after reconnect did not match",
     );
     logStep("clean reconnect recovery", reconnectedMarker);
