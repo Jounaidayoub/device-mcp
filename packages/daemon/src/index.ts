@@ -35,9 +35,15 @@ export async function runDaemon(
   });
   void endpointFailure.catch(() => {});
   let removeSignals: (() => void) | null = null;
+  const abort = () => { void service.shutdown(); };
   try {
     service.attach(listener);
     removeSignals = service.installSignalHandlers();
+    options.signal?.addEventListener("abort", abort, { once: true });
+    if (options.signal?.aborted) {
+      await service.shutdown();
+      return;
+    }
     await service.load();
     await service.activate();
     if (service.isStopping()) return await service.waitUntilStopped();
@@ -51,6 +57,7 @@ export async function runDaemon(
     await service.shutdown().catch(() => {});
     throw error;
   } finally {
+    options.signal?.removeEventListener("abort", abort);
     removeSignals?.();
   }
 }
