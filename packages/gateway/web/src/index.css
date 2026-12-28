@@ -104,13 +104,21 @@
 
   #root {
     @apply flex min-h-svh flex-col;
+    --workspace-width: 32rem;
+    --workspace-span: min(100%, var(--workspace-width));
+    --rail-width: 0px;
+    --rail-span: calc(var(--workspace-span) - 2rem);
+  }
+
+  #root:has(.workspace-header[data-dashboard]) {
+    --workspace-width: 64rem;
   }
 
   html {
     @apply font-sans;
   }
 
-  html:has(.workspace-header) {
+  html:has(.workspace-header[data-dashboard]) {
     @apply scroll-pt-32 md:scroll-pt-20;
   }
 
@@ -121,9 +129,12 @@
 }
 
 @layer components {
+  .workspace-header {
+    position: relative;
+  }
+
   .workspace-frame {
-    --rail-width: 6px;
-    --rail-overhang: 0px;
+    width: var(--workspace-span);
     isolation: isolate;
     position: relative;
     border-inline: 1px solid var(--border);
@@ -153,36 +164,80 @@
     position: absolute;
     z-index: -1;
     pointer-events: none;
-    inset: -4px calc(-1 * var(--rail-overhang)) auto;
-    height: 20rem;
+    inset: 0 calc(-1px - var(--rail-width));
     background:
-      var(--rail-mark) left top / 8px 8px no-repeat,
-      var(--rail-mark) right top / 8px 8px no-repeat,
-      var(--rail-mark) left max(0px, calc(var(--rail-width) - 4px)) top / 8px
-        8px no-repeat,
-      var(--rail-mark) right max(0px, calc(var(--rail-width) - 4px)) top / 8px
-        8px no-repeat,
-      linear-gradient(var(--rail-line), var(--rail-line)) left 4px top 4px / 1px
-        100% no-repeat,
-      linear-gradient(var(--rail-line), var(--rail-line)) right 4px top 4px /
-        1px 100% no-repeat,
+      linear-gradient(var(--rail-line), var(--rail-line)) left / 1px 100%
+        no-repeat,
+      linear-gradient(var(--rail-line), var(--rail-line)) right / 1px 100%
+        no-repeat,
       repeating-linear-gradient(
           135deg,
           var(--grid-line) 0 1px,
           transparent 1px 5px
         )
-        left 4px top 4px / var(--rail-width) 100% no-repeat,
+        left / var(--rail-width) 100% no-repeat,
       repeating-linear-gradient(
           135deg,
           var(--grid-line) 0 1px,
           transparent 1px 5px
         )
-        right 4px top 4px / var(--rail-width) 100% no-repeat;
-    mask-image: linear-gradient(#000 2%, #0007 44%, transparent);
+        right / var(--rail-width) 100% no-repeat;
+    mask-image: linear-gradient(
+      #000,
+      transparent min(16rem, 45%),
+      transparent max(55%, 100% - 16rem),
+      #000
+    );
   }
 
-  .workspace-header + .workspace-frame::after {
-    inset-block-start: 0;
+  .workspace-header::after,
+  .workspace-endcap::after {
+    content: "";
+    position: absolute;
+    height: 8px;
+    pointer-events: none;
+    background:
+      var(--rail-mark) left center / 8px 8px no-repeat,
+      var(--rail-mark) right center / 8px 8px no-repeat,
+      var(--inner-rail-mark, none) left var(--rail-width) center / 8px 8px
+        no-repeat,
+      var(--inner-rail-mark, none) right var(--rail-width) center / 8px 8px
+        no-repeat;
+  }
+
+  .workspace-header::after {
+    inset-block-end: -4px;
+    inset-inline-start: 50%;
+    width: calc(var(--rail-span) + 8px);
+    translate: -50% 0;
+  }
+
+  .workspace-endcap {
+    position: relative;
+    flex: none;
+    width: var(--rail-span);
+    height: 3rem;
+    margin-inline: auto;
+    border-block-start: 1px solid var(--rail-line);
+  }
+
+  .workspace-endcap::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) center top /
+        24px 100%,
+      repeating-linear-gradient(
+        135deg,
+        var(--grid-line) 0 1px,
+        transparent 1px 7px
+      );
+    mask-image: linear-gradient(to bottom, #000a, transparent);
+  }
+
+  .workspace-endcap::after {
+    inset: -5px -4px auto;
   }
 
   .workspace-title {
@@ -229,46 +284,21 @@
     [data-slot="card"][data-frame="inset"]::before {
       display: none;
     }
+  }
+}
 
-    .workspace-endcap {
-      position: relative;
-      flex: none;
-      height: 3rem;
-      margin-inline: 1rem;
-      border-block-start: 1px solid var(--rail-line);
-    }
-
-    .workspace-endcap::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background:
-        linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) center
-          top / 24px 100%,
-        repeating-linear-gradient(
-          135deg,
-          var(--grid-line) 0 1px,
-          transparent 1px 7px
-        );
-      mask-image: linear-gradient(to bottom, #000a, transparent);
-    }
-
-    .workspace-endcap::after {
-      content: "";
-      position: absolute;
-      inset: -5px -4px auto;
-      height: 8px;
-      background:
-        var(--rail-mark) left center / 8px 8px no-repeat,
-        var(--rail-mark) right center / 8px 8px no-repeat;
-    }
+@media (min-width: 40rem) {
+  #root {
+    --workspace-span: min(calc(100% - 24px), var(--workspace-width));
+    --rail-width: 6px;
+    --rail-span: calc(var(--workspace-span) + 2 * var(--rail-width));
+    --inner-rail-mark: var(--rail-mark);
   }
 }
 
 @media (min-width: 69rem) {
-  .workspace-frame {
+  #root {
     --rail-width: 26px;
-    --rail-overhang: 30px;
   }
 }
 

@@ -159,9 +159,10 @@ export default function App() {
         Skip to content
       </a>
       <header
+        data-dashboard={isDashboard || undefined}
         className={cn(
-          "border-b border-border bg-background",
-          isDashboard && "workspace-header sticky top-0 z-30"
+          "workspace-header border-b border-border bg-background",
+          isDashboard && "sticky top-0 z-30"
         )}
       >
         <div className="mx-auto flex min-h-16 w-full max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
@@ -186,8 +187,8 @@ export default function App() {
         id="main-content"
         tabIndex={-1}
         className={cn(
-          "workspace-frame mx-auto w-full grow px-4 sm:px-8",
-          isDashboard ? "max-w-5xl py-8 sm:py-12" : "max-w-lg py-10 sm:py-16"
+          "workspace-frame mx-auto grow px-4 sm:px-8",
+          isDashboard ? "py-8 sm:py-12" : "py-10 sm:py-16"
         )}
       >
         <Suspense
@@ -200,7 +201,7 @@ export default function App() {
           {content}
         </Suspense>
       </main>
-      <div aria-hidden="true" className="workspace-endcap sm:hidden" />
+      <div aria-hidden="true" className="workspace-endcap" />
     </>
   )
 }
