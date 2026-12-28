@@ -2,7 +2,7 @@
 
 - Use pnpm for JavaScript and TypeScript commands.
 - Use rg and fd for searches.
-- Read `docs/INTENT.md` first. It is the only product and current-scope source until replaced.
+- Read `docs/VISION.md` for background. Its ideas are exploratory and do not define requirements or current scope.
 - Old docs are not authoritative.
 - Run `pnpm check` and `pnpm test` when tests exist.
 - No comments at all.

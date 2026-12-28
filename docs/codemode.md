@@ -1,6 +1,6 @@
 # Gateway-side Code Mode
 
-Status: current implementation (Phase 2). Separates current behavior from future/not-built items per `docs/INTENT.md`.
+Status: current implementation.
 
 ## Current implementation
 
