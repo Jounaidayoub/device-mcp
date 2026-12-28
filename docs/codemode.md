@@ -67,7 +67,14 @@ The `codemode` tool description is rendered with a ~2,000-token inline budget:
 
 Precedence is package default < environment variable < explicit per-call/method option. Gateway env values are parsed and validated at request/config read time; invalid values fail with a configuration error. There are no per-request query overrides for limits.
 
-Gateway Worker env vars (`packages/gateway/src/env.ts`, `wrangler.jsonc` vars, `.dev.vars`):
+The tuning variables below have package defaults and the same defaults in `wrangler.jsonc` `vars`; setting them in the Worker environment is optional and only needed to override a default. `packages/gateway/.dev.vars.example` contains only the required `BETTER_AUTH_SECRET=` placeholder, with no value or generated secret. `BETTER_AUTH_SECRET` is a required secret with no default and must be supplied locally in `.dev.vars` and in deployment (for example with `wrangler secret put`). `PUBLIC_GATEWAY_URL` is optional: when unset, blank, or whitespace-only it uses the incoming request origin; a configured value is trimmed and a trailing slash is stripped.
+
+Gateway Worker auth env vars:
+
+- `BETTER_AUTH_SECRET` (required, no default): Better Auth signing secret; set via Wrangler secret (or local `.dev.vars`), never commit a real value.
+- `PUBLIC_GATEWAY_URL` (optional, default request origin): public base URL for Better Auth and OAuth/MCP metadata. Unset, blank, or whitespace-only values use the incoming request origin; configured values are trimmed and a trailing slash is stripped. Set it when the public URL differs from the request origin.
+
+Gateway Worker tuning env vars (`packages/gateway/src/env.ts`, `wrangler.jsonc` vars, optional `.dev.vars` overrides):
 
 - `CODEMODE_TIMEOUT_MS` (default `120000`): passed to `buildTools` as `CodeModeOptions.timeoutMs`.
 - `CODEMODE_MAX_TOOL_CALLS` (default `25`): passed as `CodeModeOptions.maxToolCalls`.

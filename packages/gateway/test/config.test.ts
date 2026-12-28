@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { publicGatewayUrl } from "../src/auth.js";
 import {
   DEFAULT_DEVICE_CALL_TIMEOUT_MS,
   DEFAULT_ONLINE_PROBE_TIMEOUT_MS,
@@ -108,6 +109,38 @@ describe("gateway runtime env", () => {
     expect(() =>
       readGatewayConfig(envWith({ GATEWAY_CATALOG_NOTICES: "yes" })),
     ).toThrow(GatewayConfigError);
+  });
+
+  it("defaults public gateway URL to request origin when unset, blank, or whitespace", () => {
+    const origin = "https://gateway.example.test";
+    for (const value of [undefined, "", "   ", "\t\n"]) {
+      const env = envWith(
+        value === undefined ? {} : { PUBLIC_GATEWAY_URL: value },
+      );
+      expect(publicGatewayUrl(env, origin)).toBe(origin);
+    }
+  });
+
+  it("trims explicit public gateway URL and strips a trailing slash", () => {
+    const origin = "http://localhost:8787";
+    expect(
+      publicGatewayUrl(
+        envWith({ PUBLIC_GATEWAY_URL: "  https://gateway.example.com/  " }),
+        origin,
+      ),
+    ).toBe("https://gateway.example.com");
+    expect(
+      publicGatewayUrl(
+        envWith({ PUBLIC_GATEWAY_URL: "https://gateway.example.com/base" }),
+        origin,
+      ),
+    ).toBe("https://gateway.example.com/base");
+    expect(
+      publicGatewayUrl(
+        envWith({ PUBLIC_GATEWAY_URL: "https://explicit.example" }),
+        origin,
+      ),
+    ).toBe("https://explicit.example");
   });
 
   it("derives device call timeout so it never precedes codemode timeout", () => {
