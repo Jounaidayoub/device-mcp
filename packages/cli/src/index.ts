@@ -12,9 +12,12 @@ import {
   openBrowser,
   sanitizeErrorMessage,
   sendDaemonSignal,
+  setCliEntryUrl,
   stopDaemonAndWait,
   withStoppedDaemonSupport,
 } from "./launch.js";
+
+setCliEntryUrl(import.meta.url);
 
 const usage = `Usage: device-mcp <command> [options]
        device-mcp --version

@@ -46,6 +46,9 @@ jobs:
         with:
           node-version: "26"
           cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter '@device-mcp/cli...' build
       - name: Exercise native daemon IPC
@@ -57,14 +60,22 @@ jobs:
         run: |
           set -euo pipefail
           entry="$PWD/packages/cli/dist/index.js"
+          binary="$RUNNER_TEMP/device-mcp"
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          bun build --compile "$entry" --outfile "$binary"
           cd "$RUNNER_TEMP"
-          cli=(node "$entry")
-          trap '"${cli[@]}" stop' EXIT
-          "${cli[@]}" start
-          "${cli[@]}" status | node -e 'const s = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (!s.running || s.connected || s.registered) process.exitCode = 1'
-          "${cli[@]}" restart
-          "${cli[@]}" stop
-          "${cli[@]}" status | node -e 'if (JSON.parse(require("node:fs").readFileSync(0, "utf8")).running) process.exitCode = 1'
+          exercise() {
+            cli=("$@")
+            trap '"${cli[@]}" stop' EXIT
+            "${cli[@]}" start
+            "${cli[@]}" status | node -e 'const s = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (!s.running || s.connected || s.registered) process.exitCode = 1'
+            "${cli[@]}" restart
+            "${cli[@]}" stop
+            "${cli[@]}" status | node -e 'if (JSON.parse(require("node:fs").readFileSync(0, "utf8")).running) process.exitCode = 1'
+            trap - EXIT
+          }
+          exercise node "$entry"
+          exercise "$binary"
 
   local-e2e:
     runs-on: ubuntu-latest
