@@ -1,3 +1,5 @@
+import { Link } from "@tanstack/react-router"
+
 import { devicePlatformLabel } from "@/components/device-platform"
 import {
   Card,
@@ -99,10 +101,6 @@ export function ActivityEntryCard({
       : outcome && (isCall || outcome === "failed")
         ? outcomes[outcome].detail
         : null
-  const runHref = executionId
-    ? `/dashboard?${new URLSearchParams({ view: "activity", runId: executionId })}`
-    : null
-
   return (
     <Card size="sm">
       <CardHeader>
@@ -146,32 +144,41 @@ export function ActivityEntryCard({
         {deviceId && (
           <p className="wrap-anywhere">
             Device{" "}
-            <a
-              href={`/dashboard?${new URLSearchParams({ view: "activity", deviceId })}`}
+            <Link
+              to="/dashboard"
+              search={{ view: "activity", deviceId }}
               aria-label={`Filter activity for ${entry.deviceName ?? deviceId}`}
               className={links}
             >
               {entry.deviceName ?? deviceId}
-            </a>
+            </Link>
             {entry.platform && <> · {devicePlatformLabel(entry.platform)}</>}
           </p>
         )}
         {isCall && (
           <p className="wrap-anywhere">
-            {runHref ? (
-              <a href={runHref} className={links}>
+            {executionId ? (
+              <Link
+                to="/dashboard"
+                search={{ view: "activity", runId: executionId }}
+                className={links}
+              >
                 Open parent run
-              </a>
+              </Link>
             ) : (
               "Standalone call"
             )}
           </p>
         )}
-        {isRun && runHref && (
+        {isRun && executionId && (
           <p>
-            <a href={runHref} className={links}>
+            <Link
+              to="/dashboard"
+              search={{ view: "activity", runId: executionId }}
+              className={links}
+            >
               Open run
-            </a>
+            </Link>
             {!!relatedCallCount && (
               <>
                 {" "}

@@ -1,5 +1,6 @@
 import { ArrowLeftIcon, ArrowRightIcon, RefreshCwIcon } from "lucide-react"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -17,82 +18,43 @@ import {
   DevicePlatformIcon,
   devicePlatformLabel,
 } from "@/components/device-platform"
-import {
-  ApiError,
-  errorMessage,
-  request,
-  signInForCurrentPage,
-} from "@/lib/api"
-import { deviceList, type Device } from "@/lib/schemas"
+import { errorMessage } from "@/lib/api"
+import { devicesQuery } from "@/lib/devices-query"
 
 type DeviceDetailPageProps = {
   id: string
+  ownerId: string
 }
 
-export function DeviceDetailPage({ id }: DeviceDetailPageProps) {
-  const [device, setDevice] = useState<Device | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [error, setError] = useState("")
-  const busy = useRef(false)
+export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
+  const {
+    data: devices,
+    error: queryError,
+    isPending,
+    isFetching,
+    refetch,
+  } = useQuery(devicesQuery(ownerId))
+  const device = devices?.find((candidate) => candidate.id === id)
+  const loading = isPending
+  const refreshing = isFetching && !isPending
+  const error = queryError ? errorMessage(queryError) : ""
 
-  const loadDevice = useCallback(
-    (signal?: AbortSignal) =>
-      request("/devices", deviceList, { signal })
-        .then((devices) => {
-          if (!signal?.aborted) {
-            setDevice(devices.find((candidate) => candidate.id === id) ?? null)
-          }
-        })
-        .catch((cause) => {
-          if (signal?.aborted) return
-          if (cause instanceof ApiError && cause.status === 401) {
-            signInForCurrentPage()
-            return
-          }
-          setError(errorMessage(cause))
-        })
-        .finally(() => {
-          if (!signal?.aborted) setLoading(false)
-        }),
-    [id]
-  )
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void loadDevice(controller.signal)
-    return () => controller.abort()
-  }, [loadDevice])
-
-  async function refresh() {
-    if (busy.current || loading) return
-    busy.current = true
-    setError("")
-    setRefreshing(true)
-    try {
-      await loadDevice()
-    } finally {
-      setRefreshing(false)
-      busy.current = false
-    }
+  function refresh() {
+    if (loading || refreshing) return
+    void refetch()
   }
-
-  const activityQuery = new URLSearchParams({
-    view: "activity",
-    deviceId: id,
-  })
 
   return (
     <section className="flex flex-col gap-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-2">
-          <a
-            href="/dashboard"
+          <Link
+            to="/dashboard"
             className="inline-flex w-fit items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeftIcon aria-hidden="true" />
             Back to devices
-          </a>
+          </Link>
           <h1 className="workspace-title wrap-anywhere">
             {device?.name ?? "Device details"}
           </h1>
@@ -164,12 +126,12 @@ export function DeviceDetailPage({ id }: DeviceDetailPageProps) {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <a
-              href="/dashboard"
+            <Link
+              to="/dashboard"
               className="text-sm font-medium text-primary underline-offset-4 hover:underline"
             >
               Return to devices
-            </a>
+            </Link>
           </CardContent>
         </Card>
       ) : (
@@ -203,13 +165,14 @@ export function DeviceDetailPage({ id }: DeviceDetailPageProps) {
               </div>
             </dl>
             <div className="mt-6 border-t pt-6">
-              <a
-                href={`/dashboard?${activityQuery.toString()}`}
+              <Link
+                to="/dashboard"
+                search={{ view: "activity", deviceId: id }}
                 className={buttonVariants({ size: "lg" })}
               >
                 View activity
                 <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
-              </a>
+              </Link>
             </div>
           </CardContent>
         </Card>

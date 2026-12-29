@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
+import { useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -15,25 +17,17 @@ import { errorMessage, request } from "@/lib/api"
 import { resourceMetadata } from "@/lib/schemas"
 
 export function SetupPage() {
-  const [endpoint, setEndpoint] = useState("")
-  const [error, setError] = useState("")
-  const [attempt, setAttempt] = useState(0)
   const [copyStatus, setCopyStatus] = useState("")
-
-  useEffect(() => {
-    const controller = new AbortController()
-    request("/.well-known/oauth-protected-resource/mcp", resourceMetadata, {
-      signal: controller.signal,
-    })
-      .then(({ resource }) => {
-        if (controller.signal.aborted) return
-        setEndpoint(resource.href)
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setError(errorMessage(cause))
-      })
-    return () => controller.abort()
-  }, [attempt])
+  const setupQuery = useQuery({
+    queryKey: ["setup-resource-metadata"],
+    queryFn: ({ signal }) =>
+      request("/.well-known/oauth-protected-resource/mcp", resourceMetadata, {
+        signal,
+      }),
+    retry: false,
+  })
+  const endpoint = setupQuery.data?.resource.href ?? ""
+  const error = setupQuery.error ? errorMessage(setupQuery.error) : ""
 
   async function copyEndpoint() {
     try {
@@ -64,8 +58,7 @@ export function SetupPage() {
               type="button"
               variant="outline"
               onClick={() => {
-                setError("")
-                setAttempt((current) => current + 1)
+                void setupQuery.refetch()
               }}
             >
               Try again
@@ -155,15 +148,16 @@ export function SetupPage() {
           </Alert>
         </CardContent>
         <CardFooter className="flex flex-wrap gap-3">
-          <a href="/device" className={buttonVariants()}>
+          <Link to="/device" className={buttonVariants()}>
             Pair a device
-          </a>
-          <a
-            href="/dashboard"
+          </Link>
+          <Link
+            to="/dashboard"
+            search={{}}
             className={buttonVariants({ variant: "outline" })}
           >
             View devices
-          </a>
+          </Link>
         </CardFooter>
       </Card>
     </section>

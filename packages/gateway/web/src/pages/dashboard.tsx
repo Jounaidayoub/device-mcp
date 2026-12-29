@@ -1,5 +1,7 @@
 import { MonitorIcon, RefreshCwIcon } from "lucide-react"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
+import { useEffect, useRef, useState } from "react"
 
 import {
   DevicePlatformIcon,
@@ -34,7 +36,9 @@ import {
   request,
   signInForCurrentPage,
 } from "@/lib/api"
-import { deviceList, emptyResponse, type Device } from "@/lib/schemas"
+import { devicesQuery } from "@/lib/devices-query"
+import { dashboardSessionQuery } from "@/lib/query-client"
+import { emptyResponse, type Device } from "@/lib/schemas"
 import { cn } from "@/lib/utils"
 import { PairDialog } from "@/pages/pair"
 
@@ -43,88 +47,94 @@ const pairedDate = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 })
 
-export function DashboardPage() {
-  const [devices, setDevices] = useState<Device[] | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [error, setError] = useState("")
+export function DashboardPage({ ownerId }: { ownerId: string }) {
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null)
-  const [revoking, setRevoking] = useState(false)
   const [revokeError, setRevokeError] = useState("")
-  const busy = useRef(false)
   const refreshButton = useRef<HTMLButtonElement>(null)
-
-  const loadDevices = useCallback(
-    (signal?: AbortSignal) =>
-      request("/devices", deviceList, { signal })
-        .then((list) => {
-          if (!signal?.aborted) setDevices(list)
-        })
-        .catch((cause) => {
-          if (signal?.aborted) return
-          if (cause instanceof ApiError && cause.status === 401) {
-            signInForCurrentPage()
-            return
-          }
-          setError(errorMessage(cause))
-        })
-        .finally(() => {
-          if (!signal?.aborted) setLoading(false)
-        }),
-    []
-  )
-
+  const currentOwnerId = useRef<string | null>(ownerId)
   useEffect(() => {
-    const controller = new AbortController()
-    void loadDevices(controller.signal)
-    return () => controller.abort()
-  }, [loadDevices])
-
-  async function refresh() {
-    if (busy.current || loading) return
-    busy.current = true
-    setRefreshing(true)
-    setError("")
-    try {
-      await loadDevices()
-    } finally {
-      setRefreshing(false)
-      busy.current = false
+    currentOwnerId.current = ownerId
+    return () => {
+      if (currentOwnerId.current === ownerId) currentOwnerId.current = null
     }
-  }
-
-  async function revoke() {
-    if (!selectedDevice || busy.current) return
-    busy.current = true
-    setRevoking(true)
-    setRevokeError("")
-    try {
-      await request(
-        `/devices/${encodeURIComponent(selectedDevice.id)}`,
-        emptyResponse,
-        {
-          method: "DELETE",
-        }
+  }, [ownerId])
+  const queryClient = useQueryClient()
+  const query = devicesQuery(ownerId)
+  const {
+    data: devices,
+    error: queryError,
+    isPending,
+    isFetching,
+    refetch,
+  } = useQuery(query)
+  const revokeMutation = useMutation({
+    mutationFn: async ({
+      device,
+      ownerId: mutationOwnerId,
+    }: {
+      device: Device
+      ownerId: string
+    }) => {
+      const mutationQuery = devicesQuery(mutationOwnerId)
+      await queryClient.cancelQueries({ queryKey: mutationQuery.queryKey })
+      try {
+        await request(
+          `/devices/${encodeURIComponent(device.id)}`,
+          emptyResponse,
+          { method: "DELETE" }
+        )
+      } catch (cause) {
+        if (!(cause instanceof ApiError && cause.status === 404)) throw cause
+      }
+      return { deviceId: device.id, ownerId: mutationOwnerId }
+    },
+    onSuccess: ({ deviceId, ownerId: mutationOwnerId }) => {
+      if (
+        queryClient.getQueryData(dashboardSessionQuery.queryKey)?.user.id !==
+        mutationOwnerId
       )
-    } catch (cause) {
+        return
+      queryClient.setQueryData<Device[]>(
+        devicesQuery(mutationOwnerId).queryKey,
+        (current) => current?.filter((device) => device.id !== deviceId)
+      )
+      if (currentOwnerId.current !== mutationOwnerId) return
+      setSelectedDevice(null)
+      requestAnimationFrame(() => refreshButton.current?.focus())
+    },
+    onError: (cause, { ownerId: mutationOwnerId }) => {
+      if (currentOwnerId.current !== mutationOwnerId) return
       if (cause instanceof ApiError && cause.status === 401) {
         signInForCurrentPage()
         return
       }
-      if (!(cause instanceof ApiError && cause.status === 404)) {
-        setRevokeError(errorMessage(cause))
-        return
+      setRevokeError(errorMessage(cause))
+    },
+    onSettled: (_data, _error, { ownerId: mutationOwnerId }) => {
+      if (
+        queryClient.getQueryData(dashboardSessionQuery.queryKey)?.user.id ===
+        mutationOwnerId
+      ) {
+        void queryClient.invalidateQueries({
+          queryKey: devicesQuery(mutationOwnerId).queryKey,
+        })
       }
-    } finally {
-      setRevoking(false)
-      busy.current = false
-    }
-    setDevices(
-      (current) =>
-        current?.filter((device) => device.id !== selectedDevice.id) ?? null
-    )
-    setSelectedDevice(null)
-    requestAnimationFrame(() => refreshButton.current?.focus())
+    },
+  })
+  const revoking = revokeMutation.isPending
+  const loading = isPending
+  const refreshing = isFetching && !isPending
+  const error = queryError ? errorMessage(queryError) : ""
+
+  function refresh() {
+    if (loading || refreshing || revoking) return
+    void refetch()
+  }
+
+  function revoke() {
+    if (!selectedDevice || revoking) return
+    setRevokeError("")
+    revokeMutation.mutate({ device: selectedDevice, ownerId })
   }
 
   return (
@@ -147,7 +157,13 @@ export function DashboardPage() {
             )}
             {refreshing ? "Refreshing…" : "Refresh"}
           </Button>
-          <PairDialog onPaired={() => void refresh()} />
+          <PairDialog
+            onPaired={() => {
+              if (currentOwnerId.current === ownerId) {
+                void queryClient.invalidateQueries({ queryKey: query.queryKey })
+              }
+            }}
+          />
         </div>
       </div>
 
@@ -224,9 +240,10 @@ export function DashboardPage() {
                   device.online && "bg-action/45"
                 )}
               >
-                <a
+                <Link
                   className="group flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md"
-                  href={`/dashboard?${new URLSearchParams({ device: device.id })}`}
+                  to="/dashboard"
+                  search={{ device: device.id }}
                 >
                   <span className="grid size-8 shrink-0 place-items-center text-muted-foreground">
                     <DevicePlatformIcon platform={device.platform} />
@@ -257,7 +274,7 @@ export function DashboardPage() {
                       )}
                     </span>
                   </span>
-                </a>
+                </Link>
                 <AlertDialog
                   open={selectedDevice?.id === device.id}
                   onOpenChange={(open, details) => {

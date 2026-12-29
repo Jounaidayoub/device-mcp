@@ -5,7 +5,8 @@ import {
   CopyIcon,
   RefreshCwIcon,
 } from "lucide-react"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { useRef, useState } from "react"
 import { z } from "zod"
 
 import claudeLogo from "@/assets/models-dev/anthropic.svg?no-inline"
@@ -23,12 +24,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import {
-  ApiError,
-  errorMessage,
-  request,
-  signInForCurrentPage,
-} from "@/lib/api"
+import { errorMessage, request } from "@/lib/api"
 
 const reportedNameLogos = new Map([
   ["chatgpt", openAiLogo],
@@ -88,39 +84,26 @@ async function loadClientNames(apps: AuthorizedApps, signal?: AbortSignal) {
   return names
 }
 
-export function ClientsPage() {
-  const [apps, setApps] = useState<AuthorizedApps | null>(null)
-  const [clientNames, setClientNames] = useState(new Map<string, string>())
+export function ClientsPage({ ownerId }: { ownerId: string }) {
   const [copy, setCopy] = useState<{ id: string; ok: boolean } | null>(null)
-  const [pending, setPending] = useState(true)
-  const [error, setError] = useState("")
-  const refreshing = useRef(false)
   const fallbackInput = useRef<HTMLInputElement>(null)
-
-  const loadApps = useCallback(
-    (signal?: AbortSignal) =>
-      request("/api/auth/oauth2/get-consents", authorizedApps, { signal })
-        .then(async (list) => {
-          if (signal?.aborted) return
-          const names = await loadClientNames(list, signal)
-          if (!signal?.aborted) {
-            setClientNames(names)
-            setApps(list)
-          }
-        })
-        .catch((cause: unknown) => {
-          if (signal?.aborted) return
-          if (cause instanceof ApiError && cause.status === 401) {
-            signInForCurrentPage()
-            return
-          }
-          setError(errorMessage(cause))
-        })
-        .finally(() => {
-          if (!signal?.aborted) setPending(false)
-        }),
-    []
-  )
+  const appsQuery = useQuery({
+    queryKey: ["authorized-apps", ownerId],
+    queryFn: async ({ signal }) => {
+      const apps = await request(
+        "/api/auth/oauth2/get-consents",
+        authorizedApps,
+        { signal }
+      )
+      return { apps, clientNames: await loadClientNames(apps, signal) }
+    },
+    retry: false,
+    meta: { requiresSession: true, ownerId },
+  })
+  const apps = appsQuery.data?.apps
+  const clientNames = appsQuery.data?.clientNames ?? new Map<string, string>()
+  const pending = appsQuery.isPending || appsQuery.isFetching
+  const error = appsQuery.error ? errorMessage(appsQuery.error) : ""
 
   async function copyClientId(clientId: string) {
     setCopy(null)
@@ -133,24 +116,6 @@ export function ClientsPage() {
     }
   }
 
-  useEffect(() => {
-    const controller = new AbortController()
-    void loadApps(controller.signal)
-    return () => controller.abort()
-  }, [loadApps])
-
-  async function refresh() {
-    if (pending || refreshing.current) return
-    refreshing.current = true
-    setPending(true)
-    setError("")
-    try {
-      await loadApps()
-    } finally {
-      refreshing.current = false
-    }
-  }
-
   return (
     <section className="flex flex-col gap-6">
       <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -159,7 +124,7 @@ export function ClientsPage() {
           variant="outline"
           size="lg"
           disabled={pending}
-          onClick={() => void refresh()}
+          onClick={() => void appsQuery.refetch()}
         >
           {pending ? (
             <Spinner data-icon="inline-start" aria-hidden="true" />

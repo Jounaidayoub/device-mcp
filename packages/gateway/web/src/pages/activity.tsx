@@ -1,5 +1,11 @@
 import { ActivityIcon, RefreshCwIcon } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query"
+import { useMemo, useState } from "react"
+import { Link, useSearch } from "@tanstack/react-router"
 
 import { ActivityEntriesSkeleton } from "@/components/loading-skeletons"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -22,122 +28,92 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
-import {
-  ApiError,
-  errorMessage,
-  request,
-  signInForCurrentPage,
-} from "@/lib/api"
+import { errorMessage, request } from "@/lib/api"
 import {
   activityEntries,
   activityOutcome,
   activityResponse,
   type ActivityEntry,
-  type ActivityResponse,
 } from "@/lib/activity"
+import { dashboardSessionQuery } from "@/lib/query-client"
 import { ActivityEntryCard, outcomes } from "@/pages/activity-entry"
 
 const pageSize = 50
 
-const activityUrl = "/dashboard?view=activity"
+function loadActivityPage(cursor: string | null, signal?: AbortSignal) {
+  const params = new URLSearchParams({ limit: String(pageSize) })
+  if (cursor) params.set("cursor", cursor)
+  return request(`/activity?${params}`, activityResponse, { signal })
+}
 
-export function ActivityPage() {
-  const search = new URLSearchParams(window.location.search)
-  const deviceId = search.get("deviceId") ?? ""
-  const runId = search.get("runId") ?? ""
-  const [events, setEvents] = useState<ActivityResponse["events"]>([])
-  const [enabled, setEnabled] = useState<boolean | null>(null)
-  const [nextCursor, setNextCursor] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [loadingOlder, setLoadingOlder] = useState(false)
-  const [error, setError] = useState<{
-    message: string
-    older: boolean
-  } | null>(null)
+export function ActivityPage({ ownerId }: { ownerId: string }) {
+  const { deviceId = "", runId = "" } = useSearch({ from: "/dashboard" })
   const [query, setQuery] = useState("")
   const [outcome, setOutcome] = useState("")
   const [kind, setKind] = useState("")
-  const busy = useRef(false)
-
-  const loadPage = useCallback(
-    async (cursor?: string, signal?: AbortSignal) => {
-      const params = new URLSearchParams({ limit: String(pageSize) })
-      if (cursor) params.set("cursor", cursor)
-      return request(`/activity?${params}`, activityResponse, { signal })
+  const queryClient = useQueryClient()
+  const queryKey = ["activity", ownerId] as const
+  const activityQuery = useInfiniteQuery({
+    queryKey,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => loadActivityPage(pageParam, signal),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    retry: false,
+    meta: { requiresSession: true, ownerId },
+  })
+  const refreshMutation = useMutation({
+    mutationFn: () =>
+      queryClient.fetchQuery({
+        queryKey: ["activity-latest", ownerId],
+        queryFn: ({ signal }) => loadActivityPage(null, signal),
+        staleTime: 0,
+        gcTime: 0,
+        meta: { requiresSession: true },
+      }),
+    onSuccess(page) {
+      if (
+        queryClient.getQueryData(dashboardSessionQuery.queryKey)?.user.id ===
+        ownerId
+      ) {
+        queryClient.setQueryData(queryKey, {
+          pages: [page],
+          pageParams: [null],
+        })
+      }
     },
-    []
-  )
+  })
+  const events = useMemo(() => {
+    const loaded =
+      activityQuery.data?.pages.flatMap((page) => page.events) ?? []
+    return [...new Map(loaded.map((event) => [event.id, event])).values()]
+  }, [activityQuery.data])
+  const enabled = refreshMutation.isError
+    ? null
+    : (activityQuery.data?.pages.at(-1)?.enabled ?? null)
+  const nextCursor = activityQuery.data?.pages.at(-1)?.nextCursor ?? null
+  const loading = activityQuery.isPending
+  const refreshing =
+    refreshMutation.isPending ||
+    (activityQuery.isFetching && !activityQuery.isFetchingNextPage)
+  const loadingOlder = activityQuery.isFetchingNextPage
+  const currentError = refreshMutation.error ?? activityQuery.error
+  const error = currentError
+    ? {
+        message: errorMessage(currentError),
+        older: !refreshMutation.error && activityQuery.isFetchNextPageError,
+      }
+    : null
 
-  const loadLatest = useCallback(
-    (signal?: AbortSignal) =>
-      loadPage(undefined, signal)
-        .then((page) => {
-          if (signal?.aborted) return
-          setEnabled(page.enabled)
-          setNextCursor(page.nextCursor)
-          setEvents(page.events)
-        })
-        .catch((cause) => {
-          if (signal?.aborted) return
-          if (cause instanceof ApiError && cause.status === 401) {
-            signInForCurrentPage()
-            return
-          }
-          setEnabled(null)
-          setError({ message: errorMessage(cause), older: false })
-        })
-        .finally(() => {
-          if (!signal?.aborted) setLoading(false)
-        }),
-    [loadPage]
-  )
-
-  async function refresh() {
-    if (busy.current) return
-    busy.current = true
-    setRefreshing(true)
-    setError(null)
-    try {
-      await loadLatest()
-    } finally {
-      busy.current = false
-      setRefreshing(false)
-    }
+  function refresh() {
+    if (activityQuery.isFetching || refreshMutation.isPending) return
+    refreshMutation.mutate()
   }
 
-  useEffect(() => {
-    const controller = new AbortController()
-    void loadLatest(controller.signal)
-    return () => controller.abort()
-  }, [loadLatest])
-
   async function loadOlder() {
-    if (!nextCursor || busy.current) return
-    busy.current = true
-    setLoadingOlder(true)
-    setError(null)
-    try {
-      const page = await loadPage(nextCursor)
-      setEnabled(page.enabled)
-      setNextCursor(page.nextCursor)
-      setEvents((current) => {
-        const ids = new Set(current.map((event) => event.id))
-        return [
-          ...current,
-          ...page.events.filter((event) => !ids.has(event.id)),
-        ]
-      })
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 401) {
-        signInForCurrentPage()
-        return
-      }
-      setError({ message: errorMessage(cause), older: true })
-    } finally {
-      busy.current = false
-      setLoadingOlder(false)
-    }
+    if (!nextCursor || activityQuery.isFetching || refreshMutation.isPending)
+      return
+    refreshMutation.reset()
+    await activityQuery.fetchNextPage({ cancelRefetch: false })
   }
 
   const entries = useMemo(() => activityEntries(events), [events])
@@ -265,12 +241,13 @@ export function ActivityPage() {
               Showing run <code>{runId}</code> and its calls in the loaded
               history.
             </span>
-            <a
-              href={activityUrl}
+            <Link
+              to="/dashboard"
+              search={{ view: "activity" }}
               className="text-sm font-medium text-primary underline-offset-4 hover:underline"
             >
               Clear run filter
-            </a>
+            </Link>
           </AlertDescription>
         </Alert>
       ) : null}
@@ -280,12 +257,13 @@ export function ActivityPage() {
             <span className="wrap-anywhere">
               Filtering loaded history for device <code>{deviceId}</code>.
             </span>
-            <a
-              href={activityUrl}
+            <Link
+              to="/dashboard"
+              search={{ view: "activity" }}
               className="text-sm font-medium text-primary underline-offset-4 hover:underline"
             >
               Clear device filter
-            </a>
+            </Link>
           </AlertDescription>
         </Alert>
       ) : null}

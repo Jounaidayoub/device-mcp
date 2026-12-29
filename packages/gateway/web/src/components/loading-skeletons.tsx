@@ -1,6 +1,17 @@
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 
+export function WorkspaceLoadingSkeleton() {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="sr-only" role="status">
+        Loading page…
+      </p>
+      <Skeleton aria-hidden="true" className="h-8 w-40" />
+    </div>
+  )
+}
+
 export function ActivityLoadingSkeleton() {
   return (
     <section className="flex flex-col gap-6">

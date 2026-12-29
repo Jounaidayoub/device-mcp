@@ -1,3 +1,4 @@
+import { Link, useLocation } from "@tanstack/react-router"
 import { useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -18,6 +19,7 @@ import { authRedirect, browserUrl, signInForm, signUpForm } from "@/lib/schemas"
 
 export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const isSignUp = mode === "sign-up"
+  const { search } = useLocation()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -65,8 +67,6 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
       setPending(false)
     }
   }
-
-  const switchHref = `${isSignUp ? "/sign-in" : "/sign-up"}${location.search}`
 
   return (
     <Card frame="inset" className="w-full">
@@ -149,12 +149,13 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
       <CardFooter className="justify-center">
         <p className="text-sm text-muted-foreground">
           {isSignUp ? "Already have an account? " : "New to Device MCP? "}
-          <a
-            href={switchHref}
+          <Link
+            to={isSignUp ? "/sign-in" : "/sign-up"}
+            search={search}
             className="underline underline-offset-4 hover:text-foreground"
           >
             {isSignUp ? "Sign in" : "Create an account"}
-          </a>
+          </Link>
         </p>
       </CardFooter>
     </Card>

@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router"
 import {
   CheckIcon,
   CircleCheckIcon,
@@ -272,9 +273,7 @@ function PairForm({
   )
 }
 
-export function PairPage() {
-  const initialCode =
-    new URLSearchParams(window.location.search).get("user_code")?.trim() ?? ""
+export function PairPage({ initialCode }: { initialCode: string }) {
   return (
     <Card frame="inset" className="w-full">
       <CardHeader>
@@ -290,9 +289,9 @@ export function PairPage() {
         <PairForm initialCode={initialCode} />
       </CardContent>
       <CardFooter>
-        <a href="/dashboard" className="text-sm underline underline-offset-4">
+        <Link to="/dashboard" className="text-sm underline underline-offset-4">
           Back to devices
-        </a>
+        </Link>
       </CardFooter>
     </Card>
   )

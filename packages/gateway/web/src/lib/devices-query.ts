@@ -1,0 +1,11 @@
+import { queryOptions } from "@tanstack/react-query"
+
+import { request } from "@/lib/api"
+import { deviceList } from "@/lib/schemas"
+
+export const devicesQuery = (ownerId: string) =>
+  queryOptions({
+    queryKey: ["devices", ownerId],
+    queryFn: ({ signal }) => request("/devices", deviceList, { signal }),
+    meta: { requiresSession: true },
+  })
