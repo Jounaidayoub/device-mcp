@@ -1,9 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { PlusIcon } from "lucide-react"
+import { LaptopMinimalIcon, PlusIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
-import { EmptyStateArt } from "@/components/artwork"
 import {
   DeviceConnectionStatus,
   DevicePlatformIcon,
@@ -65,7 +64,7 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
     isPending,
     isFetching,
     refetch,
-  } = useQuery(query)
+  } = useQuery({ ...query, refetchOnWindowFocus: "always" })
   const revokeMutation = useMutation({
     mutationFn: async ({
       device,
@@ -141,15 +140,10 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
     <section className="flex flex-col gap-6">
       <PageHeader
         title="Devices"
-        description="Manage the computers that make their tools available to your apps."
+        description={!empty ? "Manage your paired computers." : undefined}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <RefreshButton
-              pending={refreshing}
-              disabled={loading || revoking}
-              onClick={refresh}
-            />
-            {!empty && (
+          !empty && (
+            <div className="flex flex-wrap items-center gap-2">
               <Link
                 ref={addDeviceAction}
                 to="/dashboard"
@@ -159,8 +153,13 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                 <PlusIcon data-icon="inline-start" aria-hidden="true" />
                 Add a device
               </Link>
-            )}
-          </div>
+              <RefreshButton
+                pending={refreshing}
+                disabled={loading || revoking}
+                onClick={refresh}
+              />
+            </div>
+          )
         }
       />
 
@@ -201,20 +200,19 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                 The list is unavailable.
               </p>
             ) : (
-              <Empty>
-                <EmptyHeader>
-                  <EmptyMedia>
-                    <EmptyStateArt variant="devices" />
+              <Empty className="items-start p-0 text-left">
+                <EmptyHeader className="max-w-none items-start text-left">
+                  <EmptyMedia variant="icon" className="mb-0">
+                    <LaptopMinimalIcon aria-hidden="true" />
                   </EmptyMedia>
                   <EmptyTitle>
-                    <h2>Connect your first device</h2>
+                    <h2 className="text-lg">Add your first device</h2>
                   </EmptyTitle>
                   <EmptyDescription>
-                    Pair a computer to make its tools available in the apps you
-                    connect.
+                    Use tools from your computer in your apps.
                   </EmptyDescription>
                 </EmptyHeader>
-                <EmptyContent>
+                <EmptyContent className="max-w-none flex-wrap items-start sm:flex-row sm:items-center">
                   <Link
                     ref={addDeviceAction}
                     to="/dashboard"
@@ -224,8 +222,14 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                     <PlusIcon data-icon="inline-start" aria-hidden="true" />
                     Add a device
                   </Link>
-                  <Link to="/device" className="text-link">
-                    I already have a code
+                  <Link
+                    to="/device"
+                    className={buttonVariants({
+                      variant: "outline",
+                      size: "lg",
+                    })}
+                  >
+                    Enter a pairing code
                   </Link>
                 </EmptyContent>
               </Empty>

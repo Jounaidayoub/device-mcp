@@ -1,17 +1,17 @@
 import { useQuery } from "@tanstack/react-query"
 import { useId } from "react"
 
+import { DevicePlatformIcon } from "@/components/device-platform"
 import { CopyButton, ErrorAlert } from "@/components/page-chrome"
-import { Field, FieldLabel } from "@/components/ui/field"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { FieldLegend, FieldSet } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage } from "@/lib/api"
 import { gatewayOriginFromMcpEndpoint } from "@/lib/format"
 import { resourceQuery } from "@/lib/resource-query"
 
 const platforms = {
-  linux: { label: "Linux", terminal: "Terminal" },
   windows: { label: "Windows", terminal: "PowerShell" },
+  linux: { label: "Linux", terminal: "Terminal" },
   macos: { label: "macOS", terminal: "Terminal" },
 } as const
 
@@ -38,20 +38,28 @@ export function PlatformPicker({
   const id = useId()
 
   return (
-    <Field>
-      <FieldLabel htmlFor={id}>Operating system</FieldLabel>
-      <NativeSelect
-        id={id}
-        value={platform}
-        onChange={(event) => onChange(event.target.value as SetupPlatform)}
-      >
-        {Object.entries(platforms).map(([value, { label }]) => (
-          <NativeSelectOption key={value} value={value}>
-            {label}
-          </NativeSelectOption>
+    <FieldSet className="min-w-0">
+      <FieldLegend variant="label">Operating system</FieldLegend>
+      <div className="grid grid-cols-3 gap-2">
+        {(Object.keys(platforms) as SetupPlatform[]).map((value) => (
+          <label
+            key={value}
+            className="flex min-h-14 min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-input bg-control px-1 py-2 text-center text-sm leading-tight text-muted-foreground hover:border-ring/70 has-checked:border-action-edge has-checked:bg-action has-checked:font-medium has-checked:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring sm:flex-row sm:gap-2"
+          >
+            <input
+              type="radio"
+              name={id}
+              value={value}
+              className="sr-only"
+              checked={platform === value}
+              onChange={() => onChange(value)}
+            />
+            <DevicePlatformIcon platform={value} />
+            {platforms[value].label}
+          </label>
         ))}
-      </NativeSelect>
-    </Field>
+      </div>
+    </FieldSet>
   )
 }
 
@@ -63,39 +71,28 @@ export function CopyableValue({
   label: string
 }) {
   return (
-    <div className="flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:flex-wrap">
-      <code className="block w-full min-w-0 rounded-md border bg-muted px-3 py-2 wrap-anywhere sm:w-auto sm:flex-1">
-        {value}
-      </code>
-      <CopyButton
-        key={value}
-        value={value}
-        label={`Copy ${label}`}
-        fallbackLabel={`${label} to copy`}
-      />
+    <div className="@container min-w-0 rounded-lg border bg-muted p-2.5">
+      <div className="flex flex-col items-start gap-2 @lg:flex-row @lg:flex-wrap @lg:items-center">
+        <code className="block max-w-full min-w-0 px-0.5 text-sm wrap-anywhere @lg:flex-1">
+          {value}
+        </code>
+        <CopyButton
+          key={value}
+          value={value}
+          label={`Copy ${label}`}
+          fallbackLabel={`${label} to copy`}
+          size="sm"
+        />
+      </div>
     </div>
   )
 }
 
-export function GatewayValue({
-  platform,
-  showRetry = true,
-}: {
-  platform?: SetupPlatform
-  showRetry?: boolean
-}) {
+export function GatewayValue({ platform }: { platform?: SetupPlatform }) {
   const metadata = useQuery(resourceQuery)
   const label = platform ? "command" : "MCP address"
 
   if (metadata.error) {
-    if (!showRetry) {
-      return (
-        <p className="text-muted-foreground">
-          The MCP address is unavailable. Retry in the pairing step above.
-        </p>
-      )
-    }
-
     return (
       <ErrorAlert
         message={`Could not load the ${label}. ${errorMessage(metadata.error)}`}

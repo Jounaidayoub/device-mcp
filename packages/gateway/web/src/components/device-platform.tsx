@@ -1,8 +1,8 @@
 import {
+  AppleIcon,
   LayoutGridIcon,
-  LaptopMinimalIcon,
   MonitorIcon,
-  TerminalIcon,
+  SquareTerminalIcon,
 } from "lucide-react"
 
 export function devicePlatformLabel(platform: string): string {
@@ -21,9 +21,9 @@ export function DevicePlatformIcon({ platform }: { platform: string }) {
   const Icon = ["win32", "windows", "win"].includes(normalized)
     ? LayoutGridIcon
     : ["darwin", "mac", "macos", "osx"].includes(normalized)
-      ? LaptopMinimalIcon
+      ? AppleIcon
       : normalized === "linux"
-        ? TerminalIcon
+        ? SquareTerminalIcon
         : MonitorIcon
 
   return <Icon aria-hidden="true" className="size-5 shrink-0" />
