@@ -36,6 +36,7 @@ import {
   activityResponse,
   type ActivityEntry,
 } from "@/lib/activity"
+import { useClientNames } from "@/lib/clients"
 import { dashboardSessionQuery } from "@/lib/query-client"
 import { ActivityEntryCard, outcomes } from "@/pages/activity-entry"
 
@@ -47,8 +48,39 @@ function loadActivityPage(cursor: string | null, signal?: AbortSignal) {
   return request(`/activity?${params}`, activityResponse, { signal })
 }
 
+function matchesEntry(
+  entry: ActivityEntry,
+  criteria: {
+    deviceId: string
+    kind: string
+    outcome: string
+    needle: string
+    clientNames: Record<string, string>
+  }
+): boolean {
+  if (criteria.deviceId && entry.deviceId !== criteria.deviceId) return false
+  if (criteria.kind && entry.kind !== criteria.kind) return false
+  if (criteria.outcome && entry.outcome !== criteria.outcome) return false
+  if (criteria.needle) {
+    const searchable = [
+      entry.toolName,
+      entry.oauthAppId ? criteria.clientNames[entry.oauthAppId] : undefined,
+      entry.deviceName,
+      entry.deviceId,
+      entry.platform,
+      entry.executionId,
+      entry.code,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLocaleLowerCase()
+    if (!searchable.includes(criteria.needle)) return false
+  }
+  return true
+}
+
 export function ActivityPage({ ownerId }: { ownerId: string }) {
-  const { deviceId = "", runId = "" } = useSearch({ from: "/dashboard" })
+  const { deviceId = "" } = useSearch({ from: "/dashboard" })
   const [query, setQuery] = useState("")
   const [outcome, setOutcome] = useState("")
   const [kind, setKind] = useState("")
@@ -118,56 +150,82 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
   }
 
   const entries = useMemo(() => activityEntries(events), [events])
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase()
-    return entries.filter((entry) => {
-      if (deviceId && entry.deviceId !== deviceId) return false
-      if (runId && entry.executionId !== runId) return false
-      if (kind && entry.kind !== kind) return false
-      if (outcome && entry.outcome !== outcome) return false
-      if (needle) {
-        const searchable = [
-          entry.toolName,
-          entry.oauthAppId,
-          entry.deviceName,
-          entry.deviceId,
-          entry.platform,
-          entry.executionId,
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLocaleLowerCase()
-        if (!searchable.includes(needle)) return false
-      }
-      return true
-    })
-  }, [deviceId, entries, kind, outcome, query, runId])
+  const clientIds = useMemo(
+    () =>
+      entries
+        .map((entry) => entry.oauthAppId)
+        .filter((id): id is string => Boolean(id)),
+    [entries]
+  )
+  const clientNamesQuery = useClientNames(ownerId, clientIds)
+  const clientNames = useMemo(
+    () => clientNamesQuery.data ?? {},
+    [clientNamesQuery.data]
+  )
 
-  const runSummaries = useMemo(() => {
-    const callsByRun = new Map<string, ActivityEntry[]>()
-    for (const entry of entries) {
-      if (entry.kind !== "call" || !entry.executionId) continue
-      const calls = callsByRun.get(entry.executionId) ?? []
-      calls.push(entry)
-      callsByRun.set(entry.executionId, calls)
-    }
-    return new Map(
+  const { topLevel, callsByRun } = useMemo(() => {
+    const runIds = new Set(
       entries
         .filter((entry) => entry.kind === "run")
-        .map((entry) => {
-          const calls = callsByRun.get(entry.executionId ?? entry.id) ?? []
-          return [
-            entry.id,
-            {
-              relatedCallCount: calls.length,
-              failedCallCount: calls.filter(
-                (call) => call.outcome && call.outcome !== "succeeded"
-              ).length,
-            },
-          ] as const
-        })
+        .map((entry) => entry.executionId ?? entry.id)
     )
+    const grouped = new Map<string, ActivityEntry[]>()
+    const roots: ActivityEntry[] = []
+
+    for (const entry of entries) {
+      if (
+        entry.kind === "call" &&
+        entry.executionId &&
+        runIds.has(entry.executionId)
+      ) {
+        const list = grouped.get(entry.executionId) ?? []
+        list.push(entry)
+        grouped.set(entry.executionId, list)
+        continue
+      }
+      roots.push(entry)
+    }
+
+    for (const list of grouped.values()) {
+      list.sort(
+        (left, right) =>
+          (left.startedAt ?? left.at) - (right.startedAt ?? right.at) ||
+          left.id.localeCompare(right.id)
+      )
+    }
+
+    return { topLevel: roots, callsByRun: grouped }
   }, [entries])
+
+  const filtered = useMemo(() => {
+    const criteria = {
+      deviceId,
+      kind,
+      outcome,
+      needle: query.trim().toLocaleLowerCase(),
+      clientNames,
+    }
+    return topLevel.filter((entry) => {
+      if (entry.kind === "run") {
+        const calls = callsByRun.get(entry.executionId ?? entry.id) ?? []
+        if (matchesEntry(entry, criteria)) return true
+        if (
+          criteria.kind &&
+          criteria.kind !== "run" &&
+          criteria.kind !== "call"
+        ) {
+          return false
+        }
+        return calls.some((call) =>
+          matchesEntry(call, {
+            ...criteria,
+            kind: criteria.kind === "run" ? "" : criteria.kind,
+          })
+        )
+      }
+      return matchesEntry(entry, criteria)
+    })
+  }, [callsByRun, clientNames, deviceId, kind, outcome, query, topLevel])
 
   return (
     <section className="flex flex-col gap-6">
@@ -188,7 +246,7 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
               : `Recording ${enabled ? "on" : "off"}`}
           </span>
         }
-        description="Call summaries, runs, and account events."
+        description="Code Mode runs with nested tool spans, plus device and account events."
         actions={
           <RefreshButton
             pending={refreshing}
@@ -214,23 +272,6 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
         </Alert>
       ) : null}
 
-      {runId ? (
-        <Alert>
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span className="wrap-anywhere">
-              Showing run <code>{runId}</code> and its calls in the loaded
-              history.
-            </span>
-            <Link
-              to="/dashboard"
-              search={{ view: "activity" }}
-              className="text-link text-sm"
-            >
-              Clear run filter
-            </Link>
-          </AlertDescription>
-        </Alert>
-      ) : null}
       {deviceId ? (
         <Alert>
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
@@ -278,8 +319,10 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
                 className="w-full"
               >
                 <NativeSelectOption value="">All activity</NativeSelectOption>
+                <NativeSelectOption value="run">
+                  Code Mode runs
+                </NativeSelectOption>
                 <NativeSelectOption value="call">Calls</NativeSelectOption>
-                <NativeSelectOption value="run">Runs</NativeSelectOption>
                 <NativeSelectOption value="device">
                   Device changes
                 </NativeSelectOption>
@@ -306,7 +349,7 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
         </CardContent>
       </Card>
 
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2">
         {loading ? (
           <>
             <p className="sr-only" role="status">
@@ -315,19 +358,22 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
             <ActivityEntriesSkeleton />
           </>
         ) : filtered.length ? (
-          <ol className="flex flex-col gap-3">
-            {filtered.map((entry) => {
-              const summary = runSummaries.get(entry.id)
-              return (
-                <li key={`${entry.kind}:${entry.id}`}>
-                  <ActivityEntryCard
-                    entry={entry}
-                    relatedCallCount={summary?.relatedCallCount}
-                    failedCallCount={summary?.failedCallCount}
-                  />
-                </li>
-              )
-            })}
+          <ol className="flex flex-col gap-2">
+            {filtered.map((entry) => (
+              <li key={`${entry.kind}:${entry.id}`}>
+                <ActivityEntryCard
+                  entry={entry}
+                  clientName={
+                    entry.oauthAppId ? clientNames[entry.oauthAppId] : undefined
+                  }
+                  childCalls={
+                    entry.kind === "run"
+                      ? (callsByRun.get(entry.executionId ?? entry.id) ?? [])
+                      : undefined
+                  }
+                />
+              </li>
+            ))}
           </ol>
         ) : events.length ? (
           <Card frame="inset">

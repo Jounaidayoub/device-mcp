@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 
-import { SetupStepConnector } from "@/components/artwork"
 import { CopyButton, ErrorAlert, PageHeader } from "@/components/page-chrome"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { buttonVariants } from "@/components/ui/button"
@@ -107,8 +106,6 @@ export function SetupPage() {
             </p>
           </CardContent>
         </Card>
-
-        <SetupStepConnector />
 
         <Card>
           <CardHeader>

@@ -339,23 +339,6 @@ export function EmptyStateArt({
   )
 }
 
-export function SetupStepConnector() {
-  return (
-    <div
-      aria-hidden="true"
-      className="relative flex h-6 items-center justify-center sm:justify-start sm:pl-10"
-    >
-      <div className="relative flex h-full flex-col items-center justify-center">
-        <span className="h-full w-px bg-linear-to-b from-border via-(--grid-accent)/45 to-border" />
-        <span className="absolute top-1/2 size-2.5 -translate-y-1/2 rotate-45 border border-(--primary)/70 bg-background" />
-      </div>
-      <span className="ml-3 font-mono text-[10px] tracking-[0.2em] text-muted-foreground/80 uppercase">
-        Relay handshake
-      </span>
-    </div>
-  )
-}
-
 export function FooterPlate() {
   const wordStrokeId = useId()
   const wordFillId = useId()

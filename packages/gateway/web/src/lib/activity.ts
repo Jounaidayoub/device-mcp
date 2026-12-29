@@ -14,16 +14,24 @@ export { activityOutcomeSchema as activityOutcome }
 export type ActivityOutcome = z.infer<typeof activityOutcomeSchema>
 
 const timeoutPattern = /\btool call timed out after (\d{1,9})ms\b/i
-const timeoutLimit = z
-  .string()
-  .regex(timeoutPattern)
-  .transform((text) => Number(timeoutPattern.exec(text)?.[1]))
+
+function parseTimeoutLimit(detail: unknown): number | undefined {
+  if (typeof detail !== "string") return undefined
+  const match = timeoutPattern.exec(detail)
+  return match ? Number(match[1]) : undefined
+}
 
 const displayData = z.discriminatedUnion("type", [
-  executionStarted,
-  executionEnded,
-  callStarted,
-  callEnded.extend({ detail: timeoutLimit.optional().catch(undefined) }),
+  executionStarted.extend({ code: z.string().optional() }),
+  executionEnded.extend({
+    output: z.unknown().optional(),
+    detail: z.unknown().optional(),
+  }),
+  callStarted.extend({ arguments: z.unknown().optional() }),
+  callEnded.extend({
+    output: z.unknown().optional(),
+    detail: z.unknown().optional(),
+  }),
   lifecycleEvent,
   oauthEvent,
 ])
@@ -47,6 +55,10 @@ export type ActivityEntry = Pick<WireEvent, "id" | "at"> & {
   eventType?: ActivityData["type"]
   platform?: string
   toolCount?: number
+  code?: string
+  arguments?: unknown
+  output?: unknown
+  detail?: unknown
 }
 
 function projectEvent(event: WireEvent): ActivityEntry {
@@ -61,11 +73,13 @@ function projectEvent(event: WireEvent): ActivityEntry {
         executionId: event.executionId,
         oauthAppId: event.oauthAppId,
         ...(event.type === "execution.started"
-          ? { startedAt: event.at }
+          ? { startedAt: event.at, code: event.code }
           : {
               endedAt: event.at,
               durationMs: event.durationMs,
               outcome: event.outcome,
+              output: event.output,
+              detail: event.detail,
             }),
       }
     case "call.started":
@@ -82,13 +96,17 @@ function projectEvent(event: WireEvent): ActivityEntry {
         platform: event.platform,
         operation: event.operation,
         ...(event.type === "call.started"
-          ? { startedAt: event.at }
+          ? { startedAt: event.at, arguments: event.arguments }
           : {
               endedAt: event.at,
               durationMs: event.durationMs,
               outcome: event.outcome,
+              output: event.output,
+              detail: event.detail,
               timeoutLimitMs:
-                event.outcome === "timed_out" ? event.detail : undefined,
+                event.outcome === "timed_out"
+                  ? parseTimeoutLimit(event.detail)
+                  : undefined,
             }),
       }
     case "device.registered":
@@ -150,6 +168,11 @@ export function activityEntries(
       ...newer,
       oauthAppId: newer.oauthAppId ?? older.oauthAppId,
       executionId: newer.executionId ?? older.executionId,
+      code: newer.code ?? older.code,
+      arguments:
+        newer.arguments !== undefined ? newer.arguments : older.arguments,
+      output: newer.output !== undefined ? newer.output : older.output,
+      detail: newer.detail !== undefined ? newer.detail : older.detail,
     })
   }
   return [...grouped.values()].sort(
