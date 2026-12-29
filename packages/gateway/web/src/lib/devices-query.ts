@@ -6,6 +6,6 @@ import { deviceList } from "@/lib/schemas"
 export const devicesQuery = (ownerId: string) =>
   queryOptions({
     queryKey: ["devices", ownerId],
-    queryFn: ({ signal }) => request("/devices", deviceList, { signal }),
+    queryFn: ({ signal }) => request("/api/devices", deviceList, { signal }),
     meta: { requiresSession: true },
   })
