@@ -1,6 +1,7 @@
 import { ActivityIcon, RefreshCwIcon } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
+import { ActivityEntriesSkeleton } from "@/components/loading-skeletons"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -349,13 +350,12 @@ export function ActivityPage() {
 
       <div className="flex flex-col gap-3">
         {loading ? (
-          <div
-            className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
-            role="status"
-          >
-            <Spinner aria-hidden="true" />
-            Loading activity…
-          </div>
+          <>
+            <p className="sr-only" role="status">
+              Loading activity…
+            </p>
+            <ActivityEntriesSkeleton />
+          </>
         ) : filtered.length ? (
           <ol className="flex flex-col gap-3">
             {filtered.map((entry) => {

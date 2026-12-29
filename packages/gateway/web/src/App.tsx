@@ -1,6 +1,7 @@
 import { CircleAlertIcon, NetworkIcon } from "lucide-react"
 import { lazy, Suspense, useEffect, useState } from "react"
 
+import { ActivityLoadingSkeleton } from "@/components/loading-skeletons"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -191,15 +192,7 @@ export default function App() {
           isDashboard ? "py-8 sm:py-12" : "py-10 sm:py-16"
         )}
       >
-        <Suspense
-          fallback={
-            <p role="status" className="text-sm text-muted-foreground">
-              Loading page…
-            </p>
-          }
-        >
-          {content}
-        </Suspense>
+        <Suspense fallback={<ActivityLoadingSkeleton />}>{content}</Suspense>
       </main>
       <div aria-hidden="true" className="workspace-endcap" />
     </>

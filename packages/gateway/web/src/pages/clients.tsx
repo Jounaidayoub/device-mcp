@@ -21,6 +21,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import {
   ApiError,
@@ -101,10 +102,10 @@ export function ClientsPage() {
       request("/api/auth/oauth2/get-consents", authorizedApps, { signal })
         .then(async (list) => {
           if (signal?.aborted) return
-          setApps(list)
           const names = await loadClientNames(list, signal)
           if (!signal?.aborted) {
             setClientNames(names)
+            setApps(list)
           }
         })
         .catch((cause: unknown) => {
@@ -174,12 +175,27 @@ export function ClientsPage() {
         </Alert>
       )}
       {pending && !apps && (
-        <div
-          className="flex items-center gap-2 text-sm text-muted-foreground"
-          role="status"
-        >
-          <Spinner aria-hidden="true" />
-          Loading authorizations…
+        <div>
+          <p className="sr-only" role="status">
+            Loading authorizations…
+          </p>
+          <div aria-hidden="true">
+            <ul className="divide-y divide-border/70">
+              {Array.from({ length: 3 }, (_, index) => (
+                <li
+                  key={index}
+                  className="grid min-h-16 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-3 py-3"
+                >
+                  <Skeleton className="size-5" />
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <Skeleton className="h-4 w-40 max-w-full" />
+                    <Skeleton className="h-3 w-28 max-w-full" />
+                  </div>
+                  <Skeleton className="h-4 w-16" />
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
       {apps?.length === 0 && (

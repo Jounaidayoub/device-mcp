@@ -10,6 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import {
   DeviceConnectionStatus,
@@ -130,17 +131,30 @@ export function DeviceDetailPage({ id }: DeviceDetailPageProps) {
       ) : null}
 
       {loading ? (
-        <Card frame="inset">
-          <CardContent>
-            <div
-              className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
-              role="status"
-            >
-              <Spinner aria-hidden="true" />
-              Loading device…
-            </div>
-          </CardContent>
-        </Card>
+        <div className="flex flex-col gap-3">
+          <p className="sr-only" role="status">
+            Loading device…
+          </p>
+          <Card aria-hidden="true">
+            <CardHeader>
+              <Skeleton className="h-5 w-40" />
+              <Skeleton className="h-4 w-56 max-w-full" />
+            </CardHeader>
+            <CardContent>
+              <div className="grid gap-6 sm:grid-cols-2">
+                {Array.from({ length: 3 }, (_, index) => (
+                  <div key={index} className="flex flex-col gap-2">
+                    <Skeleton className="h-4 w-16" />
+                    <Skeleton className="h-5 w-32 max-w-full" />
+                  </div>
+                ))}
+              </div>
+              <div className="mt-6 border-t pt-6">
+                <Skeleton className="h-11 w-36" />
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       ) : error ? null : !device ? (
         <Card>
           <CardHeader>

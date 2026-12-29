@@ -10,7 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Spinner } from "@/components/ui/spinner"
+import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage, request } from "@/lib/api"
 import { resourceMetadata } from "@/lib/schemas"
 
@@ -99,12 +99,18 @@ export function SetupPage() {
             </div>
           ) : (
             !error && (
-              <p
-                role="status"
-                className="flex items-center gap-2 text-muted-foreground"
-              >
-                <Spinner aria-hidden="true" /> Loading MCP address…
-              </p>
+              <>
+                <p role="status" className="sr-only">
+                  Loading MCP address…
+                </p>
+                <div
+                  aria-hidden="true"
+                  className="flex w-full flex-col gap-2 sm:flex-row"
+                >
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-9 w-28 shrink-0 sm:h-10" />
+                </div>
+              </>
             )
           )}
           <p
