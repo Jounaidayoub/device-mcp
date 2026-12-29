@@ -1,6 +1,8 @@
 import { Link } from "@tanstack/react-router"
 
 import { devicePlatformLabel } from "@/components/device-platform"
+import { ClientIdDisclosure } from "@/components/page-chrome"
+import { Badge } from "@/components/ui/badge"
 import {
   Card,
   CardContent,
@@ -9,6 +11,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import type { ActivityEntry, ActivityOutcome } from "@/lib/activity"
+import { formatDetailedDateTime, formatDuration } from "@/lib/format"
 
 export const outcomes: Record<
   ActivityOutcome,
@@ -58,22 +61,12 @@ const eventTitles: Partial<
   "oauth.refresh_revoked": "Application refresh token revoked",
 }
 
-const links =
-  "font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-foreground"
-const dateFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "medium",
-})
-
 function dateTime(at: number) {
   return (
-    <time dateTime={new Date(at).toISOString()}>{dateFormat.format(at)}</time>
+    <time dateTime={new Date(at).toISOString()}>
+      {formatDetailedDateTime(at)}
+    </time>
   )
-}
-
-function formatDuration(milliseconds: number) {
-  if (milliseconds < 1000) return `${milliseconds} ms`
-  return `${(milliseconds / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 })} s`
 }
 
 export function ActivityEntryCard({
@@ -109,20 +102,14 @@ export function ActivityEntryCard({
             <h2 className="wrap-anywhere">{title}</h2>
           </CardTitle>
           {outcome && (
-            <span
-              className={
-                outcome === "succeeded"
-                  ? "text-xs font-medium text-success"
-                  : "text-xs font-medium text-destructive"
-              }
+            <Badge
+              variant={outcome === "succeeded" ? "success" : "destructive"}
             >
               {outcomes[outcome].label}
-            </span>
+            </Badge>
           )}
           {!outcome && (isCall || isRun) && (
-            <span className="text-xs text-muted-foreground">
-              No completion recorded
-            </span>
+            <Badge variant="outline">No completion recorded</Badge>
           )}
         </div>
         <CardDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -148,7 +135,7 @@ export function ActivityEntryCard({
               to="/dashboard"
               search={{ view: "activity", deviceId }}
               aria-label={`Filter activity for ${entry.deviceName ?? deviceId}`}
-              className={links}
+              className="text-link"
             >
               {entry.deviceName ?? deviceId}
             </Link>
@@ -161,7 +148,7 @@ export function ActivityEntryCard({
               <Link
                 to="/dashboard"
                 search={{ view: "activity", runId: executionId }}
-                className={links}
+                className="text-link"
               >
                 Open parent run
               </Link>
@@ -175,7 +162,7 @@ export function ActivityEntryCard({
             <Link
               to="/dashboard"
               search={{ view: "activity", runId: executionId }}
-              className={links}
+              className="text-link"
             >
               Open run
             </Link>
@@ -199,14 +186,7 @@ export function ActivityEntryCard({
         {entry.toolCount !== undefined && (
           <p>{entry.toolCount} tools reported</p>
         )}
-        {oauthAppId && (
-          <details>
-            <summary className="w-fit cursor-pointer py-1 text-xs">
-              Client ID
-            </summary>
-            <code className="text-xs wrap-anywhere">{oauthAppId}</code>
-          </details>
-        )}
+        {oauthAppId && <ClientIdDisclosure clientId={oauthAppId} />}
       </CardContent>
     </Card>
   )

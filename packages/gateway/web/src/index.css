@@ -18,19 +18,6 @@
   --color-action-pressed: var(--action-pressed);
   --color-action-edge: var(--action-edge);
   --color-success: var(--success);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -88,9 +75,38 @@
   --action-edge: #506357;
   --success: #b3d0b9;
   --radius: 0.25rem;
-  --grid-line: #b6c8bb15;
-  --rail-line: #b6c8bb25;
-  --rail-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M4 .7 7.3 4 4 7.3 .7 4Z' fill='%23131516' stroke='%23748079' stroke-width='.7'/%3E%3C/svg%3E");
+
+  --specular-edge: rgb(255 255 255 / 0.04);
+  --shadow-card: inset 0 1px 0 var(--specular-edge);
+  --shadow-control-inset:
+    inset 0 1px 0 var(--specular-edge), inset 0 -2px 0 rgb(0 0 0 / 0.33);
+  --shadow-control-pressed: inset 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-field-inset: inset 0 1px 2px rgb(0 0 0 / 0.33);
+  --overlay-scrim: rgb(0 0 0 / 0.45);
+
+  --grid-accent: #b6c8bb;
+  --grid-line: color-mix(in srgb, var(--grid-accent) 8%, transparent);
+  --grid-dot: color-mix(in srgb, var(--grid-accent) 28%, transparent);
+  --rail-line: color-mix(in srgb, var(--grid-accent) 15%, transparent);
+  --rail-mark-stroke: #748079;
+  --grid-dot-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='m24 22 2 2-2 2-2-2z' fill='%23000'/%3E%3C/svg%3E");
+  --hatch-pattern: repeating-linear-gradient(
+    135deg,
+    var(--grid-line) 0 1px,
+    transparent 1px 5px
+  );
+  --hatch-pattern-wide: repeating-linear-gradient(
+    135deg,
+    var(--grid-line) 0 1px,
+    transparent 1px 7px
+  );
+  --header-scroll-offset: 8rem;
+}
+
+@media (min-width: 48rem) {
+  :root {
+    --header-scroll-offset: 5rem;
+  }
 }
 
 @layer base {
@@ -98,28 +114,22 @@
     @apply border-border outline-ring/50;
   }
 
+  html {
+    @apply font-sans;
+    overflow-x: clip;
+  }
+
+  html:has(.workspace-shell[data-sticky-header]) {
+    scroll-padding-top: var(--header-scroll-offset);
+  }
+
   body {
     @apply min-h-svh bg-background text-foreground;
+    overflow-x: clip;
   }
 
   #root {
     @apply flex min-h-svh flex-col;
-    --workspace-width: 32rem;
-    --workspace-span: min(100%, var(--workspace-width));
-    --rail-width: 0px;
-    --rail-span: calc(var(--workspace-span) - 2rem);
-  }
-
-  #root:has(.workspace-header[data-dashboard]) {
-    --workspace-width: 64rem;
-  }
-
-  html {
-    @apply font-sans;
-  }
-
-  html:has(.workspace-header[data-dashboard]) {
-    @apply scroll-pt-32 md:scroll-pt-20;
   }
 
   :focus-visible {
@@ -129,34 +139,68 @@
 }
 
 @layer components {
+  .workspace-shell {
+    display: flex;
+    min-height: 100svh;
+    flex-direction: column;
+    overflow-x: clip;
+    --workspace-width: 32rem;
+    --workspace-span: min(100%, var(--workspace-width));
+    --rail-width: 0px;
+    --rail-span: calc(var(--workspace-span) - 2rem);
+  }
+
+  .workspace-shell[data-width="wide"] {
+    --workspace-width: 64rem;
+  }
+
   .workspace-header {
     position: relative;
+    z-index: 10;
+  }
+
+  .workspace-header-inner {
+    width: var(--workspace-span);
+    margin-inline: auto;
   }
 
   .workspace-frame {
-    width: var(--workspace-span);
-    isolation: isolate;
     position: relative;
+    isolation: isolate;
+    width: var(--workspace-span);
     border-inline: 1px solid var(--border);
   }
 
-  .workspace-frame::before {
-    content: "";
+  .surface-grid-wash {
     position: absolute;
     z-index: -1;
     pointer-events: none;
+    user-select: none;
     inset: 0 0 auto;
     height: 23rem;
+    mask-image: linear-gradient(to bottom, #000 4%, #0008 38%, transparent);
+  }
+
+  .surface-grid-wash::before,
+  .surface-grid-wash::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .surface-grid-wash::before {
     background-image:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='m24 22 2 2-2 2-2-2z' fill='%23b6c8bb' fill-opacity='.28'/%3E%3C/svg%3E"),
       linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
       linear-gradient(var(--grid-line) 1px, transparent 1px);
     background-size: 48px 48px;
-    background-position:
-      24px 24px,
-      0 0,
-      0 0;
-    mask-image: linear-gradient(to bottom, #000 4%, #0008 38%, transparent);
+  }
+
+  .surface-grid-wash::after {
+    background-color: var(--grid-dot);
+    mask-image: var(--grid-dot-mask);
+    mask-size: 48px 48px;
+    mask-position: 24px 24px;
+    mask-repeat: repeat;
   }
 
   .workspace-frame::after {
@@ -170,18 +214,8 @@
         no-repeat,
       linear-gradient(var(--rail-line), var(--rail-line)) right / 1px 100%
         no-repeat,
-      repeating-linear-gradient(
-          135deg,
-          var(--grid-line) 0 1px,
-          transparent 1px 5px
-        )
-        left / var(--rail-width) 100% no-repeat,
-      repeating-linear-gradient(
-          135deg,
-          var(--grid-line) 0 1px,
-          transparent 1px 5px
-        )
-        right / var(--rail-width) 100% no-repeat;
+      var(--hatch-pattern) left / var(--rail-width) 100% no-repeat,
+      var(--hatch-pattern) right / var(--rail-width) 100% no-repeat;
     mask-image: linear-gradient(
       #000,
       transparent min(16rem, 45%),
@@ -190,26 +224,54 @@
     );
   }
 
-  .workspace-header::after,
-  .workspace-endcap::after {
-    content: "";
+  .rail-marks {
     position: absolute;
-    height: 8px;
     pointer-events: none;
-    background:
-      var(--rail-mark) left center / 8px 8px no-repeat,
-      var(--rail-mark) right center / 8px 8px no-repeat,
-      var(--inner-rail-mark, none) left var(--rail-width) center / 8px 8px
-        no-repeat,
-      var(--inner-rail-mark, none) right var(--rail-width) center / 8px 8px
-        no-repeat;
+    user-select: none;
+    inset-inline-start: 50%;
+    width: var(--rail-span);
+    height: 0;
+    translate: -50% 0;
   }
 
-  .workspace-header::after {
-    inset-block-end: -4px;
-    inset-inline-start: 50%;
-    width: calc(var(--rail-span) + 8px);
-    translate: -50% 0;
+  .rail-marks[data-edge="bottom"] {
+    inset-block-end: -0.5px;
+  }
+
+  .rail-marks[data-edge="top"] {
+    inset-block-start: -0.5px;
+  }
+
+  .workspace-endcap > .rail-marks {
+    inset-inline-start: 0;
+    width: 100%;
+    translate: none;
+  }
+
+  .rail-mark {
+    position: absolute;
+    top: 0;
+    width: 6px;
+    height: 6px;
+    border: 1px solid var(--rail-mark-stroke);
+    background-color: var(--background);
+    transform: translate(-50%, -50%) rotate(45deg);
+  }
+
+  .rail-mark[data-pos="outer-start"] {
+    inset-inline-start: 0.5px;
+  }
+
+  .rail-mark[data-pos="outer-end"] {
+    inset-inline-start: calc(100% - 0.5px);
+  }
+
+  .rail-mark[data-pos="inner-start"] {
+    inset-inline-start: calc(var(--rail-width) + 0.5px);
+  }
+
+  .rail-mark[data-pos="inner-end"] {
+    inset-inline-start: calc(100% - var(--rail-width) - 0.5px);
   }
 
   .workspace-endcap {
@@ -225,33 +287,40 @@
     content: "";
     position: absolute;
     inset: 0;
+    pointer-events: none;
     background:
       linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) center top /
         24px 100%,
-      repeating-linear-gradient(
-        135deg,
-        var(--grid-line) 0 1px,
-        transparent 1px 7px
-      );
+      var(--hatch-pattern-wide);
     mask-image: linear-gradient(to bottom, #000a, transparent);
-  }
-
-  .workspace-endcap::after {
-    inset: -5px -4px auto;
   }
 
   .workspace-title {
     @apply font-display text-3xl leading-tight font-normal sm:text-4xl;
   }
 
+  .text-link {
+    @apply font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-foreground;
+  }
+
+  .surface-card {
+    box-shadow: var(--shadow-card);
+  }
+
   .control-physical {
-    box-shadow:
-      inset 0 1px #ffffff0a,
-      inset 0 -2px #0005;
+    box-shadow: var(--shadow-control-inset);
   }
 
   .control-physical:active:not(:disabled) {
-    box-shadow: inset 0 1px 2px #0006;
+    box-shadow: var(--shadow-control-pressed);
+  }
+
+  .field-inset {
+    box-shadow: var(--shadow-field-inset);
+  }
+
+  .overlay-scrim {
+    background-color: var(--overlay-scrim);
   }
 
   [data-slot="card"][data-frame="inset"]::before {
@@ -260,13 +329,10 @@
     position: absolute;
     inset: 3px 3px auto;
     height: 8px;
+    border-radius: calc(var(--radius-xl) - 3px) calc(var(--radius-xl) - 3px) 0 0;
     border-inline: 1px solid var(--border);
     border-block-start: 1px solid var(--border);
-    background: repeating-linear-gradient(
-      135deg,
-      var(--grid-line) 0 1px,
-      transparent 1px 5px
-    );
+    background: var(--hatch-pattern);
     mask-image: linear-gradient(#000 20%, transparent);
   }
 
@@ -279,8 +345,9 @@
       border-inline: 0;
     }
 
-    .workspace-frame::before,
+    .surface-grid-wash,
     .workspace-frame::after,
+    .rail-marks,
     [data-slot="card"][data-frame="inset"]::before {
       display: none;
     }
@@ -288,16 +355,15 @@
 }
 
 @media (min-width: 40rem) {
-  #root {
-    --workspace-span: min(calc(100% - 24px), var(--workspace-width));
+  .workspace-shell {
+    --workspace-span: min(calc(100% - 2rem), var(--workspace-width));
     --rail-width: 6px;
     --rail-span: calc(var(--workspace-span) + 2 * var(--rail-width));
-    --inner-rail-mark: var(--rail-mark);
   }
 }
 
 @media (min-width: 69rem) {
-  #root {
+  .workspace-shell {
     --rail-width: 26px;
   }
 }

@@ -152,7 +152,7 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
           <Link
             to={isSignUp ? "/sign-in" : "/sign-up"}
             search={search}
-            className="underline underline-offset-4 hover:text-foreground"
+            className="text-link"
           >
             {isSignUp ? "Sign in" : "Create an account"}
           </Link>

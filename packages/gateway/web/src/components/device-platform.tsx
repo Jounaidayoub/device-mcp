@@ -29,13 +29,29 @@ export function DevicePlatformIcon({ platform }: { platform: string }) {
   return <Icon aria-hidden="true" className="size-5 shrink-0" />
 }
 
-export function DeviceConnectionStatus({ online }: { online: boolean }) {
+export function DeviceConnectionStatus({
+  online,
+  size = "default",
+}: {
+  online: boolean
+  size?: "sm" | "default"
+}) {
   return (
     <span
       className={
-        online ? "text-sm text-success" : "text-sm text-muted-foreground"
+        online
+          ? `inline-flex items-center gap-1.5 text-success ${size === "sm" ? "text-xs" : "text-sm"}`
+          : `inline-flex items-center gap-1.5 text-muted-foreground ${size === "sm" ? "text-xs" : "text-sm"}`
       }
     >
+      <span
+        aria-hidden="true"
+        className={
+          online
+            ? "size-1.5 shrink-0 rounded-full bg-current"
+            : "size-1.5 shrink-0 rounded-full bg-muted-foreground/50"
+        }
+      />
       {online ? "Online" : "Offline"}
     </span>
   )

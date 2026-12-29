@@ -289,7 +289,7 @@ export function PairPage({ initialCode }: { initialCode: string }) {
         <PairForm initialCode={initialCode} />
       </CardContent>
       <CardFooter>
-        <Link to="/dashboard" className="text-sm underline underline-offset-4">
+        <Link to="/dashboard" className="text-link text-sm">
           Back to devices
         </Link>
       </CardFooter>

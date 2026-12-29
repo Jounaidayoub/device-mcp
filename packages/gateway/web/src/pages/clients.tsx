@@ -1,30 +1,28 @@
-import {
-  AppWindowIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  CopyIcon,
-  RefreshCwIcon,
-} from "lucide-react"
+import { AppWindowIcon, ChevronDownIcon } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
-import { useRef, useState } from "react"
 import { z } from "zod"
 
 import claudeLogo from "@/assets/models-dev/anthropic.svg?no-inline"
 import geminiLogo from "@/assets/models-dev/gemini.svg?no-inline"
 import googleLogo from "@/assets/models-dev/google.svg?no-inline"
 import openAiLogo from "@/assets/models-dev/openai.svg?no-inline"
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
+import {
+  CopyButton,
+  ErrorAlert,
+  PageHeader,
+  RefreshButton,
+} from "@/components/page-chrome"
+import { Card, CardContent } from "@/components/ui/card"
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, request } from "@/lib/api"
+import { formatDate } from "@/lib/format"
 
 const reportedNameLogos = new Map([
   ["chatgpt", openAiLogo],
@@ -32,10 +30,6 @@ const reportedNameLogos = new Map([
   ["gemini", geminiLogo],
   ["google", googleLogo],
 ])
-
-const authorizationDate = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-})
 
 const authorizedApps = z.array(
   z.object({
@@ -85,8 +79,6 @@ async function loadClientNames(apps: AuthorizedApps, signal?: AbortSignal) {
 }
 
 export function ClientsPage({ ownerId }: { ownerId: string }) {
-  const [copy, setCopy] = useState<{ id: string; ok: boolean } | null>(null)
-  const fallbackInput = useRef<HTMLInputElement>(null)
   const appsQuery = useQuery({
     queryKey: ["authorized-apps", ownerId],
     queryFn: async ({ signal }) => {
@@ -105,39 +97,23 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
   const pending = appsQuery.isPending || appsQuery.isFetching
   const error = appsQuery.error ? errorMessage(appsQuery.error) : ""
 
-  async function copyClientId(clientId: string) {
-    setCopy(null)
-    try {
-      await navigator.clipboard.writeText(clientId)
-      setCopy({ id: clientId, ok: true })
-    } catch {
-      setCopy({ id: clientId, ok: false })
-      requestAnimationFrame(() => fallbackInput.current?.focus())
-    }
-  }
-
   return (
     <section className="flex flex-col gap-6">
-      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <h1 className="workspace-title">Authorized apps</h1>
-        <Button
-          variant="outline"
-          size="lg"
-          disabled={pending}
-          onClick={() => void appsQuery.refetch()}
-        >
-          {pending ? (
-            <Spinner data-icon="inline-start" aria-hidden="true" />
-          ) : (
-            <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
-          )}
-          {pending ? "Loading…" : "Refresh"}
-        </Button>
-      </div>
+      <PageHeader
+        title="Authorized apps"
+        actions={
+          <RefreshButton
+            pending={pending}
+            onClick={() => void appsQuery.refetch()}
+          />
+        }
+      />
       {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <ErrorAlert
+          message={error}
+          onRetry={() => void appsQuery.refetch()}
+          retryDisabled={pending}
+        />
       )}
       {pending && !apps && (
         <div>
@@ -164,21 +140,27 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
         </div>
       )}
       {apps?.length === 0 && (
-        <Empty>
-          <EmptyHeader>
-            <EmptyTitle>No authorized apps</EmptyTitle>
-            <EmptyDescription>
-              Clients you authorize through OAuth will appear here.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <Card frame="inset">
+          <CardContent>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <AppWindowIcon aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>No authorized apps</EmptyTitle>
+                <EmptyDescription>
+                  Clients you authorize through OAuth will appear here.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </CardContent>
+        </Card>
       )}
       {!!apps?.length && (
         <ul aria-label="Authorized apps" className="divide-y divide-border/70">
           {apps.map((app) => {
             const name = clientNames.get(app.clientId)
             const logo = name && reportedNameLogos.get(name.toLowerCase())
-            const result = copy?.id === app.clientId ? copy : null
             return (
               <li key={app.id}>
                 <details className="group">
@@ -203,8 +185,7 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
                         {name && <span>Unverified name</span>}
                         {app.createdAt && (
                           <time dateTime={app.createdAt}>
-                            Authorized{" "}
-                            {authorizationDate.format(new Date(app.createdAt))}
+                            Authorized {formatDate(app.createdAt)}
                           </time>
                         )}
                       </span>
@@ -217,37 +198,16 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
                       />
                     </span>
                   </summary>
-                  <div className="flex flex-col gap-2 pb-3 pl-8">
+                  <div className="flex flex-col items-start gap-2 pb-3 pl-8">
                     <p className="font-mono text-xs wrap-anywhere">
                       {app.clientId}
                     </p>
-                    <Button
-                      type="button"
-                      variant="outline"
+                    <CopyButton
+                      value={app.clientId}
+                      label="Copy ID"
+                      fallbackLabel="Client ID to copy"
                       size="sm"
-                      className="self-start"
-                      onClick={() => void copyClientId(app.clientId)}
-                    >
-                      {result?.ok ? (
-                        <CheckIcon
-                          data-icon="inline-start"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <CopyIcon data-icon="inline-start" aria-hidden="true" />
-                      )}
-                      {result?.ok ? "Copied" : "Copy ID"}
-                    </Button>
-                    {result && !result.ok && (
-                      <Input
-                        ref={fallbackInput}
-                        aria-label="Client ID to copy"
-                        readOnly
-                        value={app.clientId}
-                        onFocus={(event) => event.currentTarget.select()}
-                        className="font-mono"
-                      />
-                    )}
+                    />
                   </div>
                 </details>
               </li>
@@ -255,9 +215,6 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
           })}
         </ul>
       )}
-      <p className="sr-only" role="status">
-        {copy && (copy.ok ? "Client ID copied." : "Select and copy the ID.")}
-      </p>
     </section>
   )
 }

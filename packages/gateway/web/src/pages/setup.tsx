@@ -2,8 +2,9 @@ import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 
+import { CopyButton, ErrorAlert, PageHeader } from "@/components/page-chrome"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -14,6 +15,7 @@ import {
 } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage, request } from "@/lib/api"
+import { gatewayOriginFromMcpEndpoint } from "@/lib/format"
 import { resourceMetadata } from "@/lib/schemas"
 
 export function SetupPage() {
@@ -27,44 +29,22 @@ export function SetupPage() {
     retry: false,
   })
   const endpoint = setupQuery.data?.resource.href ?? ""
+  const gatewayUrl = endpoint ? gatewayOriginFromMcpEndpoint(endpoint) : ""
   const error = setupQuery.error ? errorMessage(setupQuery.error) : ""
-
-  async function copyEndpoint() {
-    try {
-      await navigator.clipboard.writeText(endpoint)
-      setCopyStatus("MCP address copied.")
-    } catch {
-      setCopyStatus(
-        "Could not copy automatically. Select and copy the address shown above."
-      )
-    }
-  }
 
   return (
     <section className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <h1 className="workspace-title">Connect your agent</h1>
-        <p className="text-sm text-muted-foreground">
-          Add this hosted MCP address to an MCP-compatible client, then connect
-          a device to make its tools available.
-        </p>
-      </div>
+      <PageHeader
+        title="Connect your agent"
+        description="Add this hosted MCP address to an MCP-compatible client, then connect a device to make its tools available."
+      />
 
       {error && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            <p>{error}</p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                void setupQuery.refetch()
-              }}
-            >
-              Try again
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <ErrorAlert
+          message={error}
+          onRetry={() => void setupQuery.refetch()}
+          retryDisabled={setupQuery.isFetching}
+        />
       )}
 
       <Card frame="inset">
@@ -78,17 +58,22 @@ export function SetupPage() {
         </CardHeader>
         <CardContent className="flex flex-col items-start gap-3">
           {endpoint ? (
-            <div className="flex w-full flex-col items-start gap-2 sm:flex-row sm:items-stretch">
+            <div className="flex w-full flex-wrap items-start gap-2 sm:flex-nowrap sm:items-stretch">
               <code className="block w-full min-w-0 grow rounded-md border bg-muted px-3 py-2 text-sm wrap-anywhere">
                 {endpoint}
               </code>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void copyEndpoint()}
-              >
-                Copy address
-              </Button>
+              <CopyButton
+                value={endpoint}
+                label="Copy address"
+                fallbackLabel="MCP address to copy"
+                onStatus={(ok) =>
+                  setCopyStatus(
+                    ok
+                      ? "MCP address copied."
+                      : "Could not copy automatically. Select and copy the address shown above."
+                  )
+                }
+              />
             </div>
           ) : (
             !error && (
@@ -108,7 +93,7 @@ export function SetupPage() {
           )}
           <p
             className="text-sm text-muted-foreground empty:sr-only"
-            role="status"
+            aria-hidden={copyStatus ? undefined : true}
           >
             {copyStatus}
           </p>
@@ -132,7 +117,7 @@ export function SetupPage() {
         <CardContent className="flex flex-col gap-3">
           <code className="block w-full rounded-md border bg-muted px-3 py-2 text-sm wrap-anywhere">
             device-mcp connect
-            {endpoint && ` --gateway-url ${endpoint.slice(0, -4)}`}
+            {gatewayUrl && ` --gateway-url ${gatewayUrl}`}
           </code>
           <p className="text-sm text-muted-foreground">
             The CLI prints a one-time code and a link. Open the link (or use

@@ -1,4 +1,4 @@
-import { ActivityIcon, RefreshCwIcon } from "lucide-react"
+import { ActivityIcon } from "lucide-react"
 import {
   useInfiniteQuery,
   useMutation,
@@ -8,6 +8,7 @@ import { useMemo, useState } from "react"
 import { Link, useSearch } from "@tanstack/react-router"
 
 import { ActivityEntriesSkeleton } from "@/components/loading-skeletons"
+import { ErrorAlert, PageHeader, RefreshButton } from "@/components/page-chrome"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -170,60 +171,38 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
 
   return (
     <section className="flex flex-col gap-6">
-      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="workspace-title">Activity</h1>
-            <span
-              className={
-                enabled
-                  ? "text-sm text-success"
-                  : "text-sm text-muted-foreground"
-              }
-              aria-live="polite"
-            >
-              {enabled === null
-                ? loading
-                  ? "Checking recording…"
-                  : "Recording status unavailable"
-                : `Recording ${enabled ? "on" : "off"}`}
-            </span>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Call summaries, runs, and account events.
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          onClick={() => void refresh()}
-          disabled={loading || refreshing || loadingOlder}
-        >
-          {refreshing ? (
-            <Spinner data-icon="inline-start" aria-hidden="true" />
-          ) : (
-            <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
-          )}
-          {refreshing ? "Refreshing…" : "Refresh"}
-        </Button>
-      </div>
+      <PageHeader
+        title="Activity"
+        meta={
+          <span
+            className={
+              enabled ? "text-sm text-success" : "text-sm text-muted-foreground"
+            }
+            aria-live="polite"
+          >
+            {enabled === null
+              ? loading
+                ? "Checking recording…"
+                : "Recording status unavailable"
+              : `Recording ${enabled ? "on" : "off"}`}
+          </span>
+        }
+        description="Call summaries, runs, and account events."
+        actions={
+          <RefreshButton
+            pending={refreshing}
+            disabled={loading || loadingOlder}
+            onClick={refresh}
+          />
+        }
+      />
 
       {error ? (
-        <Alert variant="destructive">
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span>{error.message}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void (error.older ? loadOlder() : refresh())}
-              disabled={refreshing || loadingOlder}
-            >
-              Try again
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <ErrorAlert
+          message={error.message}
+          onRetry={() => void (error.older ? loadOlder() : refresh())}
+          retryDisabled={refreshing || loadingOlder}
+        />
       ) : null}
 
       {enabled === false ? (
@@ -244,7 +223,7 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
             <Link
               to="/dashboard"
               search={{ view: "activity" }}
-              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+              className="text-link text-sm"
             >
               Clear run filter
             </Link>
@@ -260,7 +239,7 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
             <Link
               to="/dashboard"
               search={{ view: "activity" }}
-              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+              className="text-link text-sm"
             >
               Clear device filter
             </Link>
@@ -350,34 +329,42 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
             })}
           </ol>
         ) : events.length ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <ActivityIcon aria-hidden="true" />
-              </EmptyMedia>
-              <EmptyTitle>No matching activity</EmptyTitle>
-              <EmptyDescription>
-                Adjust or clear the filters to see other loaded events.
-              </EmptyDescription>
-            </EmptyHeader>
-            {nextCursor && (
-              <p className="text-sm text-muted-foreground">
-                Load older pages to search more history.
-              </p>
-            )}
-          </Empty>
+          <Card frame="inset">
+            <CardContent>
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <ActivityIcon aria-hidden="true" />
+                  </EmptyMedia>
+                  <EmptyTitle>No matching activity</EmptyTitle>
+                  <EmptyDescription>
+                    Adjust or clear the filters to see other loaded events.
+                  </EmptyDescription>
+                </EmptyHeader>
+                {nextCursor && (
+                  <p className="text-sm text-muted-foreground">
+                    Load older pages to search more history.
+                  </p>
+                )}
+              </Empty>
+            </CardContent>
+          </Card>
         ) : error ? null : (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <ActivityIcon aria-hidden="true" />
-              </EmptyMedia>
-              <EmptyTitle>No activity recorded</EmptyTitle>
-              <EmptyDescription>
-                Gateway activity will appear here when events are available.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <Card frame="inset">
+            <CardContent>
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <ActivityIcon aria-hidden="true" />
+                  </EmptyMedia>
+                  <EmptyTitle>No activity recorded</EmptyTitle>
+                  <EmptyDescription>
+                    Gateway activity will appear here when events are available.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            </CardContent>
+          </Card>
         )}
 
         {nextCursor ? (
