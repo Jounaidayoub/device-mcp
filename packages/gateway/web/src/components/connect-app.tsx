@@ -1,85 +1,79 @@
 import { Link } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 import {
+  AppWindowIcon,
   ArrowUpRightIcon,
+  CheckIcon,
   ChevronDownIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 import { useState } from "react"
 
+import claudeLogo from "@/assets/models-dev/anthropic.svg?no-inline"
+import copilotLogo from "@/assets/models-dev/github-copilot.svg?no-inline"
+import chatGptLogo from "@/assets/models-dev/openai.svg?no-inline"
+import openCodeLogo from "@/assets/models-dev/opencode.svg?no-inline"
 import { CopyButton, ErrorAlert } from "@/components/page-chrome"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-} from "@/components/ui/card"
-import { Label } from "@/components/ui/label"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { FieldLegend, FieldSet } from "@/components/ui/field"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { request } from "@/lib/api"
 import { resourceMetadata } from "@/lib/schemas"
 
 const verificationPrompt =
-  "Use Device MCP’s codemode tool to list my paired devices and tell me which are online. For online devices, look up the available tool names. Only list devices and discover tools; don’t run any device tools."
+  "Use Device MCP’s codemode to list my devices, their online status, and available tool names. Don’t run any device tools."
 
 const recipes = [
   {
     name: "Claude",
-    note: "On Team or Enterprise, an Owner or permitted Enterprise role adds the connector first.",
+    logo: claudeLogo,
     steps: [
-      "Open the Connectors directory, choose Add, then Add custom connector.",
-      "Paste the URL above. Choose OAuth or Sign in now. If asked how Claude should register, choose Automatic registration (DCR) or Register automatically.",
-      "Choose Add, then Connect if shown, and sign in to Device MCP.",
+      "In the Connectors directory, select Add → Add custom connector.",
+      "Paste the URL and choose OAuth (Sign in now). Use automatic registration if asked.",
+      "Select Add, then Connect if shown, and sign in.",
     ],
     docs: "https://claude.com/docs/connectors/custom/add-unlisted",
-    docsLabel: "Claude custom connector setup",
   },
   {
     name: "ChatGPT",
-    note: "Use ChatGPT on the web. Your workspace must allow custom MCP plugins.",
+    logo: chatGptLogo,
     steps: [
-      "Open Plugins, select the plus button, then Add custom MCP server.",
-      "Name it Device MCP, paste the URL under Connection, and choose OAuth. Use dynamic client registration if asked.",
-      "Review the warning and choose Create as a plugin. Install it, then type @ in your conversation to select it. Complete sign-in when prompted.",
+      "In ChatGPT on the web, open Plugins → + → Add custom MCP server.",
+      "Paste the URL under Connection and choose OAuth. Use automatic registration if asked.",
+      "Review, create, and install the plugin. Sign in when asked, then type @ to select it in chat.",
     ],
     docs: "https://developers.openai.com/api/docs/guides/custom-mcp-server",
-    docsLabel: "ChatGPT custom MCP server setup",
   },
   {
     name: "VS Code",
-    note: "Enable AI features and select Copilot as your session target in VS Code.",
+    logo: copilotLogo,
     steps: [
-      "Open the Command Palette and run MCP: Add Server.",
-      "Choose HTTP, paste the URL above, and enter a server ID such as device-mcp. Choose where to save it.",
-      "Review any trust prompts and complete browser sign-in when VS Code asks.",
+      "With Copilot selected, run MCP: Add Server from the Command Palette.",
+      "Choose HTTP, paste the URL, and save it as device-mcp.",
+      "Review the trust prompt and sign in when asked.",
     ],
     docs: "https://code.visualstudio.com/docs/agent-customization/mcp-servers",
-    docsLabel: "VS Code MCP setup",
   },
   {
     name: "OpenCode",
-    note: "These steps use the OpenCode V2 terminal interface.",
+    logo: openCodeLogo,
     steps: [
-      "Run the command below with MCP_SERVER_URL replaced by the URL you copied.",
-      "Run opencode mcp list. If it shows that authentication is needed, enter /mcps in OpenCode, select device-mcp, and sign in.",
+      "In OpenCode V2, replace MCP_SERVER_URL with the copied URL and run:",
+      "If authentication is needed, open /mcps, select device-mcp, and sign in.",
     ],
     example: 'opencode mcp add device-mcp --global --url "MCP_SERVER_URL"',
     docs: "https://opencode.ai/docs/mcp-servers",
-    docsLabel: "OpenCode V2 MCP setup",
   },
   {
-    name: "Other MCP client",
-    note: "Your app needs support for custom remote MCP servers with OAuth and tool calls.",
+    name: "Other app",
     steps: [
-      "Add a remote MCP server named Device MCP and paste the URL above.",
-      "Choose Streamable HTTP for the transport and OAuth for authentication. The client should discover OAuth settings and register automatically.",
-      "Start the connection, sign in to the account you used to pair your devices, and review the access request.",
+      "Add a remote MCP server named Device MCP and paste the URL.",
+      "Choose Streamable HTTP and OAuth with automatic registration.",
+      "Connect and sign in with the account you used to pair your devices.",
     ],
     docs: "https://modelcontextprotocol.io/specification/latest/basic/authorization",
-    docsLabel: "MCP authorization specification",
   },
 ]
 
@@ -105,27 +99,13 @@ export function ConnectApp() {
           >
             Connect an app
           </h2>
-          <CardDescription>
-            Add Device MCP in your app, approve access in your browser, then try
-            a read-only check.
-          </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-col gap-5">
-          <Alert role="note">
-            <TriangleAlertIcon aria-hidden="true" />
-            <AlertTitle>Only authorize apps you trust</AlertTitle>
-            <AlertDescription>
-              An authorized app can run the tools exposed by your online
-              devices. Depending on the tools, it may be able to read or change
-              files and run commands.
-            </AlertDescription>
-          </Alert>
-
+        <CardContent className="flex flex-col gap-4">
           <div className="flex min-w-0 flex-col gap-2">
-            <h3 className="font-medium">1. Copy the MCP server URL</h3>
+            <h3 className="font-medium">1. Copy the MCP URL</h3>
             {resource ? (
-              <div className="flex min-w-0 flex-wrap items-center gap-3">
-                <code className="min-w-0 basis-full rounded-lg border bg-muted/50 px-3 py-2 font-mono text-xs wrap-anywhere sm:flex-1">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 [&>input]:col-span-2">
+                <code className="min-w-0 rounded-lg border bg-muted/50 px-3 py-2 font-mono text-xs wrap-anywhere">
                   {resource}
                 </code>
                 <CopyButton
@@ -133,6 +113,7 @@ export function ConnectApp() {
                   label="Copy URL"
                   copiedLabel="URL copied"
                   fallbackLabel="MCP server URL to copy"
+                  variant="default"
                 />
               </div>
             ) : metadataQuery.isPending ? (
@@ -151,44 +132,78 @@ export function ConnectApp() {
             )}
           </div>
 
+          <Alert role="note">
+            <TriangleAlertIcon aria-hidden="true" />
+            <AlertDescription>
+              <strong>Only authorize apps you trust.</strong> Authorized apps
+              may read or change files and run commands on your devices.
+            </AlertDescription>
+          </Alert>
+
           <Separator />
 
-          <div className="grid gap-6 lg:grid-cols-2">
-            <div className="flex min-w-0 flex-col items-start gap-3">
-              <h3 className="font-medium">2. Add the server in your app</h3>
-              <div className="flex w-full flex-col gap-1.5">
-                <Label htmlFor="mcp-app">Your app</Label>
-                <NativeSelect
-                  id="mcp-app"
-                  className="w-full sm:max-w-72"
-                  value={selectedApp}
-                  onChange={(event) =>
-                    setSelectedApp(event.currentTarget.value)
-                  }
+          <FieldSet className="min-w-0">
+            <FieldLegend variant="label" className="mb-2">
+              2. Choose your app
+            </FieldLegend>
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+              {recipes.map(({ name, logo }) => (
+                <label
+                  key={name}
+                  className="group/choice flex min-h-10 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border bg-control px-2 font-medium hover:border-ring/70 has-checked:border-ring has-checked:bg-muted has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring sm:gap-2 sm:px-2.5"
                 >
-                  {recipes.map(({ name }) => (
-                    <NativeSelectOption key={name} value={name}>
-                      {name}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              </div>
-              <p className="text-sm text-muted-foreground">{recipe.note}</p>
-              <ol className="flex list-decimal flex-col gap-2 pl-5">
-                {recipe.steps.map((step) => (
-                  <li key={step}>{step}</li>
+                  <input
+                    type="radio"
+                    name="mcp-app"
+                    className="sr-only"
+                    checked={name === selectedApp}
+                    onChange={() => setSelectedApp(name)}
+                  />
+                  {logo ? (
+                    <span
+                      aria-hidden="true"
+                      className="size-4 shrink-0 bg-current mask-contain mask-center mask-no-repeat"
+                      style={{ maskImage: `url("${logo}")` }}
+                    />
+                  ) : (
+                    <AppWindowIcon
+                      aria-hidden="true"
+                      className="size-4 shrink-0"
+                    />
+                  )}
+                  <span className="min-w-0 wrap-anywhere">{name}</span>
+                  <CheckIcon
+                    aria-hidden="true"
+                    className="invisible ml-auto size-3.5 shrink-0 group-has-checked/choice:visible"
+                  />
+                </label>
+              ))}
+            </div>
+          </FieldSet>
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            <div className="flex min-w-0 flex-col items-start gap-2">
+              <ol
+                aria-label={`${recipe.name} setup`}
+                className="flex list-decimal flex-col gap-1.5 pl-5"
+              >
+                {recipe.steps.map((step, index) => (
+                  <li key={step}>
+                    {step}
+                    {index === 0 && recipe.example && (
+                      <code className="mt-2 block rounded-lg border bg-muted/50 px-3 py-2 font-mono text-xs wrap-anywhere">
+                        {recipe.example}
+                      </code>
+                    )}
+                  </li>
                 ))}
               </ol>
-              {recipe.example && (
-                <code className="w-full rounded-lg border bg-muted/50 px-3 py-2 font-mono text-xs wrap-anywhere">
-                  {recipe.example}
-                </code>
-              )}
               <a
                 href={recipe.docs}
+                aria-label={`Official ${recipe.name} setup guide`}
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-sm text-sm font-medium underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
-                {recipe.docsLabel}
+                Official setup guide
                 <ArrowUpRightIcon
                   className="size-3.5 shrink-0"
                   aria-hidden="true"
@@ -196,12 +211,8 @@ export function ConnectApp() {
               </a>
             </div>
 
-            <div className="flex min-w-0 flex-col items-start gap-3">
-              <h3 className="font-medium">3. Try it in your app</h3>
-              <p className="text-sm text-muted-foreground">
-                Enable Device MCP in the conversation if your app asks. Paste
-                this prompt to check what the app can see.
-              </p>
+            <div className="flex min-w-0 flex-col items-start gap-2 border-t pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
+              <h3 className="font-medium">3. Verify in your app</h3>
               <p className="rounded-lg border bg-muted/50 px-3 py-2">
                 {verificationPrompt}
               </p>
@@ -212,16 +223,7 @@ export function ConnectApp() {
                 fallbackLabel="Verification prompt to copy"
               />
               <p className="text-sm text-muted-foreground">
-                Look for a successful <code>codemode</code> tool call. It can
-                succeed even with no devices online. To see device tools, check
-                that a paired device is online in{" "}
-                <Link
-                  to="/dashboard"
-                  className="text-foreground underline underline-offset-4"
-                >
-                  Devices
-                </Link>
-                .
+                Paste into chat. A successful tool call confirms the connection.
               </p>
             </div>
           </div>
@@ -229,8 +231,8 @@ export function ConnectApp() {
           <Separator />
 
           <details className="group">
-            <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-3 rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              Having trouble connecting?
+            <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between gap-3 rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+              Troubleshooting
               <ChevronDownIcon
                 aria-hidden="true"
                 className="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none"
@@ -242,8 +244,8 @@ export function ConnectApp() {
                   There’s no place to add a server.
                 </dt>
                 <dd className="text-muted-foreground">
-                  Check that your app, plan, and workspace allow custom remote
-                  MCP servers with OAuth and tool calls.
+                  Check your plan and workspace settings. On Claude Team or
+                  Enterprise, ask a workspace owner to add the connector.
                 </dd>
               </div>
               <div>
@@ -251,9 +253,8 @@ export function ConnectApp() {
                   The URL or sign-in doesn’t work.
                 </dt>
                 <dd className="text-muted-foreground">
-                  Use the copied MCP server URL. Cloud apps need to reach it
-                  over HTTPS from their network. Start sign-in again from your
-                  app and use the account you used to pair your devices.
+                  Cloud apps must reach the URL over HTTPS. Restart sign-in from
+                  your app and use the account you paired your devices with.
                 </dd>
               </div>
               <div>
@@ -261,9 +262,15 @@ export function ConnectApp() {
                   The app is authorized, but tools are missing.
                 </dt>
                 <dd className="text-muted-foreground">
-                  Check that Device MCP is enabled in your app and retry the
-                  prompt. The app sees one MCP tool, <code>codemode</code>; it
-                  discovers each online device’s tools through that tool.
+                  Enable Device MCP in the conversation. To see device tools,
+                  make sure a paired device is online in{" "}
+                  <Link
+                    to="/dashboard"
+                    className="text-foreground underline underline-offset-4"
+                  >
+                    Devices
+                  </Link>
+                  . The app discovers them through <code>codemode</code>.
                 </dd>
               </div>
             </dl>

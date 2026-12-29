@@ -57,7 +57,7 @@ See the official [MCP transport](https://modelcontextprotocol.io/specification/l
 
 Enable Device MCP in the conversation if required, then send:
 
-> Use Device MCP’s codemode tool to list my paired devices and tell me which are online. For online devices, look up the available tool names. Only list devices and discover tools; don’t run any device tools.
+> Use Device MCP’s codemode to list my devices, their online status, and available tool names. Don’t run any device tools.
 
 Check that the app actually calls `codemode` and reports the result. It can use `tools.list_devices()` and `search({ namespace })` inside `codemode` for this check. A tool result with zero devices still confirms the connection. See the [Code Mode guide](../codemode.md) for how tool discovery works.
 
@@ -72,3 +72,5 @@ Check that the app actually calls `codemode` and reports the result. It can use 
 | Sign-in doesn’t open or doesn’t finish | Reopen the authorization flow from your app. Use the same Device MCP account you used to pair your devices. If automatic registration fails, check whether the client supports OAuth dynamic client registration. |
 | The app is authorized but doesn’t call `codemode` | Enable Device MCP in the conversation and check the app’s tool approvals. If the app filters the server’s tool, authorization alone won’t make it available. |
 | `codemode` works but a device or its tools don’t appear | Open **Devices** and check that the device is paired to this account and is online. The gateway exposes one top-level MCP tool, `codemode`, even when no devices are online. Device tools are discovered inside it for online devices. |
+
+Picker logos come from [models.dev](https://github.com/anomalyco/models.dev/tree/65c6d48eb3152eb5d2c827eb1cbad763f96650f7/providers). The dashboard ships the [MIT license and copyright notice](../../packages/gateway/web/public/models-dev-license.txt).
