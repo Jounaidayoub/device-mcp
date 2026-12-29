@@ -26,7 +26,7 @@ See [Installation](docs/installation.md) for platform requirements, binary build
 
 ### 2. Connect your AI app
 
-Add your gateway URL followed by `/mcp` as a remote MCP server in your AI app. The app needs to support Streamable HTTP and OAuth with dynamic client registration. When the app opens a browser, sign in with the same gateway account you used to pair the computer and review the consent prompt. You can see authorized apps in the gateway's **Clients** view.
+Add your gateway URL followed by `/mcp` as a remote MCP server in your AI app. The app needs to support Streamable HTTP and OAuth with dynamic client registration and PKCE. When the app opens a browser, sign in with the same gateway account you used to pair the computer and choose **Allow** if you want to grant access. You can see authorized apps in the gateway's **Apps** view.
 
 See [Connect an app](docs/clients/README.md) for app-specific instructions.
 
