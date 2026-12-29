@@ -40,32 +40,49 @@ OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 echo "Building workspace packages..."
 pnpm --filter '@device-mcp/cli...' build
 
-if ! WASM_SRC="$(node --input-type=module -e '
-import { findPackageJSON, createRequire } from "node:module";
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
-const hostPackage = resolve("packages/host/package.json");
-const piPackage = realpathSync(findPackageJSON("@earendil-works/pi-coding-agent", hostPackage));
-process.stdout.write(createRequire(piPackage).resolve("@silvia-odwyer/photon-node/photon_rs_bg.wasm"));
-')"; then
-  echo "ERROR: unable to resolve photon_rs_bg.wasm from the installed dependency chain" >&2
-  exit 1
-fi
-if [[ -z "$WASM_SRC" || ! -f "$WASM_SRC" ]]; then
-  echo "ERROR: photon_rs_bg.wasm not found at $WASM_SRC" >&2
-  exit 1
-fi
+compile_binary() {
+  bun -e '
+    const [outfile, target] = Bun.argv.slice(1);
+    let embeddedPhoton = false;
+    await Bun.build({
+      entrypoints: ["packages/cli/dist/index.js"],
+      compile: { outfile, ...(target ? { target } : {}) },
+      plugins: [{
+        name: "embed-photon-wasm",
+        setup(build) {
+          build.onLoad({ filter: /[\\/]@silvia-odwyer[\\/]photon-node[\\/]photon_rs\.js$/ }, async ({ path }) => {
+            const source = await Bun.file(path).text();
+            const loader = /const path = require\(\x27path\x27\)\.join\(__dirname, \x27photon_rs_bg\.wasm\x27\);\r?\nconst bytes = require\(\x27fs\x27\)\.readFileSync\(path\);/;
+            const match = loader.exec(source);
+            if (!match) throw new Error(`Photon WASM loader changed in ${path}`);
+            const replacement = `import photonWasmPath from "./photon_rs_bg.wasm" with { type: "file" };
+const bytes = require("node:fs").readFileSync(photonWasmPath);`;
+            embeddedPhoton = true;
+            return {
+              contents: source.slice(0, match.index) + replacement + source.slice(match.index + match[0].length),
+              loader: "js",
+            };
+          });
+        },
+      }],
+    });
+    if (!embeddedPhoton) throw new Error("Photon WASM was not embedded in the executable");
+  ' "$@"
+}
+
+STAGE_DIR="$(mktemp -d)"
+trap 'rm -rf "$STAGE_DIR"' EXIT
 
 if [[ "$MODE" == "local" ]]; then
-  BIN_PATH="$OUT_DIR/device-mcp"
+  binary="device-mcp"
   if [[ "$(node -p 'process.platform')" == "win32" ]]; then
-    BIN_PATH="$BIN_PATH.exe"
+    binary="$binary.exe"
   fi
   echo "Compiling standalone binary with Bun..."
-  bun build --compile packages/cli/dist/index.js --outfile "$BIN_PATH"
-  cp -f "$WASM_SRC" "$OUT_DIR/photon_rs_bg.wasm"
+  compile_binary "$STAGE_DIR/$binary"
+  mv -f "$STAGE_DIR/$binary" "$OUT_DIR/$binary"
   echo "Standalone binary ready:"
-  ls -lh "$BIN_PATH" "$OUT_DIR/photon_rs_bg.wasm"
+  ls -lh "$OUT_DIR/$binary"
   exit 0
 fi
 
@@ -77,25 +94,21 @@ TARGETS=(
   "darwin-arm64 bun-darwin-arm64 device-mcp"
 )
 
-STAGE_DIR="$(mktemp -d)"
-trap 'rm -rf "$STAGE_DIR"' EXIT
-
 for entry in "${TARGETS[@]}"; do
   read -r name target binary <<<"$entry"
   dir="$STAGE_DIR/$name"
   mkdir -p "$dir"
   echo "Compiling $name..."
-  bun build --compile --target="$target" packages/cli/dist/index.js --outfile "$dir/$binary"
-  cp -f "$WASM_SRC" "$dir/photon_rs_bg.wasm"
+  compile_binary "$dir/$binary" "$target"
   if [[ "$name" == windows-* ]]; then
     archive="$STAGE_DIR/device-mcp-$name.zip"
-    zip -j -q "$archive" "$dir/$binary" "$dir/photon_rs_bg.wasm"
-    mv -f "$archive" "$OUT_DIR/device-mcp-$name.zip"
+    zip -j -q "$archive" "$dir/$binary"
+    mv -f "$dir/$binary" "$STAGE_DIR/device-mcp-$name.exe"
   else
-    tar -C "$dir" -czf "$OUT_DIR/device-mcp-$name.tar.gz" "$binary" photon_rs_bg.wasm
+    tar -C "$dir" -czf "$STAGE_DIR/device-mcp-$name.tar.gz" "$binary"
   fi
-  rm -rf "$dir"
 done
 
-echo "Release archives ready:"
+mv -f "$STAGE_DIR"/device-mcp-* "$OUT_DIR/"
+echo "Release binaries ready:"
 ls -lh "$OUT_DIR"/device-mcp-*
