@@ -462,7 +462,7 @@ describe("device channel", () => {
     const device = await registerDevice(user.sessionToken);
     const stub = env.DEVICE_CHANNEL.getByName(device.id);
     const response = await stub.fetch(
-      new Request(`${BASE}/device/ws`, {
+      new Request(`${BASE}/api/device/ws`, {
         headers: { Upgrade: "websocket" },
       }),
     );

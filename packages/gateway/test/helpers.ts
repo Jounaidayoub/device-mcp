@@ -130,7 +130,7 @@ export async function connectDeviceChannel(
 ): Promise<WebSocket> {
   const stub = env.DEVICE_CHANNEL.getByName(deviceId);
   const response = await stub.fetch(
-    new Request(`${BASE}/device/ws`, {
+    new Request(`${BASE}/api/device/ws`, {
       headers: { Upgrade: "websocket" },
     }),
   );

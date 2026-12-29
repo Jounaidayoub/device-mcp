@@ -935,7 +935,7 @@ describe("CLI lifecycle with a local Worker", () => {
       assert.equal(stopped.status, 0, stopped.output);
       const revoked = await requestJson(
         baseUrl,
-        `/devices/${connected.deviceId}`,
+        `/api/devices/${connected.deviceId}`,
         { method: "DELETE", headers: { Authorization: `Bearer ${owner.token}` } },
         owner.cookieHeader,
       );
