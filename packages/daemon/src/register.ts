@@ -52,7 +52,7 @@ export async function revokeSelf(input: {
   try {
     input.signal?.throwIfAborted();
     const response = await fetch(
-      `${stripTrailingSlash(normalizeGatewayUrl(input.gatewayUrl))}/device/self`,
+      `${stripTrailingSlash(normalizeGatewayUrl(input.gatewayUrl))}/api/device/self`,
       {
         method: "DELETE",
         headers: { authorization: `Bearer ${input.deviceToken}` },

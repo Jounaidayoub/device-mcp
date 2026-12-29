@@ -24,9 +24,6 @@ app.get("/health", (c) => c.json({ ok: true }));
 
 app.route("/api", deviceRoutes);
 app.route("/api", activityRoutes);
-// Temporary root aliases for existing CLI daemons and older tabs.
-app.route("/", deviceRoutes);
-app.route("/", activityRoutes);
 app.route("/", webUi);
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => {

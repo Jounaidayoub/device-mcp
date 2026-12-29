@@ -202,7 +202,7 @@ async function listDevices(
 ): Promise<Array<{ id: string; name?: string; online: boolean }>> {
   const listed = await requestJson(
     baseUrl,
-    "/devices",
+    "/api/devices",
     { method: "GET", headers: { Authorization: `Bearer ${owner.token}` } },
     owner.cookieHeader,
   );
@@ -776,7 +776,7 @@ describe("CLI lifecycle with a local Worker", () => {
       while (Date.now() < deadline) {
         const history = await requestJson(
           baseUrl,
-          "/activity",
+          "/api/activity",
           { method: "GET", headers: { Authorization: `Bearer ${owner.token}` } },
           owner.cookieHeader,
         );
