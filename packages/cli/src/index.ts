@@ -25,7 +25,6 @@ import {
   installWindowsBinary,
   isInstalledWindowsBinary,
   launchInstalledWindowsBinary,
-  requireWindowsCompanion,
   windowsInstallPath,
 } from "./windows-first-run.js";
 
@@ -379,7 +378,6 @@ async function windowsFirstRun(executable: string): Promise<void> {
   try {
     const installed = windowsInstallPath();
     if (!(await isInstalledWindowsBinary(executable, installed))) {
-      await requireWindowsCompanion(executable);
       console.log(`Install Device MCP for your Windows user at:\n${installed}`);
       const answer = await promptWindowsConsole("Install and continue to device setup? [y/N] ");
       if (/^y(?:es)?$/i.test(answer.trim())) {
@@ -389,7 +387,6 @@ async function windowsFirstRun(executable: string): Promise<void> {
       }
       console.log("Installation canceled.");
     } else {
-      await requireWindowsCompanion(executable);
       process.chdir(homedir());
       const status = await getStatus();
       if (status.registered) console.log(formatStatus(status));

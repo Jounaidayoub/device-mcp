@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
 const executableName = "device-mcp.exe";
-const wasmName = "photon_rs_bg.wasm";
 
 export function windowsInstallPath(): string {
   const localAppData = process.env.LOCALAPPDATA?.trim() || join(homedir(), "AppData", "Local");
@@ -28,12 +27,6 @@ export async function isInstalledWindowsBinary(executable: string, installed: st
   return sourcePath.toLowerCase() === installedPath.toLowerCase();
 }
 
-export async function requireWindowsCompanion(executable: string): Promise<void> {
-  if (!(await fileInfo(join(dirname(executable), wasmName)))?.isFile()) {
-    throw new Error(`Missing ${wasmName}. Extract all files from the Device MCP ZIP into the same folder and try again.`);
-  }
-}
-
 export async function installWindowsBinary(source: string, destination: string): Promise<void> {
   const directory = dirname(destination);
   if (await fileInfo(directory)) {
@@ -44,7 +37,6 @@ export async function installWindowsBinary(source: string, destination: string):
   const staging = await mkdtemp(join(parent, "device-mcp-install-"));
   try {
     await copyFile(source, join(staging, executableName), constants.COPYFILE_EXCL);
-    await copyFile(join(dirname(source), wasmName), join(staging, wasmName), constants.COPYFILE_EXCL);
     await rename(staging, directory);
   } catch (error) {
     await rm(staging, { recursive: true, force: true }).catch(() => {});

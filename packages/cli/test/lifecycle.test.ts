@@ -8,6 +8,7 @@ import path from "node:path";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import type { DaemonStatus } from "@device-mcp/client";
 import { z } from "zod";
+import { installWindowsBinary } from "../dist/windows-first-run.js";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 const cliDist = path.join(repoRoot, "packages/cli/dist/index.js");
@@ -544,6 +545,19 @@ it("keeps redirected status identical to explicit JSON without starting the daem
   } finally {
     fs.rmSync(state.runtimeDir, { recursive: true, force: true });
     fs.rmSync(state.configDir, { recursive: true, force: true });
+  }
+});
+
+it("stages just the executable for Windows first-run installation", async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "dm-cli-install-"));
+  const directory = path.join(parent, "device-mcp");
+  const destination = path.join(directory, "device-mcp.exe");
+  try {
+    await installWindowsBinary(cliExecutable, destination);
+    assert.deepEqual(fs.readdirSync(directory), ["device-mcp.exe"]);
+    assert.equal(fs.statSync(destination).size, fs.statSync(cliExecutable).size);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
   }
 });
 
