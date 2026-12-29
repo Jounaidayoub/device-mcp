@@ -79,7 +79,7 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
       await queryClient.cancelQueries({ queryKey: mutationQuery.queryKey })
       try {
         await request(
-          `/devices/${encodeURIComponent(device.id)}`,
+          `/api/devices/${encodeURIComponent(device.id)}`,
           emptyResponse,
           { method: "DELETE" }
         )

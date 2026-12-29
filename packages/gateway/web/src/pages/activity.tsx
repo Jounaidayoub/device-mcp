@@ -43,7 +43,7 @@ const pageSize = 50
 function loadActivityPage(cursor: string | null, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(pageSize) })
   if (cursor) params.set("cursor", cursor)
-  return request(`/activity?${params}`, activityResponse, { signal })
+  return request(`/api/activity?${params}`, activityResponse, { signal })
 }
 
 export function ActivityPage({ ownerId }: { ownerId: string }) {
