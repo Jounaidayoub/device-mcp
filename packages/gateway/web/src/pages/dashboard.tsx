@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
+import { LaptopMinimalIcon, PlusIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
-import { EmptyStateArt } from "@/components/artwork"
 import {
   DeviceConnectionStatus,
   DevicePlatformIcon,
@@ -21,10 +21,11 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -43,12 +44,11 @@ import { formatDateTime } from "@/lib/format"
 import { dashboardSessionQuery } from "@/lib/query-client"
 import { emptyResponse, type Device } from "@/lib/schemas"
 import { cn } from "@/lib/utils"
-import { PairDialog } from "@/pages/pair"
 
 export function DashboardPage({ ownerId }: { ownerId: string }) {
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null)
   const [revokeError, setRevokeError] = useState("")
-  const headerActions = useRef<HTMLDivElement>(null)
+  const addDeviceAction = useRef<HTMLAnchorElement>(null)
   const currentOwnerId = useRef<string | null>(ownerId)
   useEffect(() => {
     currentOwnerId.current = ownerId
@@ -64,7 +64,7 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
     isPending,
     isFetching,
     refetch,
-  } = useQuery(query)
+  } = useQuery({ ...query, refetchOnWindowFocus: "always" })
   const revokeMutation = useMutation({
     mutationFn: async ({
       device,
@@ -98,9 +98,7 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
       )
       if (currentOwnerId.current !== mutationOwnerId) return
       setSelectedDevice(null)
-      requestAnimationFrame(() =>
-        headerActions.current?.querySelector("button")?.focus()
-      )
+      requestAnimationFrame(() => addDeviceAction.current?.focus())
     },
     onError: (cause, { ownerId: mutationOwnerId }) => {
       if (currentOwnerId.current !== mutationOwnerId) return
@@ -125,6 +123,7 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
   const loading = isPending
   const refreshing = isFetching && !isPending
   const error = queryError ? errorMessage(queryError) : ""
+  const empty = !error && devices?.length === 0
 
   function refresh() {
     if (loading || refreshing || revoking) return
@@ -141,26 +140,26 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
     <section className="flex flex-col gap-6">
       <PageHeader
         title="Devices"
+        description={!empty ? "Manage your paired computers." : undefined}
         actions={
-          <div
-            ref={headerActions}
-            className="flex flex-wrap items-center gap-2"
-          >
-            <RefreshButton
-              pending={refreshing}
-              disabled={loading || revoking}
-              onClick={refresh}
-            />
-            <PairDialog
-              onPaired={() => {
-                if (currentOwnerId.current === ownerId) {
-                  void queryClient.invalidateQueries({
-                    queryKey: query.queryKey,
-                  })
-                }
-              }}
-            />
-          </div>
+          !empty && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                ref={addDeviceAction}
+                to="/dashboard"
+                search={{ view: "setup" }}
+                className={buttonVariants({ size: "lg" })}
+              >
+                <PlusIcon data-icon="inline-start" aria-hidden="true" />
+                Add a device
+              </Link>
+              <RefreshButton
+                pending={refreshing}
+                disabled={loading || revoking}
+                onClick={refresh}
+              />
+            </div>
+          )
         }
       />
 
@@ -201,17 +200,38 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                 The list is unavailable.
               </p>
             ) : (
-              <Empty>
-                <EmptyHeader>
-                  <EmptyMedia>
-                    <EmptyStateArt variant="devices" />
+              <Empty className="items-start p-0 text-left">
+                <EmptyHeader className="max-w-none items-start text-left">
+                  <EmptyMedia variant="icon" className="mb-0">
+                    <LaptopMinimalIcon aria-hidden="true" />
                   </EmptyMedia>
-                  <EmptyTitle>No paired devices</EmptyTitle>
+                  <EmptyTitle>
+                    <h2 className="text-lg">Add your first device</h2>
+                  </EmptyTitle>
                   <EmptyDescription>
-                    Choose <strong>Pair a device</strong> to connect your first
-                    device.
+                    Use tools from your computer in your apps.
                   </EmptyDescription>
                 </EmptyHeader>
+                <EmptyContent className="max-w-none flex-wrap items-start sm:flex-row sm:items-center">
+                  <Link
+                    ref={addDeviceAction}
+                    to="/dashboard"
+                    search={{ view: "setup" }}
+                    className={buttonVariants({ size: "lg" })}
+                  >
+                    <PlusIcon data-icon="inline-start" aria-hidden="true" />
+                    Add a device
+                  </Link>
+                  <Link
+                    to="/device"
+                    className={buttonVariants({
+                      variant: "outline",
+                      size: "lg",
+                    })}
+                  >
+                    Enter a pairing code
+                  </Link>
+                </EmptyContent>
               </Empty>
             )}
           </CardContent>
@@ -243,11 +263,10 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                       {device.name}
                     </span>
                     <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                      {device.online ? (
-                        <DeviceConnectionStatus online size="sm" />
-                      ) : (
-                        <span className="sr-only">Offline</span>
-                      )}
+                      <DeviceConnectionStatus
+                        online={device.online}
+                        size="sm"
+                      />
                       <span className="wrap-anywhere">
                         {devicePlatformLabel(device.platform)}
                       </span>

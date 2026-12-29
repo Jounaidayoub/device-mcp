@@ -1,14 +1,15 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import {
-  CheckIcon,
-  CircleCheckIcon,
-  PlusIcon,
-  TerminalIcon,
-} from "lucide-react"
-import { useEffect, useId, useRef, useState, type RefObject } from "react"
+import { ArrowRightIcon, CheckIcon, CircleCheckIcon } from "lucide-react"
+import { useEffect, useId, useRef, useState } from "react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
+import {
+  GatewayValue,
+  PlatformPicker,
+  suggestedPlatform,
+} from "@/components/device-setup"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -18,29 +19,27 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import {
   ApiError,
   errorMessage,
   request,
-  requireSession,
   signInForCurrentPage,
 } from "@/lib/api"
+import { devicesQuery } from "@/lib/devices-query"
+import { dashboardSessionQuery } from "@/lib/query-client"
 import {
   deviceCode,
   pairingCode,
   successResponse,
+  type Device,
   type DeviceCode,
 } from "@/lib/schemas"
 
@@ -57,40 +56,239 @@ async function checkCode(code: string, signal?: AbortSignal) {
   return result
 }
 
-function PairForm({
-  initialCode = "",
-  onPairing,
-  onPaired,
-  focusFrom,
-  trigger,
+const checkWindowMs = 30_000
+
+function DeviceCheck({
+  ownerId,
+  deviceId,
+  onOnline,
 }: {
-  initialCode?: string
-  onPairing?: (pending: boolean) => void
-  onPaired?: () => void
-  focusFrom?: RefObject<HTMLElement | null>
-  trigger?: RefObject<HTMLElement | null>
+  ownerId: string
+  deviceId: string
+  onOnline: (deviceName: string) => void
 }) {
+  const [startedAt] = useState(() => Date.now())
+  const [checking, setChecking] = useState(true)
+  const findDevice = (list?: Device[]) =>
+    list?.find((device) => device.id === deviceId)
+  const devices = useQuery({
+    ...devicesQuery(ownerId),
+    refetchOnMount: "always",
+    refetchOnReconnect: false,
+    refetchIntervalInBackground: true,
+    refetchInterval: (query) =>
+      checking &&
+      Date.now() < startedAt + checkWindowMs &&
+      !(
+        query.state.error instanceof ApiError &&
+        query.state.error.status === 401
+      ) &&
+      !(
+        query.state.status === "success" &&
+        query.state.dataUpdatedAt >= startedAt &&
+        findDevice(query.state.data)?.online
+      )
+        ? 2_000
+        : false,
+  })
+  const checked = devices.isSuccess && devices.dataUpdatedAt >= startedAt
+  const device = checked ? findDevice(devices.data) : undefined
+  const signedOut =
+    devices.error instanceof ApiError && devices.error.status === 401
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setChecking(false), checkWindowMs)
+    return () => window.clearTimeout(timeout)
+  }, [])
+
+  useEffect(() => {
+    if (device?.online) onOnline(device.name)
+  }, [device, onOnline])
+
+  if (device?.online) return null
+  if (signedOut) {
+    return <p>Session expired. Open Devices to sign in.</p>
+  }
+
+  return (
+    <div className="flex flex-col gap-1 text-muted-foreground">
+      {checking ? (
+        <p className="flex items-center gap-2">
+          <Spinner aria-hidden="true" />
+          Checking connection…
+        </p>
+      ) : (
+        <p>Check ended. Try again or open Devices.</p>
+      )}
+      {devices.isError ? (
+        <p>Couldn’t load device status.</p>
+      ) : checked ? (
+        <p>
+          {device
+            ? "Device listed, but not reporting online."
+            : "Device ID hasn’t appeared yet."}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function ApprovedPairing({ ownerId }: { ownerId: string }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const id = useId()
+  const [deviceId, setDeviceId] = useState("")
+  const [check, setCheck] = useState<{ id: string; attempt: number }>()
+  const [onlineDevice, setOnlineDevice] = useState<string>()
+
+  useEffect(() => {
+    heading.current?.focus()
+  }, [onlineDevice])
+
+  return (
+    <Card frame="inset">
+      <CardHeader>
+        <CardTitle>
+          <p
+            id={`${id}-status`}
+            className="mb-2 flex items-center gap-2 text-sm text-success"
+          >
+            <CircleCheckIcon aria-hidden="true" className="size-4 shrink-0" />
+            {onlineDevice ? "Device confirmed" : "Code approved"}
+          </p>
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            aria-describedby={`${id}-status`}
+            className="workspace-title"
+          >
+            {onlineDevice
+              ? "Ready to connect an app"
+              : "Finish in your terminal"}
+          </h1>
+        </CardTitle>
+        <CardDescription className="wrap-anywhere">
+          {onlineDevice
+            ? `${onlineDevice} was online at the last check.`
+            : "When Device MCP says it’s connected, open Apps to use your device’s tools."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="flex flex-wrap gap-2">
+          <Link
+            to="/dashboard"
+            search={{ view: "clients" }}
+            hash="connect-an-app"
+            className={buttonVariants()}
+          >
+            Open Apps
+            <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
+          </Link>
+          <Link
+            to="/dashboard"
+            className={buttonVariants({ variant: "outline" })}
+          >
+            View devices
+          </Link>
+        </div>
+        {!onlineDevice && (
+          <>
+            <Separator />
+            <details>
+              <summary className="text-link w-fit cursor-pointer">
+                Check connection by device ID
+              </summary>
+              <form
+                className="pt-3"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  if (!deviceId.trim()) return
+                  setCheck({
+                    id: deviceId.trim(),
+                    attempt: (check?.attempt ?? 0) + 1,
+                  })
+                }}
+              >
+                <FieldGroup className="gap-3">
+                  <Field>
+                    <FieldLabel htmlFor={id}>Device ID</FieldLabel>
+                    <Input
+                      id={id}
+                      aria-describedby={`${id}-help`}
+                      autoCapitalize="none"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={deviceId}
+                      onChange={(event) => setDeviceId(event.target.value)}
+                    />
+                    <FieldDescription id={`${id}-help`}>
+                      Paste the ID after <code>connected as</code> or{" "}
+                      <code>registered device</code> in your terminal.
+                    </FieldDescription>
+                  </Field>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      disabled={!deviceId.trim()}
+                    >
+                      Check connection
+                    </Button>
+                    <span className="text-muted-foreground">
+                      Up to 30 seconds
+                    </span>
+                  </div>
+                  <div role="status">
+                    {check && check.id === deviceId.trim() && (
+                      <DeviceCheck
+                        key={check.attempt}
+                        ownerId={ownerId}
+                        deviceId={check.id}
+                        onOnline={setOnlineDevice}
+                      />
+                    )}
+                  </div>
+                </FieldGroup>
+              </form>
+            </details>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function PairForm({
+  initialCode,
+  onApprove,
+}: {
+  initialCode: string
+  onApprove: (ownerId: string) => void
+}) {
+  const queryClient = useQueryClient()
   const codeId = useId()
-  const statusRef = useRef<HTMLDivElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
   const [code, setCode] = useState(initialCode)
-  const [sessionReady, setSessionReady] = useState(false)
+  const [ownerId, setOwnerId] = useState<string>()
   const [verified, setVerified] = useState<DeviceCode | null>(null)
   const [pending, setPending] = useState<"session" | "verify" | "pair" | null>(
     "session"
   )
   const [error, setError] = useState("")
-  const [paired, setPaired] = useState(false)
-  const disabled = !sessionReady || pending !== null
+  const disabled = !ownerId || pending !== null
+  const codeInvalid = Boolean(error && ownerId && !verified)
 
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    requireSession(signal, initialCode ? undefined : "/device")
-      .then(async (authenticated) => {
-        if (!authenticated || signal.aborted) return
-        setSessionReady(true)
+    queryClient
+      .fetchQuery(dashboardSessionQuery)
+      .then(async (session) => {
+        if (signal.aborted) return
+        if (!session) {
+          signInForCurrentPage()
+          return
+        }
+        setOwnerId(session.user.id)
         if (!initialCode) return
         setPending("verify")
         const result = await checkCode(initialCode, signal)
@@ -103,23 +301,11 @@ function PairForm({
         if (!signal.aborted) setPending(null)
       })
     return () => controller.abort()
-  }, [initialCode])
+  }, [initialCode, queryClient])
 
   useEffect(() => {
-    if (paired) statusRef.current?.focus()
-    else if (verified && !pending) confirmRef.current?.focus()
-  }, [paired, pending, verified])
-
-  useEffect(() => {
-    if (
-      sessionReady &&
-      !pending &&
-      (document.activeElement === focusFrom?.current ||
-        document.activeElement === trigger?.current)
-    ) {
-      inputRef.current?.focus()
-    }
-  }, [focusFrom, pending, sessionReady, trigger])
+    if (verified && !pending) confirmRef.current?.focus()
+  }, [pending, verified])
 
   async function verify() {
     const parsed = pairingCode.safeParse(code)
@@ -139,15 +325,20 @@ function PairForm({
     const userCode = verified?.user_code
     if (!userCode || disabled || userCode !== code.trim()) return
     setPending("pair")
-    onPairing?.(true)
     setError("")
     try {
+      const session = await queryClient.fetchQuery(dashboardSessionQuery)
+      if (!session || session.user.id !== ownerId) {
+        signInForCurrentPage(
+          `/device?${new URLSearchParams({ user_code: userCode })}`
+        )
+        return
+      }
       await request("/api/auth/device/approve", successResponse, {
         method: "POST",
         body: JSON.stringify({ userCode }),
       })
-      setPaired(true)
-      onPaired?.()
+      onApprove(session.user.id)
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         signInForCurrentPage(
@@ -158,136 +349,144 @@ function PairForm({
       setError(errorMessage(cause))
     } finally {
       setPending(null)
-      onPairing?.(false)
     }
   }
 
   return (
-    <>
-      {paired ? (
-        <Alert role="status" tabIndex={-1} ref={statusRef}>
-          <CircleCheckIcon aria-hidden="true" />
-          <AlertTitle>Code approved</AlertTitle>
-          <AlertDescription>
-            Return to your terminal to finish connecting.
-            {onPaired && " Then refresh Devices to see it in the list."}
-          </AlertDescription>
-        </Alert>
-      ) : (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            void verify()
-          }}
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        void verify()
+      }}
+    >
+      <FieldGroup className="gap-3">
+        {pending === "session" && (
+          <p
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+            role="status"
+          >
+            <Spinner aria-hidden="true" />
+            Checking your session…
+          </p>
+        )}
+        <Field
+          data-disabled={disabled || undefined}
+          data-invalid={codeInvalid || undefined}
         >
-          <FieldGroup>
-            {pending === "session" && (
-              <p
-                className="flex items-center gap-2 text-sm text-muted-foreground"
-                role="status"
-              >
-                <Spinner aria-hidden="true" />
-                Checking your session…
-              </p>
-            )}
-            <Field
-              data-disabled={disabled || undefined}
-              data-invalid={
-                Boolean(error && sessionReady && !verified) || undefined
-              }
+          <FieldLabel htmlFor={codeId}>Code from your terminal</FieldLabel>
+          <Input
+            id={codeId}
+            name="user_code"
+            autoComplete="one-time-code"
+            autoCapitalize="characters"
+            spellCheck={false}
+            required
+            value={code}
+            disabled={disabled}
+            aria-invalid={codeInvalid || undefined}
+            aria-describedby={codeInvalid ? `${codeId}-error` : undefined}
+            onChange={(event) => {
+              setCode(event.target.value)
+              setVerified(null)
+              setError("")
+            }}
+          />
+        </Field>
+        {verified && (
+          <Alert role="status">
+            <AlertDescription id={`${codeId}-confirm`}>
+              Only approve if the code matches your terminal.
+            </AlertDescription>
+          </Alert>
+        )}
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription id={`${codeId}-error`}>{error}</AlertDescription>
+          </Alert>
+        )}
+        <div className="flex">
+          {!ownerId && error ? (
+            <Button
+              type="button"
+              size="lg"
+              className="w-full sm:w-auto"
+              onClick={() => location.reload()}
             >
-              <FieldLabel htmlFor={codeId}>Code from your terminal</FieldLabel>
-              <Input
-                ref={inputRef}
-                id={codeId}
-                name="user_code"
-                autoComplete="one-time-code"
-                autoCapitalize="characters"
-                spellCheck={false}
-                required
-                value={code}
-                disabled={disabled}
-                aria-invalid={
-                  Boolean(error && sessionReady && !verified) || undefined
-                }
-                onChange={(event) => {
-                  setCode(event.target.value)
-                  setVerified(null)
-                  setError("")
-                }}
-              />
-            </Field>
-            {verified && (
-              <Alert role="status">
-                <AlertDescription>
-                  Code verified. Confirm it matches the one in your terminal.
-                </AlertDescription>
-              </Alert>
-            )}
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-            <Field>
-              {!sessionReady && error ? (
-                <Button
-                  type="button"
-                  size="lg"
-                  onClick={() => location.reload()}
-                >
-                  Try again
-                </Button>
-              ) : verified ? (
-                <Button
-                  ref={confirmRef}
-                  type="button"
-                  size="lg"
-                  disabled={disabled}
-                  onClick={() => void pair()}
-                >
-                  {pending === "pair" ? (
-                    <Spinner data-icon="inline-start" aria-hidden="true" />
-                  ) : (
-                    <CheckIcon data-icon="inline-start" aria-hidden="true" />
-                  )}
-                  {pending === "pair" ? "Pairing…" : "Pair device"}
-                </Button>
+              Try again
+            </Button>
+          ) : verified ? (
+            <Button
+              ref={confirmRef}
+              type="button"
+              size="lg"
+              className="w-full sm:w-auto"
+              disabled={disabled}
+              aria-describedby={`${codeId}-confirm`}
+              onClick={() => void pair()}
+            >
+              {pending === "pair" ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
               ) : (
-                <Button
-                  type="submit"
-                  size="lg"
-                  disabled={disabled || !code.trim()}
-                >
-                  {pending === "verify" && (
-                    <Spinner data-icon="inline-start" aria-hidden="true" />
-                  )}
-                  {pending === "verify" ? "Checking code…" : "Check code"}
-                </Button>
+                <CheckIcon data-icon="inline-start" aria-hidden="true" />
               )}
-            </Field>
-          </FieldGroup>
-        </form>
-      )}
-    </>
+              {pending === "pair" ? "Approving…" : "Approve code"}
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full sm:w-auto"
+              disabled={disabled || !code.trim()}
+            >
+              {pending === "verify" && (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              )}
+              {pending === "verify" ? "Checking code…" : "Check code"}
+            </Button>
+          )}
+        </div>
+      </FieldGroup>
+    </form>
   )
 }
 
 export function PairPage({ initialCode }: { initialCode: string }) {
+  const [platform, setPlatform] = useState(suggestedPlatform)
+  const [approvedOwnerId, setApprovedOwnerId] = useState<string>()
+
+  if (approvedOwnerId) return <ApprovedPairing ownerId={approvedOwnerId} />
+
   return (
-    <Card frame="inset" className="w-full overflow-hidden pt-0">
-      <div className="pt-3"></div>
+    <Card frame="inset">
       <CardHeader>
         <CardTitle>
           <h1 className="workspace-title">Pair a device</h1>
         </CardTitle>
-        <CardDescription>
-          Run <code>device-mcp connect</code> on the device, then enter its
-          code.
-        </CardDescription>
       </CardHeader>
-      <CardContent>
-        <PairForm initialCode={initialCode} />
+      <CardContent className="flex flex-col gap-4">
+        <PairForm initialCode={initialCode} onApprove={setApprovedOwnerId} />
+        {!initialCode && (
+          <details>
+            <summary className="text-link w-fit cursor-pointer">
+              Need a code?
+            </summary>
+            <div className="flex flex-col gap-3 pt-3">
+              <PlatformPicker platform={platform} onChange={setPlatform} />
+              <GatewayValue platform={platform} />
+              <p className="text-muted-foreground">
+                Run on the device you want to pair.{" "}
+                <Link
+                  to="/dashboard"
+                  search={{ view: "setup" }}
+                  className="text-link"
+                >
+                  View install steps
+                </Link>
+                .
+              </p>
+            </div>
+          </details>
+        )}
       </CardContent>
       <CardFooter>
         <Link to="/dashboard" className="text-link text-sm">
@@ -295,60 +494,5 @@ export function PairPage({ initialCode }: { initialCode: string }) {
         </Link>
       </CardFooter>
     </Card>
-  )
-}
-
-export function PairDialog({ onPaired }: { onPaired: () => void }) {
-  const [pairing, setPairing] = useState(false)
-  const approved = useRef(false)
-  const title = useRef<HTMLHeadingElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-  return (
-    <Dialog
-      onOpenChange={(open, details) => {
-        if (!open && pairing) details.cancel()
-      }}
-      onOpenChangeComplete={(open) => {
-        if (!open && approved.current) {
-          approved.current = false
-          onPaired()
-        }
-      }}
-    >
-      <DialogTrigger render={<Button ref={trigger} size="lg" />}>
-        <PlusIcon data-icon="inline-start" aria-hidden="true" />
-        Pair a device
-      </DialogTrigger>
-      <DialogContent initialFocus={title} showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle ref={title} tabIndex={-1}>
-            Pair a device
-          </DialogTitle>
-          <DialogDescription>
-            Run this command on the device, then enter its code.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex items-center gap-2 rounded-md border bg-control px-3 py-2">
-          <TerminalIcon
-            aria-hidden="true"
-            className="size-4 shrink-0 text-muted-foreground"
-          />
-          <code className="wrap-anywhere">device-mcp connect</code>
-        </div>
-        <PairForm
-          onPaired={() => {
-            approved.current = true
-          }}
-          onPairing={setPairing}
-          focusFrom={title}
-          trigger={trigger}
-        />
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" disabled={pairing} />}>
-            Close
-          </DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }

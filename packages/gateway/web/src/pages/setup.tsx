@@ -1,151 +1,138 @@
-import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
+import { ArrowRightIcon } from "lucide-react"
 import { useState } from "react"
 
-import { CopyButton, ErrorAlert, PageHeader } from "@/components/page-chrome"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import {
+  CopyableValue,
+  GatewayValue,
+  PlatformPicker,
+  platformTerminal,
+  suggestedPlatform,
+} from "@/components/device-setup"
+import { PageHeader } from "@/components/page-chrome"
 import { buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage, request } from "@/lib/api"
-import { gatewayOriginFromMcpEndpoint } from "@/lib/format"
-import { resourceMetadata } from "@/lib/schemas"
+import { Separator } from "@/components/ui/separator"
+
+const installerBase =
+  "https://github.com/Jounaidayoub/device-mcp/releases/latest/download"
+const installersPublished =
+  import.meta.env.VITE_DEVICE_INSTALLERS_PUBLISHED === "true"
 
 export function SetupPage() {
-  const [copyStatus, setCopyStatus] = useState("")
-  const setupQuery = useQuery({
-    queryKey: ["setup-resource-metadata"],
-    queryFn: ({ signal }) =>
-      request("/.well-known/oauth-protected-resource/mcp", resourceMetadata, {
-        signal,
-      }),
-    retry: false,
-  })
-  const endpoint = setupQuery.data?.resource.href ?? ""
-  const gatewayUrl = endpoint ? gatewayOriginFromMcpEndpoint(endpoint) : ""
-  const error = setupQuery.error ? errorMessage(setupQuery.error) : ""
+  const [platform, setPlatform] = useState(suggestedPlatform)
+  const terminal = platformTerminal(platform)
+  const installCommand =
+    platform === "windows"
+      ? `irm '${installerBase}/install.ps1' | iex`
+      : `curl -fsSL '${installerBase}/install.sh' | bash`
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-5">
       <PageHeader
-        title="Connect your agent"
-        description="Add this hosted MCP address to an MCP-compatible client, then connect a device to make its tools available."
+        title="Add a device"
+        actions={
+          <Link to="/device" className={buttonVariants({ variant: "outline" })}>
+            I already have a code
+          </Link>
+        }
       />
 
-      {error && (
-        <ErrorAlert
-          message={error}
-          onRetry={() => void setupQuery.refetch()}
-          retryDisabled={setupQuery.isFetching}
-        />
-      )}
-
-      <div className="flex flex-col">
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card frame="inset">
           <CardHeader>
             <CardTitle>
-              <h2>1. Add the MCP address to your client</h2>
+              <h2>On the computer you want to connect</h2>
             </CardTitle>
-            <CardDescription>
-              In your agent client, add a remote MCP server and use this
-              address.
-            </CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-col items-start gap-3">
-            {endpoint ? (
-              <div className="flex w-full flex-wrap items-start gap-2 sm:flex-nowrap sm:items-stretch">
-                <code className="block w-full min-w-0 grow rounded-md border bg-muted px-3 py-2 text-sm wrap-anywhere">
-                  {endpoint}
-                </code>
-                <CopyButton
-                  value={endpoint}
-                  label="Copy address"
-                  fallbackLabel="MCP address to copy"
-                  onStatus={(ok) =>
-                    setCopyStatus(
-                      ok
-                        ? "MCP address copied."
-                        : "Could not copy automatically. Select and copy the address shown above."
-                    )
-                  }
-                />
-              </div>
-            ) : (
-              !error && (
+          <CardContent className="flex flex-col gap-4">
+            <PlatformPicker platform={platform} onChange={setPlatform} />
+
+            <div className="flex flex-col gap-2">
+              <h3 className="font-medium">1. Install Device MCP</h3>
+              {installersPublished ? (
                 <>
-                  <p role="status" className="sr-only">
-                    Loading MCP address…
-                  </p>
-                  <div
-                    aria-hidden="true"
-                    className="flex w-full flex-col gap-2 sm:flex-row"
-                  >
-                    <Skeleton className="h-10 w-full" />
-                    <Skeleton className="h-9 w-28 shrink-0 sm:h-10" />
-                  </div>
+                  <p className="text-muted-foreground">Run in {terminal}.</p>
+                  <CopyableValue
+                    value={installCommand}
+                    label="install command"
+                  />
+                  <details>
+                    <summary className="text-link w-fit cursor-pointer">
+                      Install help
+                    </summary>
+                    <p className="pt-2 text-muted-foreground">
+                      {platform === "windows"
+                        ? "Supports Windows x64."
+                        : "Supports x64 and ARM64."}{" "}
+                      If the command isn’t found after installing, reopen{" "}
+                      {terminal} or use the executable path from the installer.
+                    </p>
+                  </details>
                 </>
-              )
-            )}
-            <p
-              className="text-sm text-muted-foreground empty:sr-only"
-              aria-hidden={copyStatus ? undefined : true}
-            >
-              {copyStatus}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              When the client asks to authorize access, sign in and approve the
-              request in the browser. This is the client’s OAuth sign-in; it is
-              separate from pairing a device.
-            </p>
+              ) : (
+                <p className="text-muted-foreground">
+                  Public installers aren’t available yet. Already installed? Go
+                  to step 2.
+                </p>
+              )}
+            </div>
+
+            <Separator />
+
+            <div className="flex flex-col items-start gap-2">
+              <h3 className="font-medium">2. Pair the device</h3>
+              <p className="text-muted-foreground">
+                Run in {terminal}, then open the link it prints.
+              </p>
+              <div className="w-full">
+                <GatewayValue platform={platform} />
+              </div>
+              <Link
+                to="/device"
+                className={buttonVariants({ className: "mt-1" })}
+              >
+                Enter pairing code
+                <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
+              </Link>
+            </div>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
             <CardTitle>
-              <h2>2. Connect a device</h2>
+              <h2>Next: Connect an app</h2>
             </CardTitle>
             <CardDescription>
-              On the computer you want to connect, run the Device MCP CLI.
+              Once your device is online, choose where to use its tools.
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <code className="block w-full rounded-md border bg-muted px-3 py-2 text-sm wrap-anywhere">
-              device-mcp connect
-              {gatewayUrl && ` --gateway-url ${gatewayUrl}`}
-            </code>
-            <p className="text-sm text-muted-foreground">
-              The CLI prints a one-time code and a link. Open the link (or use
-              this site’s pair page), sign in if asked, and approve only the
-              code shown by your CLI. The background service keeps the device
-              connected.
-            </p>
-            <Alert>
-              <AlertDescription>
-                This screen does not install the CLI. Run the command in a
-                terminal where <code>device-mcp</code> is already available.
-              </AlertDescription>
-            </Alert>
-          </CardContent>
-          <CardFooter className="flex flex-wrap gap-3">
-            <Link to="/device" className={buttonVariants()}>
-              Pair a device
-            </Link>
+          <CardContent className="flex flex-col items-start gap-3">
             <Link
               to="/dashboard"
-              search={{}}
+              search={{ view: "clients" }}
+              hash="connect-an-app"
               className={buttonVariants({ variant: "outline" })}
             >
-              View devices
+              Open Apps
+              <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
             </Link>
-          </CardFooter>
+            <details className="w-full">
+              <summary className="text-link w-fit cursor-pointer">
+                MCP endpoint
+              </summary>
+              <div className="pt-2">
+                <GatewayValue />
+              </div>
+            </details>
+          </CardContent>
         </Card>
       </div>
     </section>
