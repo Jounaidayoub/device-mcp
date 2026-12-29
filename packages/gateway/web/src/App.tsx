@@ -1,85 +1,80 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import {
+  Link,
+  Outlet,
+  useLocation,
+  useMatch,
+  useRouter,
+} from "@tanstack/react-router"
 import { CircleAlertIcon, NetworkIcon } from "lucide-react"
-import { lazy, Suspense, useEffect, useState } from "react"
+import { Suspense, useEffect, useLayoutEffect, useRef } from "react"
 
+import {
+  ActivityLoadingSkeleton,
+  WorkspaceLoadingSkeleton,
+} from "@/components/loading-skeletons"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, request } from "@/lib/api"
 import { successResponse } from "@/lib/schemas"
 import { cn } from "@/lib/utils"
-import { AuthPage } from "@/pages/auth"
-import { ClientsPage } from "@/pages/clients"
-import { ConsentPage } from "@/pages/consent"
-import { DashboardPage } from "@/pages/dashboard"
-import { DeviceDetailPage } from "@/pages/device-detail"
-import { PairPage } from "@/pages/pair"
-import { SetupPage } from "@/pages/setup"
 
-const ActivityPage = lazy(async () => ({
-  default: (await import("@/pages/activity")).ActivityPage,
-}))
-
-const pages = new Map(
-  Object.entries({
-    "/dashboard": { title: "Devices", Page: DashboardPage },
-    "/device": { title: "Pair a device", Page: PairPage },
-    "/sign-in": { title: "Sign in", Page: () => <AuthPage mode="sign-in" /> },
-    "/sign-up": {
-      title: "Create an account",
-      Page: () => <AuthPage mode="sign-up" />,
-    },
-    "/consent": { title: "Authorize access", Page: ConsentPage },
-  })
-)
+const pageTitles = new Map([
+  ["/device", "Pair a device"],
+  ["/sign-in", "Sign in"],
+  ["/sign-up", "Create an account"],
+  ["/consent", "Authorize access"],
+])
 
 const dashboardLinks = [
-  { name: "Devices", href: "/dashboard" },
-  { name: "Activity", href: "/dashboard?view=activity" },
-  { name: "Apps", href: "/dashboard?view=clients" },
-  { name: "Setup", href: "/dashboard?view=setup" },
-]
+  { name: "Devices", view: undefined },
+  { name: "Activity", view: "activity" },
+  { name: "Apps", view: "clients" },
+  { name: "Setup", view: "setup" },
+] as const
 
 function DashboardNavigation({ current }: { current: string }) {
   return (
     <nav
       aria-label="Main navigation"
-      className="order-3 flex w-full flex-wrap items-center gap-1 font-mono sm:order-none sm:ml-4 sm:w-auto"
+      className="order-3 grid w-full grid-cols-4 gap-1 font-mono sm:order-none sm:flex sm:w-auto md:ml-4"
     >
-      {dashboardLinks.map(({ name, href }) => (
-        <a
-          key={href}
-          href={href}
+      {dashboardLinks.map(({ name, view }) => (
+        <Link
+          key={name}
+          to="/dashboard"
+          search={{ view }}
+          activeOptions={{ explicitUndefined: true }}
           aria-current={name === current ? "page" : undefined}
-          className={buttonVariants({
-            variant: name === current ? "secondary" : "ghost",
-            size: "lg",
-          })}
+          className={cn(
+            buttonVariants({
+              variant: name === current ? "secondary" : "ghost",
+              size: "lg",
+            }),
+            "px-1 sm:px-3"
+          )}
         >
           {name}
-        </a>
+        </Link>
       ))}
     </nav>
   )
 }
 
 function SignOut() {
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState("")
-
-  async function signOut() {
-    setPending(true)
-    setError("")
-    try {
-      await request("/api/auth/sign-out", successResponse, {
+  const queryClient = useQueryClient()
+  const { mutate, isPending, error } = useMutation({
+    mutationFn: () =>
+      request("/api/auth/sign-out", successResponse, {
         method: "POST",
         body: "{}",
-      })
+      }),
+    onSuccess: () => {
+      queryClient.clear()
       window.location.assign("/sign-in")
-    } catch (error) {
-      setError(errorMessage(error))
-      setPending(false)
-    }
-  }
+    },
+  })
 
   return (
     <>
@@ -87,85 +82,97 @@ function SignOut() {
         type="button"
         variant="ghost"
         size="lg"
-        disabled={pending}
-        onClick={signOut}
+        disabled={isPending}
+        onClick={() => mutate()}
         className="ml-auto"
       >
-        {pending && <Spinner data-icon="inline-start" aria-hidden="true" />}
-        {pending ? "Signing out…" : "Sign out"}
+        {isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+        {isPending ? "Signing out…" : "Sign out"}
       </Button>
       {error && (
         <Alert variant="destructive" className="basis-full">
           <CircleAlertIcon aria-hidden="true" />
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{errorMessage(error)}</AlertDescription>
         </Alert>
       )}
     </>
   )
 }
 
+export function NotFoundPage() {
+  return (
+    <div className="flex flex-col items-start gap-4">
+      <h1 className="workspace-title">Page not found</h1>
+      <Link to="/dashboard" className={buttonVariants()}>
+        Go to devices
+      </Link>
+    </div>
+  )
+}
+
 export default function App() {
-  const path = window.location.pathname
-  const query = new URLSearchParams(window.location.search)
+  const { pathname: path, searchStr, hash } = useLocation()
+  const router = useRouter()
+  const main = useRef<HTMLElement>(null)
+  const previousPage = useRef(`${path}${searchStr}`)
   const isDashboard = path === "/dashboard"
-  const device = query.get("device")
-  const view = query.get("view")
+  const dashboard = useMatch({ from: "/dashboard", shouldThrow: false })
   const current =
-    view === "activity"
-      ? "Activity"
-      : view === "clients"
-        ? "Apps"
-        : view === "setup"
-          ? "Setup"
-          : "Devices"
-  const page = pages.get(path)
-  const Page = page?.Page
+    dashboardLinks.find(({ view }) => view === dashboard?.search.view)?.name ??
+    "Devices"
 
   useEffect(() => {
     const title = isDashboard
-      ? device && current === "Devices"
+      ? dashboard?.search.device && current === "Devices"
         ? "Device details"
         : current
-      : page?.title
+      : pageTitles.get(path)
     document.title = `${title ?? "Page not found"} · Device MCP`
-  }, [current, device, isDashboard, page])
+  }, [current, dashboard?.search.device, isDashboard, path])
 
-  let content = Page ? (
-    <Page />
-  ) : (
-    <div className="flex flex-col items-start gap-4">
-      <h1 className="workspace-title">Page not found</h1>
-      <a href="/dashboard" className={buttonVariants()}>
-        Go to devices
-      </a>
-    </div>
-  )
-  if (isDashboard) {
-    if (current === "Activity") content = <ActivityPage />
-    else if (current === "Apps") content = <ClientsPage />
-    else if (current === "Setup") content = <SetupPage />
-    else if (device) content = <DeviceDetailPage id={device} />
-  }
+  useLayoutEffect(() => {
+    const nextPage = `${path}${searchStr}`
+    if (previousPage.current === nextPage) return
+    previousPage.current = nextPage
+    if (hash) return
+    main.current?.focus({ preventScroll: true })
+  }, [path, searchStr, hash])
+
+  useEffect(() => {
+    if (!isDashboard) return
+    function recheckSession() {
+      if (document.visibilityState === "visible") void router.invalidate()
+    }
+    document.addEventListener("visibilitychange", recheckSession)
+    return () =>
+      document.removeEventListener("visibilitychange", recheckSession)
+  }, [isDashboard, router])
 
   return (
     <>
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-10 focus:rounded-md focus:bg-popover focus:px-3 focus:py-2"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-40 focus:rounded-md focus:bg-popover focus:px-3 focus:py-2"
       >
         Skip to content
       </a>
-      <header className="border-b border-border bg-background">
+      <header
+        data-dashboard={isDashboard || undefined}
+        className={cn(
+          "workspace-header border-b border-border bg-background",
+          isDashboard && "sticky top-0 z-30"
+        )}
+      >
         <div className="mx-auto flex min-h-16 w-full max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
-          <a
-            href="/"
+          <Link
+            to="/dashboard"
             className="inline-flex min-h-10 items-center gap-2.5 rounded-md font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
           >
             <span className="grid size-8 place-items-center rounded-lg border border-action-edge bg-action text-primary">
               <NetworkIcon className="size-4" aria-hidden="true" />
             </span>
             Device MCP
-          </a>
+          </Link>
           {isDashboard && (
             <>
               <DashboardNavigation current={current} />
@@ -175,23 +182,27 @@ export default function App() {
         </div>
       </header>
       <main
+        ref={main}
         id="main-content"
         tabIndex={-1}
         className={cn(
-          "workspace-frame mx-auto w-full grow px-4 sm:px-8",
-          isDashboard ? "max-w-5xl py-8 sm:py-12" : "max-w-lg py-10 sm:py-16"
+          "workspace-frame mx-auto grow px-4 sm:px-8",
+          isDashboard ? "py-8 sm:py-12" : "py-10 sm:py-16"
         )}
       >
         <Suspense
           fallback={
-            <p role="status" className="text-sm text-muted-foreground">
-              Loading page…
-            </p>
+            current === "Activity" ? (
+              <ActivityLoadingSkeleton />
+            ) : (
+              <WorkspaceLoadingSkeleton />
+            )
           }
         >
-          {content}
+          <Outlet />
         </Suspense>
       </main>
+      <div aria-hidden="true" className="workspace-endcap" />
     </>
   )
 }

@@ -1,6 +1,13 @@
-import { useEffect, useState } from "react"
+import { Link } from "@tanstack/react-router"
+import {
+  CheckIcon,
+  CircleCheckIcon,
+  PlusIcon,
+  TerminalIcon,
+} from "lucide-react"
+import { useEffect, useId, useRef, useState, type RefObject } from "react"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -10,6 +17,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -27,9 +44,6 @@ import {
   type DeviceCode,
 } from "@/lib/schemas"
 
-const initialCode =
-  new URLSearchParams(window.location.search).get("user_code")?.trim() ?? ""
-
 async function checkCode(code: string, signal?: AbortSignal) {
   const query = new URLSearchParams({ user_code: code })
   const result = await request(`/api/auth/device?${query}`, deviceCode, {
@@ -43,7 +57,23 @@ async function checkCode(code: string, signal?: AbortSignal) {
   return result
 }
 
-export function PairPage() {
+function PairForm({
+  initialCode = "",
+  onPairing,
+  onPaired,
+  focusFrom,
+  trigger,
+}: {
+  initialCode?: string
+  onPairing?: (pending: boolean) => void
+  onPaired?: () => void
+  focusFrom?: RefObject<HTMLElement | null>
+  trigger?: RefObject<HTMLElement | null>
+}) {
+  const codeId = useId()
+  const statusRef = useRef<HTMLDivElement>(null)
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const [code, setCode] = useState(initialCode)
   const [sessionReady, setSessionReady] = useState(false)
   const [verified, setVerified] = useState<DeviceCode | null>(null)
@@ -57,7 +87,7 @@ export function PairPage() {
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    requireSession(signal)
+    requireSession(signal, initialCode ? undefined : "/device")
       .then(async (authenticated) => {
         if (!authenticated || signal.aborted) return
         setSessionReady(true)
@@ -73,7 +103,23 @@ export function PairPage() {
         if (!signal.aborted) setPending(null)
       })
     return () => controller.abort()
-  }, [])
+  }, [initialCode])
+
+  useEffect(() => {
+    if (paired) statusRef.current?.focus()
+    else if (verified && !pending) confirmRef.current?.focus()
+  }, [paired, pending, verified])
+
+  useEffect(() => {
+    if (
+      sessionReady &&
+      !pending &&
+      (document.activeElement === focusFrom?.current ||
+        document.activeElement === trigger?.current)
+    ) {
+      inputRef.current?.focus()
+    }
+  }, [focusFrom, pending, sessionReady, trigger])
 
   async function verify() {
     const parsed = pairingCode.safeParse(code)
@@ -93,6 +139,7 @@ export function PairPage() {
     const userCode = verified?.user_code
     if (!userCode || disabled || userCode !== code.trim()) return
     setPending("pair")
+    onPairing?.(true)
     setError("")
     try {
       await request("/api/auth/device/approve", successResponse, {
@@ -100,6 +147,7 @@ export function PairPage() {
         body: JSON.stringify({ userCode }),
       })
       setPaired(true)
+      onPaired?.()
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         signInForCurrentPage(
@@ -110,9 +158,122 @@ export function PairPage() {
       setError(errorMessage(cause))
     } finally {
       setPending(null)
+      onPairing?.(false)
     }
   }
 
+  return (
+    <>
+      {paired ? (
+        <Alert role="status" tabIndex={-1} ref={statusRef}>
+          <CircleCheckIcon aria-hidden="true" />
+          <AlertTitle>Code approved</AlertTitle>
+          <AlertDescription>
+            Return to your terminal to finish connecting.
+            {onPaired && " Then refresh Devices to see it in the list."}
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void verify()
+          }}
+        >
+          <FieldGroup>
+            {pending === "session" && (
+              <p
+                className="flex items-center gap-2 text-sm text-muted-foreground"
+                role="status"
+              >
+                <Spinner aria-hidden="true" />
+                Checking your session…
+              </p>
+            )}
+            <Field
+              data-disabled={disabled || undefined}
+              data-invalid={
+                Boolean(error && sessionReady && !verified) || undefined
+              }
+            >
+              <FieldLabel htmlFor={codeId}>Code from your terminal</FieldLabel>
+              <Input
+                ref={inputRef}
+                id={codeId}
+                name="user_code"
+                autoComplete="one-time-code"
+                autoCapitalize="characters"
+                spellCheck={false}
+                required
+                value={code}
+                disabled={disabled}
+                aria-invalid={
+                  Boolean(error && sessionReady && !verified) || undefined
+                }
+                onChange={(event) => {
+                  setCode(event.target.value)
+                  setVerified(null)
+                  setError("")
+                }}
+              />
+            </Field>
+            {verified && (
+              <Alert role="status">
+                <AlertDescription>
+                  Code verified. Confirm it matches the one in your terminal.
+                </AlertDescription>
+              </Alert>
+            )}
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            <Field>
+              {!sessionReady && error ? (
+                <Button
+                  type="button"
+                  size="lg"
+                  onClick={() => location.reload()}
+                >
+                  Try again
+                </Button>
+              ) : verified ? (
+                <Button
+                  ref={confirmRef}
+                  type="button"
+                  size="lg"
+                  disabled={disabled}
+                  onClick={() => void pair()}
+                >
+                  {pending === "pair" ? (
+                    <Spinner data-icon="inline-start" aria-hidden="true" />
+                  ) : (
+                    <CheckIcon data-icon="inline-start" aria-hidden="true" />
+                  )}
+                  {pending === "pair" ? "Pairing…" : "Pair device"}
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  size="lg"
+                  disabled={disabled || !code.trim()}
+                >
+                  {pending === "verify" && (
+                    <Spinner data-icon="inline-start" aria-hidden="true" />
+                  )}
+                  {pending === "verify" ? "Checking code…" : "Check code"}
+                </Button>
+              )}
+            </Field>
+          </FieldGroup>
+        </form>
+      )}
+    </>
+  )
+}
+
+export function PairPage({ initialCode }: { initialCode: string }) {
   return (
     <Card frame="inset" className="w-full">
       <CardHeader>
@@ -120,126 +281,73 @@ export function PairPage() {
           <h1 className="workspace-title">Pair a device</h1>
         </CardTitle>
         <CardDescription>
-          Run <code>device-mcp connect</code> on the device you want to connect.
-          Keep the terminal open while you pair it.
+          Run <code>device-mcp connect</code> on the device, then enter its
+          code.
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {paired ? (
-          <Alert role="status">
-            <AlertDescription>
-              Code approved. Return to your CLI to finish connecting.
-            </AlertDescription>
-          </Alert>
-        ) : (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              void verify()
-            }}
-          >
-            <FieldGroup>
-              {pending === "session" && (
-                <p
-                  className="flex items-center gap-2 text-sm text-muted-foreground"
-                  role="status"
-                >
-                  <Spinner aria-hidden="true" />
-                  Checking your session…
-                </p>
-              )}
-              <Field
-                data-disabled={disabled || undefined}
-                data-invalid={
-                  Boolean(error && sessionReady && !verified) || undefined
-                }
-              >
-                <FieldLabel htmlFor="user-code">Code from your CLI</FieldLabel>
-                <Input
-                  id="user-code"
-                  name="user_code"
-                  autoComplete="one-time-code"
-                  autoCapitalize="characters"
-                  spellCheck={false}
-                  required
-                  value={code}
-                  disabled={disabled}
-                  aria-invalid={
-                    Boolean(error && sessionReady && !verified) || undefined
-                  }
-                  onChange={(event) => {
-                    setCode(event.target.value)
-                    setVerified(null)
-                    setError("")
-                  }}
-                />
-              </Field>
-              {verified && (
-                <Alert role="status">
-                  <AlertDescription>
-                    {verified.client_id ? (
-                      <>
-                        Code verified for{" "}
-                        <strong className="wrap-anywhere">
-                          {verified.client_id}
-                        </strong>
-                        .
-                      </>
-                    ) : (
-                      "Code verified."
-                    )}{" "}
-                    Pair only if this matches the code you see in your CLI.
-                  </AlertDescription>
-                </Alert>
-              )}
-              {error && (
-                <Alert variant="destructive">
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              )}
-              <Field>
-                {!sessionReady && error ? (
-                  <Button
-                    type="button"
-                    size="lg"
-                    onClick={() => location.reload()}
-                  >
-                    Try again
-                  </Button>
-                ) : verified ? (
-                  <Button
-                    type="button"
-                    size="lg"
-                    disabled={disabled}
-                    onClick={() => void pair()}
-                  >
-                    {pending === "pair" && (
-                      <Spinner data-icon="inline-start" aria-hidden="true" />
-                    )}
-                    {pending === "pair" ? "Pairing…" : "Pair device"}
-                  </Button>
-                ) : (
-                  <Button
-                    type="submit"
-                    size="lg"
-                    disabled={disabled || !code.trim()}
-                  >
-                    {pending === "verify" && (
-                      <Spinner data-icon="inline-start" aria-hidden="true" />
-                    )}
-                    {pending === "verify" ? "Checking code…" : "Check code"}
-                  </Button>
-                )}
-              </Field>
-            </FieldGroup>
-          </form>
-        )}
+        <PairForm initialCode={initialCode} />
       </CardContent>
       <CardFooter>
-        <a href="/dashboard" className="text-sm underline underline-offset-4">
+        <Link to="/dashboard" className="text-sm underline underline-offset-4">
           Back to devices
-        </a>
+        </Link>
       </CardFooter>
     </Card>
+  )
+}
+
+export function PairDialog({ onPaired }: { onPaired: () => void }) {
+  const [pairing, setPairing] = useState(false)
+  const approved = useRef(false)
+  const title = useRef<HTMLHeadingElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  return (
+    <Dialog
+      onOpenChange={(open, details) => {
+        if (!open && pairing) details.cancel()
+      }}
+      onOpenChangeComplete={(open) => {
+        if (!open && approved.current) {
+          approved.current = false
+          onPaired()
+        }
+      }}
+    >
+      <DialogTrigger render={<Button ref={trigger} size="lg" />}>
+        <PlusIcon data-icon="inline-start" aria-hidden="true" />
+        Pair a device
+      </DialogTrigger>
+      <DialogContent initialFocus={title} showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle ref={title} tabIndex={-1}>
+            Pair a device
+          </DialogTitle>
+          <DialogDescription>
+            Run this command on the device, then enter its code.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex items-center gap-2 rounded-md border bg-control px-3 py-2">
+          <TerminalIcon
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          <code className="wrap-anywhere">device-mcp connect</code>
+        </div>
+        <PairForm
+          onPaired={() => {
+            approved.current = true
+          }}
+          onPairing={setPairing}
+          focusFrom={title}
+          trigger={trigger}
+        />
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" disabled={pairing} />}>
+            Close
+          </DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
