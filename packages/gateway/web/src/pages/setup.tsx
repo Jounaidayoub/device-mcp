@@ -37,7 +37,6 @@ export function SetupPage() {
     <section className="flex flex-col gap-6">
       <PageHeader
         title="Connect your agent"
-        art="setup"
         description="Add this hosted MCP address to an MCP-compatible client, then connect a device to make its tools available."
       />
 

@@ -141,7 +141,6 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
     <section className="flex flex-col gap-6">
       <PageHeader
         title="Devices"
-        art="devices"
         actions={
           <div
             ref={headerActions}

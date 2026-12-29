@@ -47,7 +47,6 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
   return (
     <section className="flex flex-col gap-6">
       <PageHeader
-        art="device"
         leading={
           <Link
             to="/dashboard"

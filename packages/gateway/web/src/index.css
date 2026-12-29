@@ -338,7 +338,7 @@
     position: relative;
     flex: none;
     width: var(--rail-span);
-    min-height: 10rem;
+    min-height: 6rem;
     margin-inline: auto;
     border-block-start: 1px solid var(--rail-line);
   }

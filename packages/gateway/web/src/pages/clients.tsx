@@ -102,7 +102,6 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
     <section className="flex flex-col gap-6">
       <PageHeader
         title="Authorized apps"
-        art="clients"
         actions={
           <RefreshButton
             pending={pending}

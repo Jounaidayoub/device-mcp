@@ -1,7 +1,7 @@
 import { CheckIcon, CopyIcon, RefreshCwIcon } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
 
-import { HeaderBackdrop, type HeaderArtVariant } from "@/components/artwork"
+import { HeaderBackdrop } from "@/components/artwork"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -21,11 +21,11 @@ export function PageHeader({
   description?: ReactNode
   leading?: ReactNode
   actions?: ReactNode
-  art?: HeaderArtVariant
+  art?: "activity"
 }) {
   return (
     <div className="relative flex flex-col gap-5">
-      {art ? <HeaderBackdrop variant={art} /> : null}
+      {art === "activity" ? <HeaderBackdrop /> : null}
       <div className="relative z-10 flex flex-col items-start gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
           {leading}

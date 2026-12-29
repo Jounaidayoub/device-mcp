@@ -1,7 +1,6 @@
 import { Link, useLocation } from "@tanstack/react-router"
 import { useState } from "react"
 
-import { GatewayBridgeBanner } from "@/components/artwork"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -71,9 +70,7 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
 
   return (
     <Card frame="inset" className="w-full overflow-hidden pt-0">
-      <div className="pt-3">
-        <GatewayBridgeBanner variant="auth" />
-      </div>
+      <div className="pt-3"></div>
       <CardHeader>
         <CardTitle>
           <h1 className="workspace-title">
