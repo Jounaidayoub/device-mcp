@@ -21,7 +21,7 @@ export async function registerDevice(input: {
 }): Promise<RegisteredDevice> {
   input.signal?.throwIfAborted();
   const response = await fetch(
-    `${stripTrailingSlash(normalizeGatewayUrl(input.gatewayUrl))}/devices/register`,
+    `${stripTrailingSlash(normalizeGatewayUrl(input.gatewayUrl))}/api/devices/register`,
     {
       method: "POST",
       headers: {

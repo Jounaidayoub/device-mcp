@@ -41,7 +41,7 @@ export async function registerDevice(
   name = "test-host",
   platform = "linux",
 ): Promise<RegisteredDevice> {
-  const response = await SELF.fetch(`${BASE}/devices/register`, {
+  const response = await SELF.fetch(`${BASE}/api/devices/register`, {
     method: "POST",
     headers: {
       Origin: BASE,
@@ -96,7 +96,7 @@ export async function getDeviceRow(deviceId: string): Promise<DeviceRow> {
 }
 
 export async function listDevices(sessionToken: string): Promise<unknown[]> {
-  const response = await SELF.fetch(`${BASE}/devices`, {
+  const response = await SELF.fetch(`${BASE}/api/devices`, {
     headers: { Authorization: `Bearer ${sessionToken}` },
   });
   const body = (await response.json()) as unknown[];
@@ -109,7 +109,7 @@ export async function listDevices(sessionToken: string): Promise<unknown[]> {
 export async function fetchDeviceWs(
   deviceToken: string,
 ): Promise<Response | null> {
-  const response = await SELF.fetch(`${BASE}/device/ws`, {
+  const response = await SELF.fetch(`${BASE}/api/device/ws`, {
     headers: {
       Upgrade: "websocket",
       Authorization: `Bearer ${deviceToken}`,

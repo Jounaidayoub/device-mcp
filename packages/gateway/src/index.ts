@@ -59,7 +59,7 @@ app.on(
   },
 );
 
-app.post("/devices/register", async (c) => {
+app.post("/api/devices/register", async (c) => {
   const auth = createAuth(c.env, new URL(c.req.url).origin);
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!session) return c.json({ error: "unauthorized" }, 401);
@@ -77,7 +77,7 @@ app.post("/devices/register", async (c) => {
   return c.json(device, 201);
 });
 
-app.get("/device/ws", async (c) => {
+app.get("/api/device/ws", async (c) => {
   if (c.req.header("Upgrade") !== "websocket") {
     return c.json({ error: "expected websocket" }, 400);
   }

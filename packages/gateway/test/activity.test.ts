@@ -31,7 +31,7 @@ async function getActivity(
   sessionToken: string,
   query = "",
 ) {
-  const response = await SELF.fetch(`${BASE}/activity${query}`, {
+  const response = await SELF.fetch(`${BASE}/api/activity${query}`, {
     headers: authHeader(sessionToken),
   });
   return {
@@ -75,7 +75,7 @@ describe("activity persistence config", () => {
 
 describe("activity API", () => {
   it("requires authentication and sets no-store", async () => {
-    const response = await SELF.fetch(`${BASE}/activity`);
+    const response = await SELF.fetch(`${BASE}/api/activity`);
     expect(response.status).toBe(401);
     expect(response.headers.get("cache-control")).toBe("no-store");
   });

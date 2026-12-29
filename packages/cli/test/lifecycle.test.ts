@@ -992,7 +992,7 @@ describe("CLI lifecycle with a local Worker", () => {
       const owner = await createSession(baseUrl);
       const registered = await requestJson(
         baseUrl,
-        "/devices/register",
+        "/api/devices/register",
         {
           method: "POST",
           headers: { Authorization: `Bearer ${owner.token}` },
