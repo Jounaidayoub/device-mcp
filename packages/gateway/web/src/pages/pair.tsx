@@ -275,7 +275,8 @@ function PairForm({
 
 export function PairPage({ initialCode }: { initialCode: string }) {
   return (
-    <Card frame="inset" className="w-full">
+    <Card frame="inset" className="w-full overflow-hidden pt-0">
+      <div className="pt-3"></div>
       <CardHeader>
         <CardTitle>
           <h1 className="workspace-title">Pair a device</h1>
@@ -289,7 +290,7 @@ export function PairPage({ initialCode }: { initialCode: string }) {
         <PairForm initialCode={initialCode} />
       </CardContent>
       <CardFooter>
-        <Link to="/dashboard" className="text-sm underline underline-offset-4">
+        <Link to="/dashboard" className="text-link text-sm">
           Back to devices
         </Link>
       </CardFooter>

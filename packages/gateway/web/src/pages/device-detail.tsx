@@ -1,9 +1,14 @@
-import { ArrowLeftIcon, ArrowRightIcon, RefreshCwIcon } from "lucide-react"
+import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Button, buttonVariants } from "@/components/ui/button"
+import {
+  DeviceConnectionStatus,
+  DevicePlatformIcon,
+  devicePlatformLabel,
+} from "@/components/device-platform"
+import { ErrorAlert, PageHeader, RefreshButton } from "@/components/page-chrome"
+import { buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -12,14 +17,9 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
-import {
-  DeviceConnectionStatus,
-  DevicePlatformIcon,
-  devicePlatformLabel,
-} from "@/components/device-platform"
 import { errorMessage } from "@/lib/api"
 import { devicesQuery } from "@/lib/devices-query"
+import { formatDateTime } from "@/lib/format"
 
 type DeviceDetailPageProps = {
   id: string
@@ -46,8 +46,8 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
 
   return (
     <section className="flex flex-col gap-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-2">
+      <PageHeader
+        leading={
           <Link
             to="/dashboard"
             className="inline-flex w-fit items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
@@ -55,41 +55,23 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
             <ArrowLeftIcon aria-hidden="true" />
             Back to devices
           </Link>
-          <h1 className="workspace-title wrap-anywhere">
-            {device?.name ?? "Device details"}
-          </h1>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          onClick={() => void refresh()}
-          disabled={loading || refreshing}
-        >
-          {refreshing ? (
-            <Spinner data-icon="inline-start" aria-hidden="true" />
-          ) : (
-            <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
-          )}
-          {refreshing ? "Refreshing…" : "Refresh"}
-        </Button>
-      </div>
+        }
+        title={device?.name ?? "Device details"}
+        actions={
+          <RefreshButton
+            pending={refreshing}
+            disabled={loading}
+            onClick={refresh}
+          />
+        }
+      />
 
       {error ? (
-        <Alert variant="destructive">
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span>{error}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void refresh()}
-              disabled={refreshing}
-            >
-              Try again
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <ErrorAlert
+          message={error}
+          onRetry={refresh}
+          retryDisabled={refreshing}
+        />
       ) : null}
 
       {loading ? (
@@ -118,7 +100,7 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
           </Card>
         </div>
       ) : error ? null : !device ? (
-        <Card>
+        <Card frame="inset">
           <CardHeader>
             <CardTitle>Device not found</CardTitle>
             <CardDescription>
@@ -126,16 +108,13 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Link
-              to="/dashboard"
-              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
-            >
+            <Link to="/dashboard" className="text-link text-sm">
               Return to devices
             </Link>
           </CardContent>
         </Card>
       ) : (
-        <Card>
+        <Card frame="inset">
           <CardHeader>
             <CardTitle>Device information</CardTitle>
             <CardDescription>Details for this paired device.</CardDescription>
@@ -159,7 +138,7 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
                 <dt className="text-sm text-muted-foreground">Added</dt>
                 <dd className="font-medium">
                   <time dateTime={device.createdAt}>
-                    {new Date(device.createdAt).toLocaleString()}
+                    {formatDateTime(device.createdAt)}
                   </time>
                 </dd>
               </div>

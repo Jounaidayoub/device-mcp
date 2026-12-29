@@ -69,7 +69,8 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   }
 
   return (
-    <Card frame="inset" className="w-full">
+    <Card frame="inset" className="w-full overflow-hidden pt-0">
+      <div className="pt-3"></div>
       <CardHeader>
         <CardTitle>
           <h1 className="workspace-title">
@@ -152,7 +153,7 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
           <Link
             to={isSignUp ? "/sign-in" : "/sign-up"}
             search={search}
-            className="underline underline-offset-4 hover:text-foreground"
+            className="text-link"
           >
             {isSignUp ? "Sign in" : "Create an account"}
           </Link>

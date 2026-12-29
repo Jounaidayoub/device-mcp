@@ -6,9 +6,10 @@ import {
   useMatch,
   useRouter,
 } from "@tanstack/react-router"
-import { CircleAlertIcon, NetworkIcon } from "lucide-react"
+import { CircleAlertIcon } from "lucide-react"
 import { Suspense, useEffect, useLayoutEffect, useRef } from "react"
 
+import { BrandMark } from "@/components/artwork"
 import {
   ActivityLoadingSkeleton,
   WorkspaceLoadingSkeleton,
@@ -16,6 +17,12 @@ import {
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import {
+  WorkspaceEndcap,
+  WorkspaceHeader,
+  WorkspaceMain,
+  WorkspaceShell,
+} from "@/components/workspace-shell"
 import { errorMessage, request } from "@/lib/api"
 import { successResponse } from "@/lib/schemas"
 import { cn } from "@/lib/utils"
@@ -149,46 +156,38 @@ export default function App() {
   }, [isDashboard, router])
 
   return (
-    <>
+    <WorkspaceShell
+      width={isDashboard ? "wide" : "narrow"}
+      stickyHeader={isDashboard}
+    >
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-40 focus:rounded-md focus:bg-popover focus:px-3 focus:py-2"
       >
         Skip to content
       </a>
-      <header
-        data-dashboard={isDashboard || undefined}
-        className={cn(
-          "workspace-header border-b border-border bg-background",
-          isDashboard && "sticky top-0 z-30"
+      <WorkspaceHeader sticky={isDashboard}>
+        <Link
+          to="/dashboard"
+          className="inline-flex min-h-10 items-center gap-2.5 rounded-md font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+        >
+          <span className="grid size-8 place-items-center rounded-lg border border-action-edge bg-action text-primary shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]">
+            <BrandMark />
+          </span>
+          Device MCP
+        </Link>
+        {isDashboard && (
+          <>
+            <DashboardNavigation current={current} />
+            <SignOut />
+          </>
         )}
-      >
-        <div className="mx-auto flex min-h-16 w-full max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
-          <Link
-            to="/dashboard"
-            className="inline-flex min-h-10 items-center gap-2.5 rounded-md font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-          >
-            <span className="grid size-8 place-items-center rounded-lg border border-action-edge bg-action text-primary">
-              <NetworkIcon className="size-4" aria-hidden="true" />
-            </span>
-            Device MCP
-          </Link>
-          {isDashboard && (
-            <>
-              <DashboardNavigation current={current} />
-              <SignOut />
-            </>
-          )}
-        </div>
-      </header>
-      <main
+      </WorkspaceHeader>
+      <WorkspaceMain
         ref={main}
         id="main-content"
         tabIndex={-1}
-        className={cn(
-          "workspace-frame mx-auto grow px-4 sm:px-8",
-          isDashboard ? "py-8 sm:py-12" : "py-10 sm:py-16"
-        )}
+        className={isDashboard ? "py-8 sm:py-12" : "py-10 sm:py-16"}
       >
         <Suspense
           fallback={
@@ -201,8 +200,8 @@ export default function App() {
         >
           <Outlet />
         </Suspense>
-      </main>
-      <div aria-hidden="true" className="workspace-endcap" />
-    </>
+      </WorkspaceMain>
+      <WorkspaceEndcap />
+    </WorkspaceShell>
   )
 }

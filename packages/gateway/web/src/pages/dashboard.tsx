@@ -1,12 +1,14 @@
-import { MonitorIcon, RefreshCwIcon } from "lucide-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { useEffect, useRef, useState } from "react"
 
+import { EmptyStateArt } from "@/components/artwork"
 import {
+  DeviceConnectionStatus,
   DevicePlatformIcon,
   devicePlatformLabel,
 } from "@/components/device-platform"
+import { ErrorAlert, PageHeader, RefreshButton } from "@/components/page-chrome"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -37,20 +39,16 @@ import {
   signInForCurrentPage,
 } from "@/lib/api"
 import { devicesQuery } from "@/lib/devices-query"
+import { formatDateTime } from "@/lib/format"
 import { dashboardSessionQuery } from "@/lib/query-client"
 import { emptyResponse, type Device } from "@/lib/schemas"
 import { cn } from "@/lib/utils"
 import { PairDialog } from "@/pages/pair"
 
-const pairedDate = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-})
-
 export function DashboardPage({ ownerId }: { ownerId: string }) {
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null)
   const [revokeError, setRevokeError] = useState("")
-  const refreshButton = useRef<HTMLButtonElement>(null)
+  const headerActions = useRef<HTMLDivElement>(null)
   const currentOwnerId = useRef<string | null>(ownerId)
   useEffect(() => {
     currentOwnerId.current = ownerId
@@ -100,7 +98,9 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
       )
       if (currentOwnerId.current !== mutationOwnerId) return
       setSelectedDevice(null)
-      requestAnimationFrame(() => refreshButton.current?.focus())
+      requestAnimationFrame(() =>
+        headerActions.current?.querySelector("button")?.focus()
+      )
     },
     onError: (cause, { ownerId: mutationOwnerId }) => {
       if (currentOwnerId.current !== mutationOwnerId) return
@@ -139,49 +139,37 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
 
   return (
     <section className="flex flex-col gap-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <h1 className="workspace-title">Devices</h1>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            ref={refreshButton}
-            onClick={() => void refresh()}
-            disabled={loading || refreshing || revoking}
+      <PageHeader
+        title="Devices"
+        actions={
+          <div
+            ref={headerActions}
+            className="flex flex-wrap items-center gap-2"
           >
-            {refreshing ? (
-              <Spinner data-icon="inline-start" aria-hidden="true" />
-            ) : (
-              <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
-            )}
-            {refreshing ? "Refreshing…" : "Refresh"}
-          </Button>
-          <PairDialog
-            onPaired={() => {
-              if (currentOwnerId.current === ownerId) {
-                void queryClient.invalidateQueries({ queryKey: query.queryKey })
-              }
-            }}
-          />
-        </div>
-      </div>
+            <RefreshButton
+              pending={refreshing}
+              disabled={loading || revoking}
+              onClick={refresh}
+            />
+            <PairDialog
+              onPaired={() => {
+                if (currentOwnerId.current === ownerId) {
+                  void queryClient.invalidateQueries({
+                    queryKey: query.queryKey,
+                  })
+                }
+              }}
+            />
+          </div>
+        }
+      />
 
       {error ? (
-        <Alert variant="destructive">
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span>{error}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void refresh()}
-              disabled={refreshing || revoking}
-            >
-              Try again
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <ErrorAlert
+          message={error}
+          onRetry={refresh}
+          retryDisabled={refreshing || revoking}
+        />
       ) : null}
 
       {loading ? (
@@ -215,8 +203,8 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
             ) : (
               <Empty>
                 <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <MonitorIcon aria-hidden="true" />
+                  <EmptyMedia>
+                    <EmptyStateArt variant="devices" />
                   </EmptyMedia>
                   <EmptyTitle>No paired devices</EmptyTitle>
                   <EmptyDescription>
@@ -236,8 +224,10 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
               <li
                 key={device.id}
                 className={cn(
-                  "flex min-w-0 items-center gap-2 px-3 py-1.5 sm:px-4",
-                  device.online && "bg-action/45"
+                  "flex min-w-0 items-center gap-2 border-l-2 px-3 py-1.5 sm:px-4",
+                  device.online
+                    ? "border-l-primary/70 bg-action/45"
+                    : "border-l-transparent"
                 )}
               >
                 <Link
@@ -254,13 +244,7 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                     </span>
                     <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                       {device.online ? (
-                        <span className="inline-flex items-center gap-1.5 text-xs text-success">
-                          <span
-                            aria-hidden="true"
-                            className="size-1.5 rounded-full bg-current"
-                          />
-                          Online
-                        </span>
+                        <DeviceConnectionStatus online size="sm" />
                       ) : (
                         <span className="sr-only">Offline</span>
                       )}
@@ -269,7 +253,7 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                       </span>
                       {!device.online && (
                         <time dateTime={device.createdAt}>
-                          Paired {pairedDate.format(new Date(device.createdAt))}
+                          Paired {formatDateTime(device.createdAt)}
                         </time>
                       )}
                     </span>
@@ -298,7 +282,7 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                   >
                     Revoke
                   </AlertDialogTrigger>
-                  <AlertDialogContent className="w-[calc(100%_-_2rem)]">
+                  <AlertDialogContent>
                     <AlertDialogHeader>
                       <AlertDialogTitle>Revoke this device?</AlertDialogTitle>
                       <AlertDialogDescription className="wrap-anywhere">

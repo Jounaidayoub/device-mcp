@@ -76,7 +76,8 @@ export function ConsentPage() {
   }
 
   return (
-    <Card frame="inset" className="w-full">
+    <Card frame="inset" className="w-full overflow-hidden pt-0">
+      <div className="pt-3"></div>
       <CardHeader>
         <CardTitle>
           <h1 className="workspace-title">Authorize access</h1>
