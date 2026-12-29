@@ -20,7 +20,7 @@ pnpm build
 node packages/cli/dist/index.js connect --gateway-url "YOUR_GATEWAY_URL" --name "my-computer"
 ```
 
-Replace `YOUR_GATEWAY_URL` with the base URL of your gateway, without `/mcp`. Open the verification link printed in the terminal, sign in, and use the displayed code to pair your computer. Check that it's online in your gateway's **Devices** view or with `node packages/cli/dist/index.js status`.
+Replace `YOUR_GATEWAY_URL` with the base URL of your gateway, without `/mcp`. Open the verification link printed in the terminal and sign in. Check that the browser shows the same code as your terminal, select **Pair device**, then return to the terminal to finish. Check that the computer is online in your gateway's **Devices** view or with `node packages/cli/dist/index.js status`.
 
 See [Installation](docs/installation.md) for platform requirements, binary builds, and commands for starting, stopping, or disconnecting a device.
 
