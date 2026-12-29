@@ -1,7 +1,7 @@
 import { Link, useLocation } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 
-import googleLogo from "@/assets/models-dev/google.svg?no-inline"
+import googleLogo from "@/assets/google-g.svg?no-inline"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -158,7 +158,7 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
                   src={googleLogo}
                   alt=""
                   aria-hidden="true"
-                  className="size-4"
+                  className="size-5"
                 />
               )}
               Continue with Google
