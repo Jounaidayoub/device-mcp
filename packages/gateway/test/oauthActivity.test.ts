@@ -79,7 +79,7 @@ it("records OAuth authorization lifecycle without exposing credentials in owner 
     access_token: z.string().min(1),
     refresh_token: z.string().min(1),
   }).parse(await token.json());
-  const rejected = await SELF.fetch(`${base}/activity`, {
+  const rejected = await SELF.fetch(`${base}/api/activity`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   expect(rejected.status).toBe(401);
