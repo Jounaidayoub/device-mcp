@@ -29,7 +29,7 @@ Before tagging, make sure `scripts/install.sh` and `scripts/install.ps1` are in 
 
 The workflow runs workspace checks, packages the binaries, and copies the installer scripts verbatim as `install.sh` and `install.ps1`. `SHA256SUMS.txt` covers the archives, the raw Windows executable, and both scripts. Native smoke jobs run the packaged Linux x64 and Windows x64 binaries from clean working directories, checking `--version` and daemon lifecycle commands. Pull requests can run packaging and smoke checks before the installer scripts land. Only tag-based runs publish release assets, and both scripts and passing smoke jobs are required.
 
-Verify both `/releases/latest/download/install.sh` and `/releases/latest/download/install.ps1` without authentication before enabling `VITE_DEVICE_INSTALLERS_PUBLISHED=true` in the dashboard build.
+The web build serves `scripts/install.sh` and `scripts/install.ps1` at `/install.sh` and `/install.ps1`. Verify both files against the release checksums after deploying the gateway. The installers fetch binaries from the latest GitHub release by default.
 
 ## Verify image processing
 

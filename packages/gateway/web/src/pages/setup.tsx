@@ -22,16 +22,15 @@ import { Separator } from "@/components/ui/separator"
 
 const installerBase =
   "https://github.com/Jounaidayoub/device-mcp/releases/latest/download"
-const installersPublished =
-  import.meta.env.VITE_DEVICE_INSTALLERS_PUBLISHED === "true"
 
 export function SetupPage() {
   const [platform, setPlatform] = useState(suggestedPlatform)
   const terminal = platformTerminal(platform)
   const installCommand =
     platform === "windows"
-      ? `irm '${installerBase}/install.ps1' | iex`
-      : `curl -fsSL '${installerBase}/install.sh' | bash`
+      ? "irm https://devicemcp.jounaid.dev/install.ps1 | iex"
+      : "curl -fsSL https://devicemcp.jounaid.dev/install.sh | bash"
+  const target = platform === "macos" ? "darwin" : "linux"
 
   return (
     <section className="flex flex-col gap-5">
@@ -56,37 +55,33 @@ export function SetupPage() {
 
             <div className="flex flex-col gap-2">
               <h3 className="font-medium">1. Install Device MCP</h3>
-              {installersPublished ? (
-                <>
-                  <p className="text-muted-foreground">Run in {terminal}.</p>
-                  <CopyableValue
-                    value={installCommand}
-                    label="install command"
-                  />
-                  <details>
-                    <summary className="text-link w-fit cursor-pointer">
-                      Install help
-                    </summary>
-                    <p className="pt-2 text-muted-foreground">
-                      {platform === "windows"
-                        ? "Supports Windows x64."
-                        : "Supports x64 and ARM64."}{" "}
-                      If the command isn’t found after installing, reopen{" "}
-                      {terminal} or use the executable path from the installer.
-                    </p>
-                  </details>
-                </>
+              <p className="text-muted-foreground">Run in {terminal}.</p>
+              <CopyableValue value={installCommand} label="install command" />
+              {platform === "windows" ? (
+                <a
+                  href={`${installerBase}/device-mcp-windows-x64.exe`}
+                  className="text-link w-fit"
+                >
+                  Or download and open the Windows x64 app
+                </a>
               ) : (
-                <p className="text-muted-foreground">
-                  <a
-                    className="text-link"
-                    href="https://github.com/Jounaidayoub/device-mcp/blob/main/docs/installation.md#source-cli"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Build from source on GitHub
-                  </a>{" "}
-                  with Git, Node.js 26 and pnpm 12.18.0.
+                <p className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
+                  Or download the binary:
+                  {["x64", "arm64"].map((arch) => (
+                    <a
+                      key={arch}
+                      className="text-link"
+                      href={`${installerBase}/device-mcp-${target}-${arch}.tar.gz`}
+                    >
+                      {arch === "arm64"
+                        ? platform === "macos"
+                          ? "Apple Silicon"
+                          : "ARM64"
+                        : platform === "macos"
+                          ? "Intel"
+                          : "x64"}
+                    </a>
+                  ))}
                 </p>
               )}
             </div>
@@ -96,15 +91,12 @@ export function SetupPage() {
             <div className="flex flex-col items-start gap-2">
               <h3 className="font-medium">2. Pair the device</h3>
               <p className="text-muted-foreground">
-                Run in {terminal}
-                {!installersPublished && " from the repository folder"}, then
-                open the link it prints.
+                {platform === "windows"
+                  ? "If the app hasn’t opened a link, run in a new PowerShell window."
+                  : "Run in your terminal, then open the link it prints."}
               </p>
               <div className="w-full">
-                <GatewayValue
-                  platform={platform}
-                  source={!installersPublished}
-                />
+                <GatewayValue platform={platform} />
               </div>
               <Link
                 to="/device"

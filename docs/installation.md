@@ -4,7 +4,23 @@
 
 The installers run as your current user and don't need administrator access, Node.js, or a GitHub token. They support Linux x64 and arm64, Windows x64, and macOS x64 and arm64 on a best-effort basis.
 
-There are no published releases yet. The planned download paths are `https://github.com/Jounaidayoub/device-mcp/releases/latest/download/install.sh` and `https://github.com/Jounaidayoub/device-mcp/releases/latest/download/install.ps1`. Until release files are publicly available, use files from your team or a local release build.
+Linux and macOS:
+
+```sh
+curl -fsSL https://devicemcp.jounaid.dev/install.sh | bash
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://devicemcp.jounaid.dev/install.ps1 | iex
+```
+
+Open a new terminal and run `device-mcp connect`. You can also [download the Windows executable](https://github.com/Jounaidayoub/device-mcp/releases/latest/download/device-mcp-windows-x64.exe) and double-click it to start setup.
+
+### Manual downloads
+
+[Latest release and checksums](https://github.com/Jounaidayoub/device-mcp/releases/latest)
 
 From a checkout, put `SHA256SUMS.txt` and the matching asset from the **same build** in `release-files`. The installer verifies the asset's SHA-256 checksum before opening it and checks the executable's version before installing it.
 

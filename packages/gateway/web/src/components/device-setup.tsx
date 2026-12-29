@@ -88,13 +88,7 @@ export function CopyableValue({
   )
 }
 
-export function GatewayValue({
-  platform,
-  source = false,
-}: {
-  platform?: SetupPlatform
-  source?: boolean
-}) {
+export function GatewayValue({ platform }: { platform?: SetupPlatform }) {
   const metadata = useQuery(resourceQuery)
   const label = platform ? "command" : "MCP address"
 
@@ -125,10 +119,9 @@ export function GatewayValue({
     platform === "windows"
       ? gateway.replaceAll("'", "''")
       : gateway.replaceAll("'", "'\"'\"'")
-  const cli = source ? "node packages/cli/dist/index.js" : "device-mcp"
   return (
     <CopyableValue
-      value={`${cli} connect --gateway-url '${quotedGateway}'`}
+      value={`device-mcp connect --gateway-url '${quotedGateway}'`}
       label={label}
     />
   )

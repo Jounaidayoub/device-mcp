@@ -4,23 +4,31 @@ Device MCP lets an AI app use tools on a computer you connect. It can read and e
 
 ## Get started
 
-Open [Add a device](https://devicemcp.jounaid.dev/dashboard?view=setup) for your pairing command. Until the first [release](https://github.com/Jounaidayoub/device-mcp/releases), build the CLI from source.
+Open [Add a device](https://devicemcp.jounaid.dev/dashboard?view=setup) for guided setup, or [download a binary](https://github.com/Jounaidayoub/device-mcp/releases/latest).
 
 Only authorize AI apps you trust. Once authorized, an app can use the connected device's shell, files, and configured MCP tools with the permissions of the OS user running Device MCP. There is no per-tool approval prompt.
 
 ### 1. Connect your computer
 
-On the computer where you want tools to run, install Git, Node.js 26 and pnpm 12.18.0, then run:
+**Linux or macOS**
 
 ```sh
-git clone https://github.com/Jounaidayoub/device-mcp.git
-cd device-mcp
-pnpm install --frozen-lockfile
-pnpm --filter "@device-mcp/cli..." build
-node packages/cli/dist/index.js connect --gateway-url https://devicemcp.jounaid.dev --name "my-computer"
+curl -fsSL https://devicemcp.jounaid.dev/install.sh | bash
 ```
 
-Open the verification link printed in the terminal and sign in. Check that the browser shows the same code as your terminal, select **Pair device**, then return to the terminal to finish. Check that the computer is online in your gateway's **Devices** view or with `node packages/cli/dist/index.js status`.
+**Windows** — [download and open the executable](https://github.com/Jounaidayoub/device-mcp/releases/latest/download/device-mcp-windows-x64.exe) or run in PowerShell:
+
+```powershell
+irm https://devicemcp.jounaid.dev/install.ps1 | iex
+```
+
+After installing with a script, open a new terminal and run:
+
+```sh
+device-mcp connect
+```
+
+Sign in and approve the matching code. Check that your computer is online in **Devices** or run `device-mcp status`.
 
 See [Installation](docs/installation.md) for platform requirements, binary builds, and commands for starting, stopping, or disconnecting a device.
 
@@ -34,7 +42,7 @@ See [Connect an app](docs/clients/README.md) for app-specific instructions.
 
 Ask your app:
 
-> Use Device MCP to list my connected computers and tell me whether `my-computer` is online.
+> Use Device MCP to list my connected computers and tell me which ones are online.
 
 To check that tools run on the computer itself, save a small text file with harmless content on that computer. Ask the app to read it by its full path and report what it says.
 
