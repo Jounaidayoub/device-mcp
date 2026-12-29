@@ -9,21 +9,34 @@ on:
       tag:
         description: Release tag (for example v0.1.0)
         required: true
+  pull_request:
+    paths:
+      - "packages/**"
+      - "scripts/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.json"
+      - "tsconfig.base.json"
+      - ".github/workflows/release.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  package:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      tag: ${{ steps.release-tag.outputs.tag }}
     steps:
       - name: Resolve release tag
         id: release-tag
+        if: github.event_name != 'pull_request'
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
@@ -41,12 +54,15 @@ jobs:
           printf 'tag=%s\nref=refs/tags/%s\n' "$tag" "$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.release-tag.outputs.ref }}
+          ref: ${{ steps.release-tag.outputs.ref || github.sha }}
+          persist-credentials: false
       - name: Verify release tag
+        if: github.event_name != 'pull_request'
         env:
           RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
         run: git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null
       - name: Validate release tag
+        if: github.event_name != 'pull_request'
         env:
           RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
         run: |
@@ -76,41 +92,186 @@ jobs:
       - run: pnpm check:tests
       - run: pnpm test
       - name: Package binaries
-        run: bash scripts/build-binary.sh --release release
-      - name: Checksum archives
+        shell: bash
         run: |
           set -euo pipefail
-          cd release
-          sha256sum device-mcp-linux-x64.tar.gz device-mcp-linux-arm64.tar.gz device-mcp-darwin-x64.tar.gz device-mcp-darwin-arm64.tar.gz device-mcp-windows-x64.zip > SHA256SUMS.txt
+          bash scripts/build-binary.sh --release artifact/release
+          version="$(node -p 'JSON.parse(require("node:fs").readFileSync("packages/cli/package.json", "utf8")).version')"
+          printf '%s\n' "$version" > artifact/expected-version.txt
+          for installer in install.sh install.ps1; do
+            if [[ -f "scripts/$installer" ]]; then
+              cp "scripts/$installer" "artifact/release/$installer"
+            fi
+          done
+          if [[ "$GITHUB_EVENT_NAME" != "pull_request" ]]; then
+            test -f artifact/release/install.sh
+            test -f artifact/release/install.ps1
+          fi
+          cd artifact/release
+          for archive in \
+            device-mcp-linux-x64.tar.gz \
+            device-mcp-linux-arm64.tar.gz \
+            device-mcp-darwin-x64.tar.gz \
+            device-mcp-darwin-arm64.tar.gz; do
+            test "$(tar -tzf "$archive")" = device-mcp
+          done
+          test "$(unzip -Z1 device-mcp-windows-x64.zip)" = device-mcp.exe
+          unzip -p device-mcp-windows-x64.zip device-mcp.exe | cmp -s - device-mcp-windows-x64.exe
+          files=(
+            device-mcp-linux-x64.tar.gz
+            device-mcp-linux-arm64.tar.gz
+            device-mcp-darwin-x64.tar.gz
+            device-mcp-darwin-arm64.tar.gz
+            device-mcp-windows-x64.zip
+            device-mcp-windows-x64.exe
+          )
+          if [[ -f install.sh ]]; then
+            files+=(install.sh)
+          fi
+          if [[ -f install.ps1 ]]; then
+            files+=(install.ps1)
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
-      - name: Verify packaged CLI
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: artifact/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  verify-linux:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: bundle
+      - name: Smoke test packaged Linux executable
+        shell: bash
         run: |
           set -euo pipefail
           smoke_dir="$(mktemp -d)"
           mkdir -p "$smoke_dir/app" "$smoke_dir/cwd"
-          tar -C "$smoke_dir/app" -xzf release/device-mcp-linux-x64.tar.gz
-          test -f "$smoke_dir/app/photon_rs_bg.wasm"
+          tar -C "$smoke_dir/app" -xzf "$PWD/bundle/release/device-mcp-linux-x64.tar.gz"
+          test "$(find "$smoke_dir/app" -type f | wc -l)" -eq 1
+          cli="$smoke_dir/app/device-mcp"
           export DEVICE_MCP_CONFIG_DIR="$smoke_dir/config"
           export DEVICE_MCP_RUNTIME_DIR="$smoke_dir/runtime"
           export GATEWAY_URL=http://localhost:9
-          cli="$smoke_dir/app/device-mcp"
           trap '"$cli" stop >/dev/null 2>&1 || true; rm -rf "$smoke_dir"' EXIT
-          expected_version="$(node -p 'JSON.parse(require("node:fs").readFileSync("packages/cli/package.json", "utf8")).version')"
+          expected_version="$(tr -d '\r\n' < "$PWD/bundle/expected-version.txt")"
           cd "$smoke_dir/cwd"
           actual_version="$("$cli" --version)"
           test "$actual_version" = "$expected_version"
+          status_args=(status)
+          if "$cli" status --help 2>&1 | grep -q -- '--json'; then
+            status_args=(status --json)
+          fi
           "$cli" start
-          "$cli" status | jq -e '.running and (.connected | not) and (.registered | not)'
+          "$cli" "${status_args[@]}" | jq -e '.running and (.connected | not) and (.registered | not)'
           "$cli" restart
+          "$cli" "${status_args[@]}" | jq -e '.running and (.connected | not) and (.registered | not)'
           "$cli" stop
-          "$cli" status | jq -e '.running | not'
+          "$cli" "${status_args[@]}" | jq -e '.running | not'
+
+  verify-windows:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: bundle
+      - name: Smoke test packaged Windows executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundle = Join-Path $env:GITHUB_WORKSPACE "bundle"
+          $release = Join-Path $bundle "release"
+          $smoke = Join-Path $env:RUNNER_TEMP ("device-mcp-smoke-" + [Guid]::NewGuid().ToString("N"))
+          $app = Join-Path $smoke "app"
+          $cwd = Join-Path $smoke "cwd"
+          $config = Join-Path $smoke "config"
+          $runtime = Join-Path $smoke "runtime"
+          New-Item -ItemType Directory -Path $app, $cwd, $config, $runtime -Force | Out-Null
+          $cli = Join-Path $app "device-mcp-windows-x64.exe"
+          Copy-Item -LiteralPath (Join-Path $release "device-mcp-windows-x64.exe") -Destination $cli
+          $env:DEVICE_MCP_CONFIG_DIR = $config
+          $env:DEVICE_MCP_RUNTIME_DIR = $runtime
+          $env:GATEWAY_URL = "http://localhost:9"
+          Push-Location $cwd
+          try {
+            $expected = (Get-Content -LiteralPath (Join-Path $bundle "expected-version.txt") -Raw).Trim()
+            $actual = (& $cli --version | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "packaged version mismatch: $actual" }
+            $help = (& $cli status --help 2>&1 | Out-String)
+            $statusArgs = @("status")
+            if ($help -match '--json') { $statusArgs = @("status", "--json") }
+            & $cli start
+            if ($LASTEXITCODE -ne 0) { throw "start failed" }
+            $status = (& $cli @statusArgs | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "status failed" }
+            $parsed = $status | ConvertFrom-Json
+            if (-not $parsed.running -or $parsed.connected -or $parsed.registered) { throw "unexpected running status" }
+            & $cli restart
+            if ($LASTEXITCODE -ne 0) { throw "restart failed" }
+            & $cli stop
+            if ($LASTEXITCODE -ne 0) { throw "stop failed" }
+            $status = (& $cli @statusArgs | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "status after stop failed" }
+            if (($status | ConvertFrom-Json).running) { throw "daemon still running" }
+          } finally {
+            & $cli stop *> $null
+            Pop-Location
+            Remove-Item -LiteralPath $smoke -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: [package, verify-linux, verify-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: bundle
+      - name: Verify release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          release="$PWD/bundle/release"
+          for file in \
+            device-mcp-linux-x64.tar.gz \
+            device-mcp-linux-arm64.tar.gz \
+            device-mcp-darwin-x64.tar.gz \
+            device-mcp-darwin-arm64.tar.gz \
+            device-mcp-windows-x64.zip \
+            device-mcp-windows-x64.exe \
+            install.sh \
+            install.ps1 \
+            SHA256SUMS.txt; do
+            test -f "$release/$file"
+          done
+          test "$(find "$release" -maxdepth 1 -type f | wc -l)" -eq 9
+          test "$(wc -l < "$release/SHA256SUMS.txt")" -eq 8
+          (cd "$release" && sha256sum -c SHA256SUMS.txt)
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.package.outputs.tag }}
         run: |
+          set -euo pipefail
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" release/* --clobber
+            gh release upload "$RELEASE_TAG" bundle/release/* --clobber
           else
-            gh release create "$RELEASE_TAG" release/* --title "$RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" bundle/release/* --verify-tag --title "$RELEASE_TAG" --generate-notes
           fi
