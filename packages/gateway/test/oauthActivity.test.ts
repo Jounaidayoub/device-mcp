@@ -129,7 +129,7 @@ it("records OAuth authorization lifecycle without exposing credentials in owner 
   expect(removeConsent.ok).toBe(true);
 
   await expect.poll(async () => {
-    const response = await SELF.fetch(`${base}/activity`, { headers });
+    const response = await SELF.fetch(`${base}/api/activity`, { headers });
     expect(response.status).toBe(200);
     const { events } = z.object({
       events: z.array(z.looseObject({ type: z.string(), oauthAppId: z.string().optional() })),
