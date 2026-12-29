@@ -232,20 +232,6 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
       <PageHeader
         title="Activity"
         art="activity"
-        meta={
-          <span
-            className={
-              enabled ? "text-sm text-success" : "text-sm text-muted-foreground"
-            }
-            aria-live="polite"
-          >
-            {enabled === null
-              ? loading
-                ? "Checking recording…"
-                : "Recording status unavailable"
-              : `Recording ${enabled ? "on" : "off"}`}
-          </span>
-        }
         description="Code Mode runs with nested tool spans, plus device and account events."
         actions={
           <RefreshButton
