@@ -11,7 +11,7 @@ import {
 } from "@device-mcp/host";
 
 export const defaultGatewayUrl =
-  "https://device-mcp-gateway.jounaidayoub1.workers.dev";
+  "https://devicemcp.jounaid.dev";
 
 export const DEFAULT_PING_INTERVAL_MS = 30_000;
 export const DEFAULT_PONG_TIMEOUT_MS = 10_000;

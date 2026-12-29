@@ -109,7 +109,7 @@ function resolveGatewayUrl(target: z.infer<typeof targetSchema>, explicitUrl?: s
       "Gateway URL must use HTTP or HTTPS without credentials, a query, or a fragment",
     ).replace(/\/+$/, "");
   }
-  if (target === "prod") return "https://device-mcp-gateway.jounaidayoub1.workers.dev";
+  if (target === "prod") return "https://devicemcp.jounaid.dev";
   return "http://localhost:8787";
 }
 

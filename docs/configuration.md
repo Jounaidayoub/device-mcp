@@ -1,5 +1,7 @@
 # Configuration
 
+The hosted gateway uses `https://devicemcp.jounaid.dev`. Its custom domain is attached directly to the Cloudflare Worker. Keep production routes out of the shared Wrangler config so local development and tests retain their own host and port. Leave `PUBLIC_GATEWAY_URL` unset on the hosted Worker so existing `workers.dev` clients and new clients each receive OAuth metadata for their own origin.
+
 Status: current implementation.
 
 ## Precedence and validation
@@ -43,7 +45,7 @@ Read by `device-mcp run` from `packages/cli/src/config.ts`.
 
 | Variable | Default | Unit / format | Behavior and constraints |
 | --- | --- | --- | --- |
-| `GATEWAY_URL` | `https://device-mcp-gateway.jounaidayoub1.workers.dev` | URL | Gateway base URL. Precedence is `--gateway-url` flag, then `GATEWAY_URL`, then the default. Values are trimmed and trailing slashes stripped; blank or whitespace-only values are ignored. |
+| `GATEWAY_URL` | `https://devicemcp.jounaid.dev` | URL | Gateway base URL. Precedence is `--gateway-url`, `GATEWAY_URL`, the saved gateway, then the default. Values are trimmed and trailing slashes stripped; blank or whitespace-only values are ignored. |
 | `DEVICE_MCP_MAX_INLINE_OUTPUT_BYTES` | `65536` | bytes | Positive integer passed to `createDeviceHost` as `maxInlineOutputBytes`. Larger text output is truncated to a preview and spilled. |
 | `DEVICE_MCP_SPILL_DIR` | `<os tmpdir>/device-mcp-output` | path | Optional directory for full spilled output; blank or whitespace-only values are ignored. Must be a non-empty path when set. |
 | `DEVICE_MCP_CWD` | Process cwd | path | Working directory for Pi tools; trimmed, with blank or whitespace-only values falling back to the process cwd. |

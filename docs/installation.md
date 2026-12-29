@@ -58,17 +58,19 @@ Use the same install location and configuration environment you used to install 
 
 ## Source CLI
 
-Requires Node.js 26 and pnpm 12.18.0 (`packageManager` in `package.json`). For a local gateway, see [Self-hosting](self-hosting.md) first; local examples below assume it is already running.
+Install Git, Node.js 26 and pnpm 12.18.0. Choose a folder you can keep in place for startup at login.
 
 Before connecting a device, note that no per-tool permissions or approval hooks exist. A connected MCP client can run the device's shell and file tools and configured local MCP tools as the OS user running the daemon.
 
 ```sh
+git clone https://github.com/Jounaidayoub/device-mcp.git
+cd device-mcp
 pnpm install --frozen-lockfile
-pnpm build
+pnpm --filter "@device-mcp/cli..." build
 node packages/cli/dist/index.js --version
 ```
 
-`--version` prints the version from `packages/cli/package.json`. `DEVICE_MCP_CONFIG_DIR` overrides the location of `credential.json` and `mcp.json`.
+Return to **Add a device** in your gateway and run the pairing command in the same terminal. `DEVICE_MCP_CONFIG_DIR` overrides the location of `credential.json` and `mcp.json`.
 
 To test against a local gateway, use a temporary runtime directory alongside isolated configuration:
 
@@ -107,7 +109,7 @@ sha256sum device-mcp-*.tar.gz device-mcp-*.zip > SHA256SUMS.txt
 
 Use `shasum -a 256` in place of `sha256sum` on macOS. If you unpack a build with `photon_rs_bg.wasm` manually, keep it beside the executable.
 
-A release tag must be `v` plus the exact version printed by `--version` (`packages/cli/package.json`). There is no current npm package and no current public release assets; the repository is private.
+A release tag must be `v` plus the exact version printed by `--version` (`packages/cli/package.json`). There is no current npm package.
 
 ## MCP client
 

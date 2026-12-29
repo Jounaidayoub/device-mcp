@@ -78,8 +78,15 @@ export function SetupPage() {
                 </>
               ) : (
                 <p className="text-muted-foreground">
-                  Public installers aren’t available yet. Already installed? Go
-                  to step 2.
+                  <a
+                    className="text-link"
+                    href="https://github.com/Jounaidayoub/device-mcp/blob/main/docs/installation.md#source-cli"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Build from source on GitHub
+                  </a>{" "}
+                  with Git, Node.js 26 and pnpm 12.18.0.
                 </p>
               )}
             </div>
@@ -89,10 +96,15 @@ export function SetupPage() {
             <div className="flex flex-col items-start gap-2">
               <h3 className="font-medium">2. Pair the device</h3>
               <p className="text-muted-foreground">
-                Run in {terminal}, then open the link it prints.
+                Run in {terminal}
+                {!installersPublished && " from the repository folder"}, then
+                open the link it prints.
               </p>
               <div className="w-full">
-                <GatewayValue platform={platform} />
+                <GatewayValue
+                  platform={platform}
+                  source={!installersPublished}
+                />
               </div>
               <Link
                 to="/device"
