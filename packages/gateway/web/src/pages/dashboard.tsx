@@ -259,11 +259,10 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                       {device.name}
                     </span>
                     <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                      {device.online ? (
-                        <DeviceConnectionStatus online size="sm" />
-                      ) : (
-                        <span className="sr-only">Offline</span>
-                      )}
+                      <DeviceConnectionStatus
+                        online={device.online}
+                        size="sm"
+                      />
                       <span className="wrap-anywhere">
                         {devicePlatformLabel(device.platform)}
                       </span>

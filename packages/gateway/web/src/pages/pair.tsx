@@ -211,6 +211,7 @@ function PairForm({ initialCode }: { initialCode: string }) {
   const [error, setError] = useState("")
   const [paired, setPaired] = useState(false)
   const disabled = !ownerId || pending !== null
+  const codeInvalid = Boolean(error && ownerId && !verified)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -308,7 +309,7 @@ function PairForm({ initialCode }: { initialCode: string }) {
         )}
         <Field
           data-disabled={disabled || undefined}
-          data-invalid={Boolean(error && ownerId && !verified) || undefined}
+          data-invalid={codeInvalid || undefined}
         >
           <FieldLabel htmlFor={codeId}>Code from your terminal</FieldLabel>
           <Input
@@ -320,7 +321,8 @@ function PairForm({ initialCode }: { initialCode: string }) {
             required
             value={code}
             disabled={disabled}
-            aria-invalid={Boolean(error && ownerId && !verified) || undefined}
+            aria-invalid={codeInvalid || undefined}
+            aria-describedby={codeInvalid ? `${codeId}-error` : undefined}
             onChange={(event) => {
               setCode(event.target.value)
               setVerified(null)
@@ -337,7 +339,7 @@ function PairForm({ initialCode }: { initialCode: string }) {
         )}
         {error && (
           <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription id={`${codeId}-error`}>{error}</AlertDescription>
           </Alert>
         )}
         <Field>
