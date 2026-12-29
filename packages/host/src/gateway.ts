@@ -38,7 +38,7 @@ function toDeviceWsUrl(gatewayUrl: string): string {
   const url = new URL(gatewayUrl.replace(/\/+$/, ""));
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const basePath = url.pathname.replace(/\/+$/, "");
-  url.pathname = `${basePath}/device/ws`;
+  url.pathname = `${basePath}/api/device/ws`;
   return url.toString();
 }
 

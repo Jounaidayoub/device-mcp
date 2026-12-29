@@ -202,7 +202,7 @@ async function listDevices(
 ): Promise<Array<{ id: string; name?: string; online: boolean }>> {
   const listed = await requestJson(
     baseUrl,
-    "/devices",
+    "/api/devices",
     { method: "GET", headers: { Authorization: `Bearer ${owner.token}` } },
     owner.cookieHeader,
   );
@@ -776,7 +776,7 @@ describe("CLI lifecycle with a local Worker", () => {
       while (Date.now() < deadline) {
         const history = await requestJson(
           baseUrl,
-          "/activity",
+          "/api/activity",
           { method: "GET", headers: { Authorization: `Bearer ${owner.token}` } },
           owner.cookieHeader,
         );
@@ -935,7 +935,7 @@ describe("CLI lifecycle with a local Worker", () => {
       assert.equal(stopped.status, 0, stopped.output);
       const revoked = await requestJson(
         baseUrl,
-        `/devices/${connected.deviceId}`,
+        `/api/devices/${connected.deviceId}`,
         { method: "DELETE", headers: { Authorization: `Bearer ${owner.token}` } },
         owner.cookieHeader,
       );
@@ -992,7 +992,7 @@ describe("CLI lifecycle with a local Worker", () => {
       const owner = await createSession(baseUrl);
       const registered = await requestJson(
         baseUrl,
-        "/devices/register",
+        "/api/devices/register",
         {
           method: "POST",
           headers: { Authorization: `Bearer ${owner.token}` },

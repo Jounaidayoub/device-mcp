@@ -24,9 +24,6 @@ app.get("/health", (c) => c.json({ ok: true }));
 
 app.route("/api", deviceRoutes);
 app.route("/api", activityRoutes);
-// Temporary root aliases for existing CLI daemons and older tabs.
-app.route("/", deviceRoutes);
-app.route("/", activityRoutes);
 app.route("/", webUi);
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => {
@@ -62,7 +59,7 @@ app.on(
   },
 );
 
-app.post("/devices/register", async (c) => {
+app.post("/api/devices/register", async (c) => {
   const auth = createAuth(c.env, new URL(c.req.url).origin);
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!session) return c.json({ error: "unauthorized" }, 401);
@@ -80,7 +77,7 @@ app.post("/devices/register", async (c) => {
   return c.json(device, 201);
 });
 
-app.get("/device/ws", async (c) => {
+app.get("/api/device/ws", async (c) => {
   if (c.req.header("Upgrade") !== "websocket") {
     return c.json({ error: "expected websocket" }, 400);
   }

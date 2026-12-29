@@ -28,11 +28,7 @@
     "run_worker_first": [
       "/",
       "/api/*",
-      "/devices",
-      "/devices/*",
-      "/activity",
       "/device",
-      "/device/*",
       "/mcp",
       "/.well-known/*",
       "/health",

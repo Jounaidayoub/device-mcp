@@ -54,7 +54,7 @@ describe("device registration and lookup", () => {
   it("rejects malformed registration bodies without creating a device", async () => {
     const user = await createUser("invalid-register");
     for (const body of ["not-json", JSON.stringify(null), JSON.stringify({ name: 1, platform: "linux" })]) {
-      const response = await SELF.fetch(`${BASE}/devices/register`, {
+      const response = await SELF.fetch(`${BASE}/api/devices/register`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${user.sessionToken}`,
@@ -83,7 +83,7 @@ describe("revocation", () => {
   it("owner revoke soft-deletes the row", async () => {
     const user = await createUser("owner-revoke");
     const device = await registerDevice(user.sessionToken);
-    const response = await SELF.fetch(`${BASE}/devices/${device.id}`, {
+    const response = await SELF.fetch(`${BASE}/api/devices/${device.id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${user.sessionToken}` },
     });
@@ -96,7 +96,7 @@ describe("revocation", () => {
   it("self revoke soft-deletes the row", async () => {
     const user = await createUser("self-revoke");
     const device = await registerDevice(user.sessionToken);
-    const response = await SELF.fetch(`${BASE}/device/self`, {
+    const response = await SELF.fetch(`${BASE}/api/device/self`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${device.token}` },
     });
@@ -109,7 +109,7 @@ describe("revocation", () => {
   it("revoked token gets 401 on the device channel", async () => {
     const user = await createUser("revoked-401");
     const device = await registerDevice(user.sessionToken);
-    await SELF.fetch(`${BASE}/devices/${device.id}`, {
+    await SELF.fetch(`${BASE}/api/devices/${device.id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${user.sessionToken}` },
     });
@@ -121,7 +121,7 @@ describe("revocation", () => {
     const user = await createUser("list-active");
     const first = await registerDevice(user.sessionToken, "first");
     const second = await registerDevice(user.sessionToken, "second");
-    await SELF.fetch(`${BASE}/devices/${first.id}`, {
+    await SELF.fetch(`${BASE}/api/devices/${first.id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${user.sessionToken}` },
     });
@@ -138,7 +138,7 @@ describe("revocation", () => {
     const owner = await createUser("owner");
     const other = await createUser("other");
     const device = await registerDevice(owner.sessionToken);
-    const response = await SELF.fetch(`${BASE}/devices/${device.id}`, {
+    const response = await SELF.fetch(`${BASE}/api/devices/${device.id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${other.sessionToken}` },
     });
@@ -398,7 +398,7 @@ describe("device channel", () => {
         );
     });
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const response = await SELF.fetch(`${BASE}/devices/${device.id}`, {
+    const response = await SELF.fetch(`${BASE}/api/devices/${device.id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${user.sessionToken}` },
     });
@@ -462,7 +462,7 @@ describe("device channel", () => {
     const device = await registerDevice(user.sessionToken);
     const stub = env.DEVICE_CHANNEL.getByName(device.id);
     const response = await stub.fetch(
-      new Request(`${BASE}/device/ws`, {
+      new Request(`${BASE}/api/device/ws`, {
         headers: { Upgrade: "websocket" },
       }),
     );
