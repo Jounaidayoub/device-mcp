@@ -208,7 +208,12 @@ async function connectCommand(args: string[]): Promise<void> {
         console.log("Device MCP will start at login. To turn that off, run: device-mcp autostart disable");
       }
     } catch (error) {
-      console.error(`Could not set up login startup: ${sanitizeErrorMessage(error)}. To retry, run: device-mcp autostart enable`);
+      const detail = sanitizeErrorMessage(error);
+      if (process.platform === "linux" && /systemctl|user bus|D-Bus|ENOENT/i.test(detail)) {
+        console.error(`Could not set up login startup because this Linux session has no working systemd user service manager. The connection is still active. Start it manually after login with: device-mcp start`);
+      } else {
+        console.error(`Could not set up login startup: ${detail}. To retry, run: device-mcp autostart enable`);
+      }
     }
   }
 }

@@ -54,8 +54,12 @@ export function SetupPage() {
             <PlatformPicker platform={platform} onChange={setPlatform} />
 
             <div className="flex flex-col gap-2">
-              <h3 className="font-medium">1. Install Device MCP</h3>
-              <p className="text-muted-foreground">Run in {terminal}.</p>
+              <h3 className="font-medium">Install and connect</h3>
+              <p className="text-muted-foreground">
+                Run in {terminal}. On a fresh interactive install, choose
+                whether to connect now; the installer opens the browser
+                authorization flow for you.
+              </p>
               <CopyableValue value={installCommand} label="install command" />
               {platform === "windows" ? (
                 <a
@@ -89,15 +93,13 @@ export function SetupPage() {
             <Separator />
 
             <div className="flex flex-col items-start gap-2">
-              <h3 className="font-medium">2. Pair the device</h3>
+              <h3 className="font-medium">Approve the connection</h3>
               <p className="text-muted-foreground">
-                {platform === "windows"
-                  ? "If the app hasn’t opened a link, run in a new PowerShell window."
-                  : "Run in your terminal, then open the link it prints."}
+                Open the link printed in the terminal and approve the matching
+                code. Declining the installer prompt leaves Device MCP
+                installed; you can connect later with{" "}
+                <code>device-mcp connect</code>.
               </p>
-              <div className="w-full">
-                <GatewayValue platform={platform} />
-              </div>
               <Link
                 to="/device"
                 className={buttonVariants({ className: "mt-1" })}

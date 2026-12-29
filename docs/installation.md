@@ -16,7 +16,7 @@ Windows PowerShell:
 irm https://devicemcp.jounaid.dev/install.ps1 | iex
 ```
 
-Open a new terminal and run `device-mcp connect`. You can also [download the Windows executable](https://github.com/Jounaidayoub/device-mcp/releases/latest/download/device-mcp-windows-x64.exe) and double-click it to start setup.
+On a fresh interactive install, the installer asks whether to connect now. If you accept, follow the browser link and approve the matching code. Declining leaves the app installed; connect later with `device-mcp connect`. CI and non-interactive installs never prompt. You can also [download the Windows executable](https://github.com/Jounaidayoub/device-mcp/releases/latest/download/device-mcp-windows-x64.exe) and double-click it to start setup.
 
 ### Manual downloads
 
@@ -38,7 +38,7 @@ Linux and macOS:
 bash scripts/install.sh --archive-dir ./release-files
 ```
 
-The executable is installed in `~/.local/share/device-mcp/app` (or under `$XDG_DATA_HOME/device-mcp/app` if set). The installer links it as `~/.local/bin/device-mcp`. If your shell doesn't include `~/.local/bin` on `PATH`, the installer prints a command using the full path. Use `--no-path` to skip the link. Linux needs `curl` for downloads and `sha256sum` or `shasum` to verify assets.
+The executable is installed in `~/.local/share/device-mcp/app` (or under `$XDG_DATA_HOME/device-mcp/app` if set). The installer links it as `~/.local/bin/device-mcp` and adds that directory once to the Bash, Zsh, or Fish startup file selected by `$SHELL`, when interactive. It never edits the parent shell's environment; open a new shell or use the exact command it prints for the current shell. Use `--no-modify-path` to skip startup-file changes or `--no-path` to skip the link too. `--non-interactive` suppresses the connect prompt, and `--no-autostart` connects without enabling login startup. Downloads need `curl` or `wget`; verification needs `sha256sum` or `shasum`. Connecting on Linux also needs util-linux `flock` (Ubuntu: `sudo apt install util-linux`).
 
 Windows PowerShell:
 
@@ -46,21 +46,21 @@ Windows PowerShell:
 .\scripts\install.ps1 -ArchiveDir .\release-files
 ```
 
-The executable is installed in `%LOCALAPPDATA%\Programs\device-mcp`, which the installer adds to your user `PATH`. Open a new terminal to use `device-mcp`. `-InstallDir` overrides the location; `-NoPath` skips the `PATH` change. If you have used `.\scripts\install-windows.ps1` before, it still accepts the same options.
+The executable is installed in `%LOCALAPPDATA%\Programs\device-mcp`, which the installer adds to your user `PATH`. The current PowerShell session is updated too; other open terminals need to be reopened. `-InstallDir` overrides the location; `-NoPath` skips the path change, and `-NoModifyPath` leaves PATH alone while retaining the installation. `-NonInteractive` suppresses the connection prompt and `-NoAutostart` opts out during a connection. For options with a downloaded script, invoke the script block, for example `& ([scriptblock]::Create((irm https://devicemcp.jounaid.dev/install.ps1))) -NonInteractive`. If you have used `.\scripts\install-windows.ps1` before, it still accepts the same options.
 
 The installers also accept an archive containing just the executable. For a local install, you can supply a listed standalone executable instead of its matching archive. If an archive contains a WASM sidecar, the installer keeps it alongside the executable.
 
 ### Connect your device
 
-After a fresh install, run `device-mcp connect` from the directory you want device tools to use. Follow the browser verification instructions in the terminal. In builds that support `connect --no-autostart`, the first browser-approved connection tries to enable login startup unless you've already made a choice. Run `device-mcp connect --no-autostart` to opt out during setup, or `device-mcp autostart disable` to turn off existing login startup. The Windows installer also supports `-Autostart` and `-NoAutostart`.
+The installer invokes `device-mcp connect` by absolute path from the directory where you ran the installer. Follow the browser verification instructions in the terminal. The first browser-approved connection tries to enable login startup unless you've already made a choice. Run `device-mcp connect --no-autostart` to opt out during setup, or `device-mcp autostart disable` to turn off existing login startup. On Linux without a working systemd user bus, the connection stays active and the CLI prints manual startup guidance.
 
 Only connect devices to MCP clients you trust. A connected client can run shell and file tools and configured local MCP tools as the OS user running the daemon.
 
 ### Update, roll back, or uninstall
 
-Run the installer again to update at the same location. To roll back, supply the older release files and pin the version with `--version vX.Y.Z` on Linux/macOS or `-Version vX.Y.Z` on Windows. These flags also select the release tag when installing from public release assets. Stop any legacy foreground `device-mcp run` before updating.
+Run the installer again to update at the same location. Updates never prompt to reconnect, keep saved configuration and credentials, preserve login-startup intent, and resume a daemon that was running before the update. To roll back, supply the older release files and pin the version with `--version vX.Y.Z` on Linux/macOS or `-Version vX.Y.Z` on Windows. These flags also select the release tag when installing from public release assets. Stop any legacy foreground `device-mcp run` before updating.
 
-An update keeps saved configuration, device credentials, connection intent, and login startup at the existing path. If the daemon was running, the installer stops it and prints `device-mcp start` to run from your usual working directory. `start` respects a previous `disconnect`.
+An update keeps saved configuration, device credentials, connection intent, and login startup at the existing path. If the daemon was running, the installer safely restarts it from the directory where you invoked the update. A previously stopped or disconnected daemon stays stopped or disconnected.
 
 ```sh
 bash scripts/install.sh --uninstall
