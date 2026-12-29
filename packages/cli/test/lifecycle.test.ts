@@ -490,7 +490,7 @@ function command(state: TestState, ...args: string[]): string {
 }
 
 function readStatus(state: TestState): DaemonStatus {
-  return JSON.parse(command(state, "status")) as DaemonStatus;
+  return JSON.parse(command(state, "status", "--json")) as DaemonStatus;
 }
 
 async function waitForStatus(
@@ -525,6 +525,26 @@ it("prints the CLI package version without starting a host", () => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), manifest.version);
+});
+
+it("keeps redirected status identical to explicit JSON without starting the daemon", async () => {
+  const state = createState();
+  try {
+    const explicit = command(state, "status", "--json");
+    assert.equal(command(state, "status"), explicit);
+    assert.deepEqual(JSON.parse(explicit), {
+      running: false,
+      registered: false,
+      connected: false,
+      deviceId: null,
+      gatewayUrl: null,
+      name: null,
+    });
+    assert.equal(fs.existsSync(socketPathFor(state)), false);
+  } finally {
+    fs.rmSync(state.runtimeDir, { recursive: true, force: true });
+    fs.rmSync(state.configDir, { recursive: true, force: true });
+  }
 });
 
 describe("CLI lifecycle with a local Worker", () => {
@@ -707,9 +727,15 @@ describe("CLI lifecycle with a local Worker", () => {
       assert.equal(idle.connected, false);
       assert.equal(fs.existsSync(credentialPathFor(state)), false);
       command(state, "start");
+      if (process.platform === "linux") {
+        command(state, "autostart", "disable", "--keep-preference");
+        assert.equal(fs.existsSync(path.join(state.configDir, "autostart-preference")), false);
+        command(state, "autostart", "disable");
+      }
 
       const connected = await connectWithApproval(state, owner, [
         "connect",
+        ...(process.platform === "linux" ? [] : ["--no-autostart"]),
         "--gateway-url",
         baseUrl,
         "--name",
@@ -717,6 +743,8 @@ describe("CLI lifecycle with a local Worker", () => {
       ]);
       assert.match(connected.log, /open http:\/\/localhost:\d+\//);
       assert.match(connected.log, /enter user code [A-Z0-9]+/);
+      assert.equal(fs.readFileSync(path.join(state.configDir, "autostart-preference"), "utf8"), "disabled\n");
+      assert.doesNotMatch(connected.log, /Could not set up login startup|Device MCP will start at login/);
       assert.match(
         connected.log,
         new RegExp(`connected as ${connected.deviceId}`),
@@ -800,11 +828,13 @@ describe("CLI lifecycle with a local Worker", () => {
       const owner = await createSession(baseUrl);
       const connected = await connectWithApproval(state, owner, [
         "connect",
+        "--no-autostart",
         "--gateway-url",
         baseUrl,
         "--name",
         "lifecycle-host",
       ]);
+      assert.equal(fs.readFileSync(path.join(state.configDir, "autostart-preference"), "utf8"), "disabled\n");
       await waitForStatus(
         state,
         (status) => status.running && status.registered && status.connected,
@@ -875,6 +905,7 @@ describe("CLI lifecycle with a local Worker", () => {
       try {
         const connected = await connectWithApproval(state, owner, [
           "connect",
+          "--no-autostart",
           "--gateway-url",
           baseUrl,
           "--name",
@@ -918,6 +949,7 @@ describe("CLI lifecycle with a local Worker", () => {
       const owner = await createSession(baseUrl);
       const connected = await connectWithApproval(state, owner, [
         "connect",
+        "--no-autostart",
         "--gateway-url",
         baseUrl,
         "--name",
@@ -1060,7 +1092,7 @@ describe("CLI lifecycle with a local Worker", () => {
     try {
       const owner = await createSession(baseUrl);
       const { deviceId } = await connectWithApproval(state, owner, [
-        "connect", "--name", "selfhost-host",
+        "connect", "--no-autostart", "--name", "selfhost-host",
       ], { GATEWAY_URL: baseUrl });
       command(state, "restart");
       const pinned = await waitForStatus(

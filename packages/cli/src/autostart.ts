@@ -21,6 +21,9 @@ const SERVICE_DESCRIPTION = "Device MCP daemon at sign-in";
 const WINDOWS_LEGACY_RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const WINDOWS_LEGACY_RUN_VALUE = "device-mcp";
 const WINDOWS_SETTINGS_FILE = "login-settings.json";
+const AUTOSTART_PREFERENCE_FILE = "autostart-preference";
+
+export type AutostartAction = "default" | "enable" | "disable" | "disable-keep-preference" | "skip";
 
 const SOURCE_ENV_KEYS = [
   "DEVICE_MCP_RUNTIME_DIR",
@@ -244,6 +247,29 @@ async function restoreFileState(
     return;
   }
   await writeFileAtomic(pathValue, previous, mode);
+}
+
+async function applyAutostart(
+  action: AutostartAction,
+  setup: AutostartSetup,
+  configure: (enabled: boolean) => Promise<void>,
+): Promise<boolean> {
+  const preferencePath = join(setup.configDir, AUTOSTART_PREFERENCE_FILE);
+  if (action === "default" && await pathExists(preferencePath)) return false;
+  if (action === "disable" || action === "skip") {
+    await writeFileAtomic(preferencePath, "disabled\n", 0o600);
+  }
+  if (action === "skip") return false;
+  const enabled = action === "default" || action === "enable";
+  if (enabled) {
+    await access(setup.command, constants.X_OK);
+    for (const arg of setup.args) await access(arg, constants.R_OK);
+    const cwd = await lstat(setup.cwd);
+    if (!cwd.isDirectory()) throw new Error("Autostart working directory must be a directory");
+  }
+  await configure(enabled);
+  if (action === "enable") await writeFileAtomic(preferencePath, "enabled\n", 0o600);
+  return true;
 }
 
 function systemdUnitDirectory(): string {
@@ -815,45 +841,31 @@ export async function readLoginSettings(
 }
 
 export async function setAutostart(
-  enabled: boolean,
+  action: AutostartAction,
   setup: AutostartSetup,
-): Promise<void> {
-  if (typeof enabled !== "boolean") {
-    throw new Error("autostart enabled flag must be boolean");
-  }
-  if (typeof setup !== "object" || setup === null) {
-    throw new Error("autostart setup is required");
-  }
+): Promise<boolean> {
   if (process.platform === "linux" || process.platform === "darwin") {
     validateSetup(setup, (value) => isPathAbsolute(posix, value));
   } else if (process.platform === "win32") {
     validateSetup(setup, (value) => isPathAbsolute(win32, value));
   }
-  if (enabled) {
-    await access(setup.command, constants.X_OK);
-    for (const arg of setup.args) await access(arg, constants.R_OK);
-    const cwd = await lstat(setup.cwd);
-    if (!cwd.isDirectory()) throw new Error("Autostart working directory must be a directory");
-  }
   if (process.platform === "linux" || process.platform === "darwin") {
     const release = await lockUnixAutostart();
     try {
       const configure = process.platform === "linux" ? setLinuxAutostart : setDarwinAutostart;
-      await configure(enabled, setup);
+      return await applyAutostart(action, setup, (enabled) => configure(enabled, setup));
     } finally {
       await release();
     }
-    return;
   }
   if (process.platform === "win32") {
     const sid = await currentWindowsUserSid();
     const release = await lockWindowsAutostart(sid);
     try {
-      await setWindowsAutostart(enabled, setup, sid);
+      return await applyAutostart(action, setup, (enabled) => setWindowsAutostart(enabled, setup, sid));
     } finally {
       release();
     }
-    return;
   }
   throw new Error(`autostart is not supported on ${process.platform}`);
 }

@@ -68,10 +68,10 @@ jobs:
             cli=("$@")
             trap '"${cli[@]}" stop' EXIT
             "${cli[@]}" start
-            "${cli[@]}" status | node -e 'const s = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (!s.running || s.connected || s.registered) process.exitCode = 1'
+            "${cli[@]}" status --json | node -e 'const s = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (!s.running || s.connected || s.registered) process.exitCode = 1'
             "${cli[@]}" restart
             "${cli[@]}" stop
-            "${cli[@]}" status | node -e 'if (JSON.parse(require("node:fs").readFileSync(0, "utf8")).running) process.exitCode = 1'
+            "${cli[@]}" status --json | node -e 'if (JSON.parse(require("node:fs").readFileSync(0, "utf8")).running) process.exitCode = 1'
             trap - EXIT
           }
           exercise node "$entry"

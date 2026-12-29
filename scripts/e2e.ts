@@ -749,7 +749,7 @@ Options:
     const statusError = "Invalid CLI status";
     const connectDeadline = Date.now() + 20_000;
     for (;;) {
-      const status = validate(statusSchema, decodeJson(command("status"), statusError), statusError);
+      const status = validate(statusSchema, decodeJson(command("status", "--json"), statusError), statusError);
       if (status.connected && status.deviceId === deviceId) break;
       requireCondition(Date.now() < connectDeadline, "background daemon did not reconnect");
       await sleep(150);
@@ -806,7 +806,7 @@ Options:
 
     if (binary && target === "local") {
       command("logout");
-      const loggedOut = validate(statusSchema, decodeJson(command("status"), statusError), statusError);
+      const loggedOut = validate(statusSchema, decodeJson(command("status", "--json"), statusError), statusError);
       requireCondition(!loggedOut.registered && !loggedOut.connected, "packaged daemon kept logged-out registration");
       requireCondition(!listDevicesViaMcpjam(authArgs, repoRoot).some((device) => device.id === deviceId), "packaged logout did not revoke the device");
       command("stop");
