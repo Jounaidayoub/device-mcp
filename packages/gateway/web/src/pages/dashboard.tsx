@@ -1,8 +1,8 @@
-import { MonitorIcon } from "lucide-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { useEffect, useRef, useState } from "react"
 
+import { EmptyStateArt } from "@/components/artwork"
 import {
   DeviceConnectionStatus,
   DevicePlatformIcon,
@@ -141,6 +141,7 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
     <section className="flex flex-col gap-6">
       <PageHeader
         title="Devices"
+        art="devices"
         actions={
           <div
             ref={headerActions}
@@ -203,8 +204,8 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
             ) : (
               <Empty>
                 <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <MonitorIcon aria-hidden="true" />
+                  <EmptyMedia>
+                    <EmptyStateArt variant="devices" />
                   </EmptyMedia>
                   <EmptyTitle>No paired devices</EmptyTitle>
                   <EmptyDescription>
@@ -224,8 +225,10 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
               <li
                 key={device.id}
                 className={cn(
-                  "flex min-w-0 items-center gap-2 px-3 py-1.5 sm:px-4",
-                  device.online && "bg-action/45"
+                  "flex min-w-0 items-center gap-2 border-l-2 px-3 py-1.5 sm:px-4",
+                  device.online
+                    ? "border-l-primary/70 bg-action/45"
+                    : "border-l-transparent"
                 )}
               >
                 <Link

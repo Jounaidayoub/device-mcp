@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 
+import { GatewayBridgeBanner } from "@/components/artwork"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -76,7 +77,10 @@ export function ConsentPage() {
   }
 
   return (
-    <Card frame="inset" className="w-full">
+    <Card frame="inset" className="w-full overflow-hidden pt-0">
+      <div className="pt-3">
+        <GatewayBridgeBanner variant="consent" />
+      </div>
       <CardHeader>
         <CardTitle>
           <h1 className="workspace-title">Authorize access</h1>

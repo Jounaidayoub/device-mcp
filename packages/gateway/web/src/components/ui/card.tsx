@@ -1,10 +1,13 @@
 import * as React from "react"
 import { cn } from "cn"
 
+import { CardBrackets } from "@/components/artwork"
+
 function Card({
   className,
   size = "default",
   frame,
+  children,
   ...props
 }: React.ComponentProps<"div"> & { size?: "default" | "sm"; frame?: "inset" }) {
   return (
@@ -17,7 +20,10 @@ function Card({
         className
       )}
       {...props}
-    />
+    >
+      {frame === "inset" ? <CardBrackets /> : null}
+      {children}
+    </div>
   )
 }
 

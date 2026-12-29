@@ -6,9 +6,10 @@ import {
   useMatch,
   useRouter,
 } from "@tanstack/react-router"
-import { CircleAlertIcon, NetworkIcon } from "lucide-react"
+import { CircleAlertIcon } from "lucide-react"
 import { Suspense, useEffect, useLayoutEffect, useRef } from "react"
 
+import { BrandMark } from "@/components/artwork"
 import {
   ActivityLoadingSkeleton,
   WorkspaceLoadingSkeleton,
@@ -170,8 +171,8 @@ export default function App() {
           to="/dashboard"
           className="inline-flex min-h-10 items-center gap-2.5 rounded-md font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
         >
-          <span className="grid size-8 place-items-center rounded-lg border border-action-edge bg-action text-primary">
-            <NetworkIcon className="size-4" aria-hidden="true" />
+          <span className="grid size-8 place-items-center rounded-lg border border-action-edge bg-action text-primary shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]">
+            <BrandMark />
           </span>
           Device MCP
         </Link>

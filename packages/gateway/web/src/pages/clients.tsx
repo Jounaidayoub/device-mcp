@@ -2,6 +2,7 @@ import { AppWindowIcon, ChevronDownIcon } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
 import { z } from "zod"
 
+import { EmptyStateArt } from "@/components/artwork"
 import claudeLogo from "@/assets/models-dev/anthropic.svg?no-inline"
 import geminiLogo from "@/assets/models-dev/gemini.svg?no-inline"
 import googleLogo from "@/assets/models-dev/google.svg?no-inline"
@@ -101,6 +102,7 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
     <section className="flex flex-col gap-6">
       <PageHeader
         title="Authorized apps"
+        art="clients"
         actions={
           <RefreshButton
             pending={pending}
@@ -144,8 +146,8 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
           <CardContent>
             <Empty>
               <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <AppWindowIcon aria-hidden="true" />
+                <EmptyMedia>
+                  <EmptyStateArt variant="clients" />
                 </EmptyMedia>
                 <EmptyTitle>No authorized apps</EmptyTitle>
                 <EmptyDescription>

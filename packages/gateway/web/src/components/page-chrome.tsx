@@ -1,6 +1,7 @@
 import { CheckIcon, CopyIcon, RefreshCwIcon } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
 
+import { HeaderBackdrop, type HeaderArtVariant } from "@/components/artwork"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -13,28 +14,36 @@ export function PageHeader({
   description,
   leading,
   actions,
+  art,
 }: {
   title: string
   meta?: ReactNode
   description?: ReactNode
   leading?: ReactNode
   actions?: ReactNode
+  art?: HeaderArtVariant
 }) {
   return (
-    <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <div className="flex min-w-0 flex-col gap-2">
-        {leading}
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="workspace-title wrap-anywhere">{title}</h1>
-          {meta}
+    <div className="relative flex flex-col gap-5">
+      {art ? <HeaderBackdrop variant={art} /> : null}
+      <div className="relative z-10 flex flex-col items-start gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-2">
+          {leading}
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="workspace-title wrap-anywhere">{title}</h1>
+            {meta}
+          </div>
+          {description ? (
+            <p className="max-w-xl text-sm text-muted-foreground">
+              {description}
+            </p>
+          ) : null}
         </div>
-        {description ? (
-          <p className="text-sm text-muted-foreground">{description}</p>
+        {actions ? (
+          <div className="flex flex-wrap items-center gap-2">{actions}</div>
         ) : null}
       </div>
-      {actions ? (
-        <div className="flex flex-wrap items-center gap-2">{actions}</div>
-      ) : null}
+      <div aria-hidden="true" className="page-header-rule" />
     </div>
   )
 }

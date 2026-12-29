@@ -48,7 +48,7 @@ export function DeviceConnectionStatus({
         aria-hidden="true"
         className={
           online
-            ? "size-1.5 shrink-0 rounded-full bg-current"
+            ? "artwork-pulse-dot size-1.5 shrink-0 rounded-full bg-current shadow-[0_0_8px_var(--success)]"
             : "size-1.5 shrink-0 rounded-full bg-muted-foreground/50"
         }
       />

@@ -196,11 +196,71 @@
   }
 
   .surface-grid-wash::after {
+    background-image: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--grid-accent) 5%, transparent),
+      transparent 65%
+    );
+  }
+
+  .surface-grid-dots {
+    position: absolute;
+    inset: 0;
     background-color: var(--grid-dot);
     mask-image: var(--grid-dot-mask);
     mask-size: 48px 48px;
     mask-position: 24px 24px;
     mask-repeat: repeat;
+  }
+
+  .page-header-plate {
+    position: absolute;
+    pointer-events: none;
+    user-select: none;
+    inset: -1.25rem -1rem -0.5rem auto;
+    width: min(26rem, 62%);
+    z-index: 0;
+    opacity: 0.6;
+    mask-image: linear-gradient(
+      to right,
+      transparent 0%,
+      rgb(0 0 0 / 0.35) 26%,
+      rgb(0 0 0 / 0.92) 68%,
+      rgb(0 0 0 / 0.55) 100%
+    );
+  }
+
+  .page-header-rule {
+    position: relative;
+    height: 1px;
+    width: 100%;
+    background: linear-gradient(
+      to right,
+      var(--rail-mark-stroke),
+      color-mix(in srgb, var(--border) 85%, transparent) 24%,
+      transparent 100%
+    );
+    opacity: 0.55;
+  }
+
+  .page-header-rule::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    border: 1px solid var(--primary);
+    background-color: var(--background);
+    transform: translate(-15%, -50%) rotate(45deg);
+  }
+
+  .artwork-signal-flow {
+    animation: artwork-dash-flow 7s linear infinite;
+  }
+
+  .artwork-pulse-dot {
+    animation: artwork-dot-pulse 3.4s ease-in-out infinite;
   }
 
   .workspace-frame::after {
@@ -278,7 +338,7 @@
     position: relative;
     flex: none;
     width: var(--rail-span);
-    height: 3rem;
+    min-height: 10rem;
     margin-inline: auto;
     border-block-start: 1px solid var(--rail-line);
   }
@@ -286,13 +346,34 @@
   .workspace-endcap::before {
     content: "";
     position: absolute;
-    inset: 0;
+    inset: 0 auto auto 0;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
-    background:
-      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) center top /
-        24px 100%,
-      var(--hatch-pattern-wide);
-    mask-image: linear-gradient(to bottom, #000a, transparent);
+    background: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--grid-accent) 3.5%, transparent),
+      transparent 55%
+    );
+  }
+
+  @keyframes artwork-dash-flow {
+    from {
+      stroke-dashoffset: 0;
+    }
+    to {
+      stroke-dashoffset: -120;
+    }
+  }
+
+  @keyframes artwork-dot-pulse {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 1;
+    }
   }
 
   .workspace-title {
@@ -323,19 +404,6 @@
     background-color: var(--overlay-scrim);
   }
 
-  [data-slot="card"][data-frame="inset"]::before {
-    content: "";
-    pointer-events: none;
-    position: absolute;
-    inset: 3px 3px auto;
-    height: 8px;
-    border-radius: calc(var(--radius-xl) - 3px) calc(var(--radius-xl) - 3px) 0 0;
-    border-inline: 1px solid var(--border);
-    border-block-start: 1px solid var(--border);
-    background: var(--hatch-pattern);
-    mask-image: linear-gradient(#000 20%, transparent);
-  }
-
   [data-slot="badge"] {
     @apply font-mono tabular-nums;
   }
@@ -347,8 +415,7 @@
 
     .surface-grid-wash,
     .workspace-frame::after,
-    .rail-marks,
-    [data-slot="card"][data-frame="inset"]::before {
+    .rail-marks {
       display: none;
     }
   }
@@ -373,7 +440,9 @@
   [data-slot="dialog-content"],
   [data-slot="dialog-overlay"],
   [data-slot="alert-dialog-content"],
-  [data-slot="alert-dialog-overlay"] {
+  [data-slot="alert-dialog-overlay"],
+  .artwork-signal-flow,
+  .artwork-pulse-dot {
     animation: none;
   }
 }

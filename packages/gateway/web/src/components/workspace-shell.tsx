@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react"
 
+import { FooterPlate } from "@/components/artwork"
 import { cn } from "@/lib/utils"
 
 type WorkspaceWidth = "narrow" | "wide"
@@ -73,7 +74,9 @@ export function WorkspaceMain({
       className={cn("workspace-frame mx-auto grow px-4 sm:px-8", className)}
       {...props}
     >
-      <div aria-hidden="true" className="surface-grid-wash" />
+      <div aria-hidden="true" className="surface-grid-wash">
+        <div className="surface-grid-dots" />
+      </div>
       {children}
     </main>
   )
@@ -81,8 +84,9 @@ export function WorkspaceMain({
 
 export function WorkspaceEndcap() {
   return (
-    <div aria-hidden="true" className="workspace-endcap">
+    <footer aria-label="Device MCP" className="workspace-endcap">
       <RailMarks edge="top" />
-    </div>
+      <FooterPlate />
+    </footer>
   )
 }

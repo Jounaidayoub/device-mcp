@@ -1,4 +1,3 @@
-import { ActivityIcon } from "lucide-react"
 import {
   useInfiniteQuery,
   useMutation,
@@ -7,6 +6,7 @@ import {
 import { useMemo, useState } from "react"
 import { Link, useSearch } from "@tanstack/react-router"
 
+import { EmptyStateArt } from "@/components/artwork"
 import { ActivityEntriesSkeleton } from "@/components/loading-skeletons"
 import { ErrorAlert, PageHeader, RefreshButton } from "@/components/page-chrome"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -173,6 +173,7 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
     <section className="flex flex-col gap-6">
       <PageHeader
         title="Activity"
+        art="activity"
         meta={
           <span
             className={
@@ -333,8 +334,8 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
             <CardContent>
               <Empty>
                 <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <ActivityIcon aria-hidden="true" />
+                  <EmptyMedia>
+                    <EmptyStateArt variant="activity" />
                   </EmptyMedia>
                   <EmptyTitle>No matching activity</EmptyTitle>
                   <EmptyDescription>
@@ -354,8 +355,8 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
             <CardContent>
               <Empty>
                 <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <ActivityIcon aria-hidden="true" />
+                  <EmptyMedia>
+                    <EmptyStateArt variant="activity" />
                   </EmptyMedia>
                   <EmptyTitle>No activity recorded</EmptyTitle>
                   <EmptyDescription>

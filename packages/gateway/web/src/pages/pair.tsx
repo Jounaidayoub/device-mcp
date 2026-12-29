@@ -7,6 +7,7 @@ import {
 } from "lucide-react"
 import { useEffect, useId, useRef, useState, type RefObject } from "react"
 
+import { GatewayBridgeBanner } from "@/components/artwork"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -275,7 +276,10 @@ function PairForm({
 
 export function PairPage({ initialCode }: { initialCode: string }) {
   return (
-    <Card frame="inset" className="w-full">
+    <Card frame="inset" className="w-full overflow-hidden pt-0">
+      <div className="pt-3">
+        <GatewayBridgeBanner variant="pair" />
+      </div>
       <CardHeader>
         <CardTitle>
           <h1 className="workspace-title">Pair a device</h1>
