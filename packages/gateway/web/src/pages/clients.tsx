@@ -7,6 +7,7 @@ import claudeLogo from "@/assets/models-dev/anthropic.svg?no-inline"
 import geminiLogo from "@/assets/models-dev/gemini.svg?no-inline"
 import googleLogo from "@/assets/models-dev/google.svg?no-inline"
 import openAiLogo from "@/assets/models-dev/openai.svg?no-inline"
+import { ConnectApp } from "@/components/connect-app"
 import {
   CopyButton,
   ErrorAlert,
@@ -80,6 +81,19 @@ async function loadClientNames(apps: AuthorizedApps, signal?: AbortSignal) {
 }
 
 export function ClientsPage({ ownerId }: { ownerId: string }) {
+  return (
+    <section className="flex flex-col gap-6">
+      <PageHeader
+        title="Apps"
+        description="Connect an AI app to use tools from your paired devices."
+      />
+      <ConnectApp />
+      <AuthorizedAppsSection ownerId={ownerId} />
+    </section>
+  )
+}
+
+function AuthorizedAppsSection({ ownerId }: { ownerId: string }) {
   const appsQuery = useQuery({
     queryKey: ["authorized-apps", ownerId],
     queryFn: async ({ signal }) => {
@@ -99,16 +113,22 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
   const error = appsQuery.error ? errorMessage(appsQuery.error) : ""
 
   return (
-    <section className="flex flex-col gap-6">
-      <PageHeader
-        title="Authorized apps"
-        actions={
-          <RefreshButton
-            pending={pending}
-            onClick={() => void appsQuery.refetch()}
-          />
-        }
-      />
+    <section aria-labelledby="authorized-apps" className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 id="authorized-apps" className="font-heading text-lg font-medium">
+            Authorized apps
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            These apps were granted access. An authorization doesn’t show
+            whether the app is connected now.
+          </p>
+        </div>
+        <RefreshButton
+          pending={pending}
+          onClick={() => void appsQuery.refetch()}
+        />
+      </div>
       {error && (
         <ErrorAlert
           message={error}
@@ -158,7 +178,10 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
         </Card>
       )}
       {!!apps?.length && (
-        <ul aria-label="Authorized apps" className="divide-y divide-border/70">
+        <ul
+          aria-labelledby="authorized-apps"
+          className="divide-y divide-border/70"
+        >
           {apps.map((app) => {
             const name = clientNames.get(app.clientId)
             const logo = name && reportedNameLogos.get(name.toLowerCase())
