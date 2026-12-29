@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { createGatewayActivity } from "./activity/observe";
-import { createAuth, publicGatewayUrl } from "./auth";
+import { createAuth, googleProviderConfig, publicGatewayUrl } from "./auth";
 import { createDb } from "./db";
 import { findDeviceByToken, registerDevice } from "./devices";
 import { mcpRouter } from "./mcp";
@@ -21,6 +21,9 @@ const registrationBody = z.object({
 
 app.get("/", (c) => c.redirect("/dashboard"));
 app.get("/health", (c) => c.json({ ok: true }));
+app.get("/api/auth-providers", (c) =>
+  c.json({ google: "google" in googleProviderConfig(c.env) }),
+);
 
 app.route("/api", deviceRoutes);
 app.route("/api", activityRoutes);

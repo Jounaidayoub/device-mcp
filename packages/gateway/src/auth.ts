@@ -37,6 +37,7 @@ export function createAuth(env: Env, origin: string, activity?: GatewayActivity)
     emailAndPassword: {
       enabled: true,
     },
+    socialProviders: googleProviderConfig(env),
     plugins: [
       bearer(),
       jwt({ disableSettingJwtHeader: true }),
@@ -54,6 +55,20 @@ export function createAuth(env: Env, origin: string, activity?: GatewayActivity)
       }),
     ],
   });
+}
+
+export function googleProviderConfig(env: Pick<Env, "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET">) {
+  const clientId = env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) return {};
+  return {
+    google: {
+      clientId,
+      clientSecret,
+      scope: ["openid", "email", "profile"],
+      includeGrantedScopes: false,
+    },
+  };
 }
 
 export type Auth = ReturnType<typeof createAuth>;

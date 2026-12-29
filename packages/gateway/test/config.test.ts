@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { publicGatewayUrl } from "../src/auth.js";
+import { googleProviderConfig, publicGatewayUrl } from "../src/auth.js";
 import {
   DEFAULT_DEVICE_CALL_TIMEOUT_MS,
   DEFAULT_ONLINE_PROBE_TIMEOUT_MS,
@@ -46,6 +46,27 @@ function makeDevices(): UserDevices {
 }
 
 describe("gateway runtime env", () => {
+  it("enables Google only when both credentials are configured and requests identity scopes only", () => {
+    expect(googleProviderConfig(envWith({}))).toEqual({});
+    expect(googleProviderConfig(envWith({ GOOGLE_CLIENT_ID: "id" }))).toEqual({});
+    expect(googleProviderConfig(envWith({ GOOGLE_CLIENT_SECRET: "secret" }))).toEqual({});
+    expect(
+      googleProviderConfig(
+        envWith({
+          GOOGLE_CLIENT_ID: " id ",
+          GOOGLE_CLIENT_SECRET: " secret ",
+        }),
+      ),
+    ).toEqual({
+      google: {
+        clientId: "id",
+        clientSecret: "secret",
+        scope: ["openid", "email", "profile"],
+        includeGrantedScopes: false,
+      },
+    });
+  });
+
   it("uses package and gateway defaults when env vars are unset or empty", () => {
     const defaults = readGatewayConfig(envWith({}));
     expect(defaults).toEqual({

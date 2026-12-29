@@ -1,6 +1,7 @@
 import { Link, useLocation } from "@tanstack/react-router"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
+import googleLogo from "@/assets/models-dev/google.svg?no-inline"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -16,12 +17,68 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, request } from "@/lib/api"
 import { authRedirect, browserUrl, signInForm, signUpForm } from "@/lib/schemas"
+import { z } from "zod"
+
+const authProviders = z.object({ google: z.boolean() })
 
 export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const isSignUp = mode === "sign-up"
   const { search } = useLocation()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [googleEnabled, setGoogleEnabled] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    request("/api/auth-providers", authProviders, { signal: controller.signal })
+      .then((providers) => {
+        if (!controller.signal.aborted) setGoogleEnabled(providers.google)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setGoogleEnabled(false)
+      })
+    return () => controller.abort()
+  }, [])
+
+  function callbackUrl() {
+    const candidate =
+      new URL(location.href).searchParams.get("callbackURL") ?? "/dashboard"
+    const parsed = browserUrl.safeParse(candidate)
+    if (
+      !parsed.success ||
+      parsed.data.origin !== location.origin ||
+      parsed.data.protocol !== location.protocol
+    ) {
+      return new URL("/dashboard", location.origin).href
+    }
+    return parsed.data.href
+  }
+
+  async function handleGoogleSignIn() {
+    if (pending) return
+    setError(null)
+    setPending(true)
+    try {
+      const result = await request("/api/auth/sign-in/social", authRedirect, {
+        method: "POST",
+        body: JSON.stringify({
+          provider: "google",
+          callbackURL: callbackUrl(),
+          disableRedirect: true,
+        }),
+      })
+      if (!result.url) throw new Error("Google sign-in could not be started.")
+      location.assign(result.url.href)
+    } catch (error) {
+      const message = errorMessage(error)
+      setError(
+        /account[\s_]+not[\s_]+linked/i.test(message)
+          ? "This Google account isn’t linked to your existing account. Sign in with your email and password first; linking Google requires an authenticated account."
+          : message
+      )
+      setPending(false)
+    }
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -84,6 +141,35 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
+        {googleEnabled ? (
+          <div className="mb-5">
+            <Button
+              type="button"
+              size="lg"
+              variant="outline"
+              className="w-full"
+              disabled={pending}
+              onClick={() => void handleGoogleSignIn()}
+            >
+              {pending ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              ) : (
+                <img
+                  src={googleLogo}
+                  alt=""
+                  aria-hidden="true"
+                  className="size-4"
+                />
+              )}
+              Continue with Google
+            </Button>
+            <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+              <span className="h-px flex-1 bg-border" />
+              <span>or continue with email</span>
+              <span className="h-px flex-1 bg-border" />
+            </div>
+          </div>
+        ) : null}
         <form onSubmit={handleSubmit}>
           <FieldGroup>
             {isSignUp ? (

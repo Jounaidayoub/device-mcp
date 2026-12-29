@@ -24,6 +24,8 @@ const booleanTextSchema = z.string().trim().pipe(z.union([
 export interface Env {
   DB: D1Database;
   BETTER_AUTH_SECRET: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   PUBLIC_GATEWAY_URL?: string;
   CODEMODE_TIMEOUT_MS?: string;
   CODEMODE_MAX_TOOL_CALLS?: string;
