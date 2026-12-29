@@ -2,35 +2,17 @@ import { AppWindowIcon, ChevronDownIcon } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
 import { z } from "zod"
 
-import { EmptyStateArt } from "@/components/artwork"
-import claudeLogo from "@/assets/models-dev/anthropic.svg?no-inline"
-import geminiLogo from "@/assets/models-dev/gemini.svg?no-inline"
-import googleLogo from "@/assets/models-dev/google.svg?no-inline"
-import openAiLogo from "@/assets/models-dev/openai.svg?no-inline"
+import { ConnectApp } from "@/components/connect-app"
 import {
   CopyButton,
   ErrorAlert,
   PageHeader,
   RefreshButton,
 } from "@/components/page-chrome"
-import { Card, CardContent } from "@/components/ui/card"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
+import { Empty, EmptyTitle } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage, request } from "@/lib/api"
 import { formatDate } from "@/lib/format"
-
-const reportedNameLogos = new Map([
-  ["chatgpt", openAiLogo],
-  ["claude", claudeLogo],
-  ["gemini", geminiLogo],
-  ["google", googleLogo],
-])
 
 const authorizedApps = z.array(
   z.object({
@@ -80,6 +62,16 @@ async function loadClientNames(apps: AuthorizedApps, signal?: AbortSignal) {
 }
 
 export function ClientsPage({ ownerId }: { ownerId: string }) {
+  return (
+    <section className="flex flex-col gap-6">
+      <PageHeader title="Apps" />
+      <ConnectApp />
+      <AuthorizedAppsSection ownerId={ownerId} />
+    </section>
+  )
+}
+
+function AuthorizedAppsSection({ ownerId }: { ownerId: string }) {
   const appsQuery = useQuery({
     queryKey: ["authorized-apps", ownerId],
     queryFn: async ({ signal }) => {
@@ -99,16 +91,21 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
   const error = appsQuery.error ? errorMessage(appsQuery.error) : ""
 
   return (
-    <section className="flex flex-col gap-6">
-      <PageHeader
-        title="Authorized apps"
-        actions={
-          <RefreshButton
-            pending={pending}
-            onClick={() => void appsQuery.refetch()}
-          />
-        }
-      />
+    <section aria-labelledby="authorized-apps" className="flex flex-col gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 id="authorized-apps" className="font-heading text-lg font-medium">
+            Authorized apps
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Access history, not live connection status.
+          </p>
+        </div>
+        <RefreshButton
+          pending={pending}
+          onClick={() => void appsQuery.refetch()}
+        />
+      </div>
       {error && (
         <ErrorAlert
           message={error}
@@ -141,43 +138,25 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
         </div>
       )}
       {apps?.length === 0 && (
-        <Card frame="inset">
-          <CardContent>
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia>
-                  <EmptyStateArt variant="clients" />
-                </EmptyMedia>
-                <EmptyTitle>No authorized apps</EmptyTitle>
-                <EmptyDescription>
-                  Clients you authorize through OAuth will appear here.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          </CardContent>
-        </Card>
+        <Empty className="items-start rounded-lg border p-3">
+          <EmptyTitle>No authorized apps yet</EmptyTitle>
+        </Empty>
       )}
       {!!apps?.length && (
-        <ul aria-label="Authorized apps" className="divide-y divide-border/70">
+        <ul
+          aria-labelledby="authorized-apps"
+          className="divide-y divide-border/70"
+        >
           {apps.map((app) => {
             const name = clientNames.get(app.clientId)
-            const logo = name && reportedNameLogos.get(name.toLowerCase())
             return (
               <li key={app.id}>
                 <details className="group">
                   <summary className="grid min-h-12 cursor-pointer list-none grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-3 rounded-sm py-3 text-foreground">
-                    {logo ? (
-                      <span
-                        aria-hidden="true"
-                        className="size-5 bg-current mask-contain mask-center mask-no-repeat"
-                        style={{ maskImage: `url("${logo}")` }}
-                      />
-                    ) : (
-                      <AppWindowIcon
-                        aria-hidden="true"
-                        className="size-5 text-muted-foreground"
-                      />
-                    )}
+                    <AppWindowIcon
+                      aria-hidden="true"
+                      className="size-5 text-muted-foreground"
+                    />
                     <span className="flex min-w-0 flex-col gap-1">
                       <bdi className="font-medium wrap-anywhere">
                         {name ?? "Unnamed app"}
