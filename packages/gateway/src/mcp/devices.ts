@@ -5,8 +5,16 @@ import {
 } from "@device-mcp/core";
 import type { ActivityOutcome, GatewayActivity } from "../activity/events";
 import type { DeviceChannel } from "../deviceChannel";
-import { listActiveDevices } from "../devices";
+import {
+  listActiveDevices,
+  listDisabledMcpServersForOwner,
+} from "../devices";
 import { readGatewayConfig, type Env } from "../env";
+import {
+  filterDeviceTools,
+  handleFilteredMcpInstructions,
+  MCP_INSTRUCTIONS_TOOL,
+} from "./visibility";
 
 type ChannelStub = Pick<DeviceChannel, "snapshot" | "clearNotice" | "callToolOutcome" | "cancelCall">;
 type ChannelNamespace = { getByName(id: string): ChannelStub };
@@ -97,7 +105,12 @@ export async function loadUserDevices(
   userId: string,
   options: LoadUserDevicesOptions = {},
 ): Promise<UserDevices> {
-  const rows = userId ? await listActiveDevices(env, userId) : [];
+  const [rows, disabledByDevice] = userId
+    ? await Promise.all([
+        listActiveDevices(env, userId),
+        listDisabledMcpServersForOwner(env, userId),
+      ])
+    : [[], new Map<string, Set<string>>()];
   const channels = env.DEVICE_CHANNEL as unknown as ChannelNamespace;
   const callTimeoutMs =
     options.callTimeoutMs ?? readGatewayConfig(env).deviceCallTimeoutMs;
@@ -111,7 +124,9 @@ export async function loadUserDevices(
       const name = info?.name ?? row.name;
       const platform = info?.platform ?? row.platform;
       const online = info !== null;
-      const tools = info?.tools ?? [];
+      const disabledServers = disabledByDevice.get(id) ?? new Set<string>();
+      const filtered = info ? filterDeviceTools(info, disabledServers) : null;
+      const tools = filtered?.tools ?? [];
       const device: Device = {
         id,
         name,
@@ -177,6 +192,22 @@ export async function loadUserDevices(
             }
             if (signal.aborted) {
               throw new DeviceUnavailableError("Tool call aborted.", "aborted");
+            }
+            if (toolName === MCP_INSTRUCTIONS_TOOL && filtered?.filteringActive) {
+              const local = handleFilteredMcpInstructions(
+                filtered.visibleServers,
+                args,
+              );
+              if (local.handled) {
+                finish(
+                  local.result.isError ? "tool_error" : "succeeded",
+                  capture?.output ? local.result : undefined,
+                  local.result.isError && capture?.errors
+                    ? resultText(local.result)
+                    : undefined,
+                );
+                return local.result;
+              }
             }
             let onAbort: (() => void) | undefined;
             const aborted = new Promise<never>((_, reject) => {

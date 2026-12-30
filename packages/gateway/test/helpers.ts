@@ -1,5 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { DeviceInfo } from "@device-mcp/core";
 import type { DeviceChannel } from "../src/deviceChannel.js";
 
 const BASE = "http://localhost:8787";
@@ -121,12 +122,7 @@ export async function fetchDeviceWs(
 
 export async function connectDeviceChannel(
   deviceId: string,
-  helloInfo: {
-    id: string;
-    name: string;
-    platform: string;
-    tools: Array<{ name: string; description: string; inputSchema: object }>;
-  },
+  helloInfo: DeviceInfo,
 ): Promise<WebSocket> {
   const stub = env.DEVICE_CHANNEL.getByName(deviceId);
   const response = await stub.fetch(

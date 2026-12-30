@@ -11,6 +11,7 @@ import {
 } from "@device-mcp/core";
 import type {
   DeviceInfo,
+  DeviceMcpServerInfo,
   JsonObject,
   ToolCallContent,
   ToolCallInput,
@@ -201,7 +202,9 @@ function buildSnapshot(
   }
   const reserved = new Set([MCP_INSTRUCTIONS_TOOL]);
   const mcpByName = new Map<string, McpExecutor>();
+  const toolsByExecutor = new Map<McpExecutor, string[]>();
   for (const executor of executors) {
+    const registered: string[] = [];
     for (const definition of executor.tools) {
       if (
         builtInNames.has(definition.name) ||
@@ -212,10 +215,22 @@ function buildSnapshot(
       }
       mcpByName.set(definition.name, executor);
       definitions.push(definition);
+      registered.push(definition.name);
     }
+    toolsByExecutor.set(executor, registered);
   }
+  const mcpServers: DeviceMcpServerInfo[] = servers.map(
+    ({ executor, instructions, title, description, summary }) => ({
+      name: executor.name,
+      ...(title ? { title } : {}),
+      ...(description ? { description } : {}),
+      hasInstructions: Boolean(instructions),
+      ...(instructions && summary ? { instructionsSummary: summary } : {}),
+      tools: toolsByExecutor.get(executor) ?? [],
+    }),
+  );
   return {
-    info: { id, name, platform, tools: definitions },
+    info: { id, name, platform, tools: definitions, mcpServers },
     servers,
     mcpByName,
   };
@@ -325,7 +340,9 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       builtInNames,
       currentExecutors(),
     );
-    const changed = !isDeepStrictEqual(snapshot.info.tools, next.info.tools);
+    const changed =
+      !isDeepStrictEqual(snapshot.info.tools, next.info.tools) ||
+      !isDeepStrictEqual(snapshot.info.mcpServers, next.info.mcpServers);
     snapshot = next;
     if (!changed) return;
     emitHostActivity(activity, {

@@ -9,16 +9,56 @@ export const errorResponse = z.object({
   error: optionalMessage,
 })
 
+const mcpSummary = z.object({
+  total: z.int().nonnegative(),
+  enabled: z.int().nonnegative(),
+})
+
 const device = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   platform: z.string().min(1),
   createdAt: z.iso.datetime({ offset: true }),
   online: z.boolean(),
+  mcpSummary: mcpSummary.nullable(),
 })
 
 export const deviceList = z.array(device)
 export type Device = z.infer<typeof device>
+
+export const deviceMcpTool = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+})
+export type DeviceMcpTool = z.infer<typeof deviceMcpTool>
+
+export const deviceMcpServer = z.object({
+  name: z.string().min(1),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  hasInstructions: z.boolean(),
+  instructionsSummary: z.string().optional(),
+  connected: z.boolean(),
+  enabled: z.boolean(),
+  tools: z.array(deviceMcpTool),
+})
+export type DeviceMcpServer = z.infer<typeof deviceMcpServer>
+
+export const deviceDetail = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  platform: z.string().min(1),
+  createdAt: z.iso.datetime({ offset: true }),
+  online: z.boolean(),
+  mcpCatalogSupported: z.boolean().nullable(),
+  mcpServers: z.array(deviceMcpServer),
+})
+export type DeviceDetail = z.infer<typeof deviceDetail>
+
+export const mcpServerSettingResponse = z.object({
+  name: z.string().min(1),
+  enabled: z.boolean(),
+})
 
 export const sessionResponse = z
   .object({

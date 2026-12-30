@@ -1,4 +1,10 @@
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+} from "drizzle-orm/sqlite-core";
 import { user } from "./auth-schema";
 
 export const devices = sqliteTable(
@@ -16,4 +22,20 @@ export const devices = sqliteTable(
     revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
   },
   (table) => [index("device_owner_id_idx").on(table.ownerId)],
+);
+
+export const deviceMcpSettings = sqliteTable(
+  "device_mcp_setting",
+  {
+    deviceId: text("device_id")
+      .notNull()
+      .references(() => devices.id, { onDelete: "cascade" }),
+    serverName: text("server_name").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.deviceId, table.serverName] }),
+    index("device_mcp_setting_device_id_idx").on(table.deviceId),
+  ],
 );

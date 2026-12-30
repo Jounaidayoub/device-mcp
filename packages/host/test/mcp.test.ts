@@ -173,6 +173,15 @@ describe("proxied MCP server instructions", () => {
         },
       ]);
 
+      assert.deepEqual(host.info.mcpServers, [
+        {
+          name: "browse",
+          title: "Browser Guide",
+          hasInstructions: true,
+          instructionsSummary: "First line guide.",
+          tools: ["browse_ping"],
+        },
+      ]);
       const full = await callInstructions(host, { server: "browse" });
       assert.equal(full.isError ?? false, false);
       assert.equal(
@@ -391,6 +400,7 @@ describe("proxied MCP server instructions", () => {
     const host = makeHost([]);
     const names = host.info.tools.map((tool) => tool.name);
     assert.deepEqual([...names].sort(), ["bash", "edit", "read", "write"]);
+    assert.deepEqual(host.info.mcpServers, []);
   });
 
   it("reserves mcp_instructions from proxied tools even when no instructions are published", async () => {
@@ -405,6 +415,13 @@ describe("proxied MCP server instructions", () => {
       assert.equal(matching.length, 1);
       const listed = await listInstructions(host);
       assert.deepEqual(listed, [{ name: "mcp", hasInstructions: false }]);
+      assert.deepEqual(host.info.mcpServers, [
+        {
+          name: "mcp",
+          hasInstructions: false,
+          tools: [],
+        },
+      ]);
     } finally {
       await host.close?.();
     }

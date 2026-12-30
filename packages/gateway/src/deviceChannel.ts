@@ -73,7 +73,9 @@ function closeReason(message: string): string {
 }
 
 async function catalogSignature(info: DeviceInfo): Promise<string> {
-  const data = new TextEncoder().encode(JSON.stringify(info.tools));
+  const data = new TextEncoder().encode(
+    JSON.stringify({ tools: info.tools, mcpServers: info.mcpServers ?? [] }),
+  );
   const hash = await crypto.subtle.digest("SHA-256", data);
   return new Uint8Array(hash).toHex();
 }
@@ -413,6 +415,13 @@ export class DeviceChannel extends DurableObject<Env> {
         await transaction.delete(CATALOG_NOTICE_KEY);
       }
     });
+  }
+
+  async markCatalogChanged(): Promise<void> {
+    if (!this.activeSocket()) return;
+    const info = await this.storedDeviceInfo();
+    if (!info) return;
+    await this.ctx.storage.put(CATALOG_NOTICE_KEY, crypto.randomUUID());
   }
 
   async callTool(
