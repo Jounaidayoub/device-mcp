@@ -6,6 +6,8 @@ param(
     [switch]$Autostart,
     [switch]$NoAutostart,
     [switch]$NoPath,
+    [switch]$NoModifyPath,
+    [switch]$NonInteractive,
     [switch]$Uninstall,
     [switch]$PurgeConfig
 )

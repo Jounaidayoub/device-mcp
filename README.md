@@ -22,13 +22,10 @@ curl -fsSL https://devicemcp.jounaid.dev/install.sh | bash
 irm https://devicemcp.jounaid.dev/install.ps1 | iex
 ```
 
-After installing with a script, open a new terminal and run:
-
-```sh
-device-mcp connect
-```
-
-Sign in and approve the matching code. Check that your computer is online in **Devices** or run `device-mcp status`.
+On a fresh interactive install, choose whether to connect now. If you do, open
+the link printed in the terminal and approve the matching code. A declined or
+non-interactive install is ready to connect later with `device-mcp connect`.
+Check that your computer is online in **Devices** or run `device-mcp status`.
 
 See [Installation](docs/installation.md) for platform requirements, binary builds, and commands for starting, stopping, or disconnecting a device.
 

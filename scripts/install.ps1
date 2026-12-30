@@ -6,6 +6,8 @@ param(
     [switch]$Autostart,
     [switch]$NoAutostart,
     [switch]$NoPath,
+    [switch]$NoModifyPath,
+    [switch]$NonInteractive,
     [switch]$Uninstall,
     [switch]$PurgeConfig
 )
@@ -19,6 +21,7 @@ if ($Autostart -and $NoAutostart) {
     throw "Choose either -Autostart or -NoAutostart."
 }
 $repo = "Jounaidayoub/device-mcp"
+$originalWorkingDirectory = (Get-Location).Path
 $archiveName = "device-mcp-windows-x64.zip"
 $binaryName = "device-mcp-windows-x64.exe"
 $exeName = "device-mcp.exe"
@@ -35,6 +38,7 @@ if (-not [IO.Path]::GetDirectoryName($InstallDir)) {
 }
 $installedExe = Join-Path $InstallDir $exeName
 $installedWasm = Join-Path $InstallDir $wasmName
+$pathMarker = Join-Path $InstallDir ".device-mcp-path-managed"
 $configDir = Join-Path $env:APPDATA "device-mcp"
 
 function Add-ToUserPath {
@@ -52,6 +56,7 @@ function Add-ToUserPath {
     if (@($env:Path -split ';' | Where-Object { $_.TrimEnd('\').ToLowerInvariant() -eq $normalized }).Count -eq 0) {
         $env:Path = "$Dir;$env:Path"
     }
+    return -not $exists
 }
 
 function Remove-FromUserPath {
@@ -61,9 +66,16 @@ function Remove-FromUserPath {
         return
     }
     $normalized = $Dir.TrimEnd('\').ToLowerInvariant()
-    $parts = @($current -split ';')
-    $kept = @($parts | Where-Object { $_.TrimEnd('\').ToLowerInvariant() -ne $normalized })
-    if ($kept.Count -eq $parts.Count) {
+    $removed = $false
+    $kept = @()
+    foreach ($part in @($current -split ';')) {
+        if (-not $removed -and $part.TrimEnd('\').ToLowerInvariant() -eq $normalized) {
+            $removed = $true
+        } else {
+            $kept += $part
+        }
+    }
+    if (-not $removed) {
         return
     }
     [Environment]::SetEnvironmentVariable("Path", ($kept -join ';'), "User")
@@ -181,6 +193,7 @@ try {
 Assert-InstallTarget -Path $InstallDir -Directory $true
 Assert-InstallTarget -Path $installedExe -Directory $false
 Assert-InstallTarget -Path $installedWasm -Directory $false
+Assert-InstallTarget -Path $pathMarker -Directory $false
 if ($Uninstall) {
     if (Test-DaemonCli -Executable $installedExe) {
         Set-InstalledAutostart -Enabled $false -KeepPreference
@@ -189,7 +202,15 @@ if ($Uninstall) {
     }
     Remove-LegacyAutostart
     Stop-InstalledProcess
-    Remove-FromUserPath -Dir $InstallDir
+    $pathIsManaged = $false
+    if (Test-Path -LiteralPath $pathMarker -PathType Leaf) {
+        $markerContents = Get-Content -LiteralPath $pathMarker -Raw -ErrorAction SilentlyContinue
+        $pathIsManaged = $null -ne $markerContents -and $markerContents.Trim() -eq "managed"
+    }
+    if (-not $NoModifyPath -and -not $NoPath -and $pathIsManaged) {
+        Remove-FromUserPath -Dir $InstallDir
+        Remove-Item -LiteralPath $pathMarker -Force
+    }
     foreach ($file in @($installedExe, $installedWasm)) {
         if (Test-Path -LiteralPath $file -PathType Leaf) {
             Remove-Item -LiteralPath $file -Force
@@ -355,28 +376,71 @@ try {
         } elseif ($NoAutostart) {
             Remove-LegacyAutostart
         }
-        if (-not $NoPath) {
-            Add-ToUserPath -Dir $InstallDir
-            Write-Host "Added $InstallDir to user PATH (open a new terminal to use device-mcp)"
-        }
     } catch {
-        throw "The executable and WASM were installed at $InstallDir, but login startup or PATH setup did not complete: $_"
+        throw "The executable and WASM were installed at $InstallDir, but login startup setup did not complete: $_"
     }
 
+    $pathUpdated = $false
+    if (-not $NoPath -and -not $NoModifyPath) {
+        try {
+            $addedToPath = Add-ToUserPath -Dir $InstallDir
+            if ($addedToPath -and -not (Test-Path -LiteralPath $pathMarker)) {
+                try {
+                    Set-Content -LiteralPath $pathMarker -Value "managed" -NoNewline -Encoding ascii
+                } catch {
+                    Write-Warning "Could not record ownership of the PATH entry. Remove $InstallDir from user PATH manually if you later uninstall."
+                }
+            }
+            $pathUpdated = $true
+            if ($addedToPath) { Write-Host "Added $InstallDir to user PATH." }
+            else { Write-Host "User PATH already includes $InstallDir." }
+        } catch {
+            Write-Warning "Could not update user PATH: $_"
+        }
+    }
     Write-Host "Installed device-mcp $actualVersion to $InstallDir"
     $next = "connect"
     if (-not $daemonCli) {
         $next = "run"
     } elseif ($wasRunning) {
         $next = "start"
-        Write-Host "The daemon was stopped for the update. Run the next command from your usual working directory to resume it."
     } elseif ($updating) {
         $next = "status"
     }
-    if ($NoPath) {
+    if ($wasRunning) {
+        try {
+            Push-Location -LiteralPath $originalWorkingDirectory
+            Invoke-InstalledCli -Arguments @("start")
+            $next = "status"
+        } catch {
+            Write-Warning "The previously running daemon could not be resumed. Start it from your usual working directory. $_"
+        } finally {
+            Pop-Location
+        }
+    }
+    if ($NoPath -or $NoModifyPath) {
         Write-Host "Next: & '$($installedExe.Replace("'", "''"))' $next"
     } else {
-        Write-Host "Open a new terminal and run: device-mcp $next"
+        Write-Host "Next: device-mcp $next"
+    }
+    $interactive = -not $NonInteractive -and -not $env:CI -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected -and $Host.UI -and $Host.UI.RawUI
+    if (-not $updating -and $interactive) {
+        $answer = Read-Host "Connect this device now? [Y/n]"
+        if ($answer -match '^\s*(?:y|yes)?\s*$') {
+            Push-Location -LiteralPath $originalWorkingDirectory
+            try {
+                if ($NoAutostart) { Invoke-InstalledCli -Arguments @("connect", "--no-autostart") }
+                else { Invoke-InstalledCli -Arguments @("connect") }
+            } finally {
+                Pop-Location
+            }
+        } else {
+            Write-Host "Installed. Connect later with: & '$($installedExe.Replace("'", "''"))' connect"
+        }
+    } elseif ($NoModifyPath -or (-not $pathUpdated -and -not $NoPath)) {
+        Write-Host "For this PowerShell session: `$env:Path = '$($InstallDir.Replace("'", "''"));' + `$env:Path"
+    } elseif ($NoPath) {
+        Write-Host "Use the installed executable directly: & '$($installedExe.Replace("'", "''"))'"
     }
 } finally {
     [Net.ServicePointManager]::SecurityProtocol = $previousProtocol
