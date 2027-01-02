@@ -269,6 +269,25 @@ describe("live MCP catalog", () => {
           hasInstructions: false,
         },
       ]);
+      assert.deepEqual(host.info.mcpServers, [
+        {
+          name: "alpha",
+          hasInstructions: true,
+          instructionsSummary: "Alpha guide.",
+          tools: ["alpha_ping"],
+        },
+        {
+          name: "beta",
+          hasInstructions: true,
+          instructionsSummary: "Beta old guide.",
+          tools: ["beta_v1"],
+        },
+        {
+          name: "gamma",
+          hasInstructions: false,
+          tools: ["gamma_ping"],
+        },
+      ]);
       assert.equal(
         resultText(await callInstructions(host, { server: "beta" })),
         "Beta old guide.",
@@ -374,6 +393,28 @@ describe("live MCP catalog", () => {
           description: "Delta desc",
           hasInstructions: true,
           summary: "Delta guide.",
+        },
+      ]);
+      assert.deepEqual(host.info.mcpServers, [
+        {
+          name: "alpha",
+          hasInstructions: true,
+          instructionsSummary: "Alpha guide.",
+          tools: ["alpha_ping"],
+        },
+        {
+          name: "beta",
+          title: "Beta Two",
+          hasInstructions: true,
+          instructionsSummary: "Beta new guide.",
+          tools: ["beta_v2"],
+        },
+        {
+          name: "delta",
+          description: "Delta desc",
+          hasInstructions: true,
+          instructionsSummary: "Delta guide.",
+          tools: ["delta_deltatool"],
         },
       ]);
       assert.equal(
@@ -608,6 +649,14 @@ describe("live MCP catalog", () => {
         false,
       );
       assert.ok(host.info.tools.some((tool) => tool.name === "live_pong"));
+      assert.deepEqual(host.info.mcpServers, [
+        {
+          name: "live",
+          hasInstructions: true,
+          instructionsSummary: "Live guide.",
+          tools: ["live_pong"],
+        },
+      ]);
       assert.equal(
         resultText(
           await host.execute({

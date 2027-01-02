@@ -1,7 +1,7 @@
 import { and, eq, type SQL } from "drizzle-orm";
 import type { GatewayActivity } from "./activity/events";
 import { createDb, type Db } from "./db";
-import { devices } from "./db/schema";
+import { deviceMcpSettings, devices } from "./db/schema";
 import type { Env } from "./env";
 
 function toBase64Url(bytes: Uint8Array) {
@@ -100,6 +100,122 @@ export async function listActiveDevices(env: Env, ownerId: string) {
     })
     .from(devices)
     .where(and(eq(devices.ownerId, ownerId), eq(devices.active, true)));
+}
+
+export async function findOwnedActiveDevice(
+  env: Env,
+  id: string,
+  ownerId: string,
+) {
+  const db = createDb(env);
+  const rows = await db
+    .select({
+      id: devices.id,
+      name: devices.name,
+      platform: devices.platform,
+      createdAt: devices.createdAt,
+    })
+    .from(devices)
+    .where(
+      and(
+        eq(devices.id, id),
+        eq(devices.ownerId, ownerId),
+        eq(devices.active, true),
+      ),
+    )
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function listDisabledMcpServersForOwner(
+  env: Env,
+  ownerId: string,
+): Promise<Map<string, Set<string>>> {
+  const db = createDb(env);
+  const rows = await db
+    .select({
+      deviceId: deviceMcpSettings.deviceId,
+      serverName: deviceMcpSettings.serverName,
+    })
+    .from(deviceMcpSettings)
+    .innerJoin(devices, eq(deviceMcpSettings.deviceId, devices.id))
+    .where(
+      and(
+        eq(devices.ownerId, ownerId),
+        eq(devices.active, true),
+        eq(deviceMcpSettings.enabled, false),
+      ),
+    );
+  const result = new Map<string, Set<string>>();
+  for (const row of rows) {
+    let set = result.get(row.deviceId);
+    if (!set) {
+      set = new Set<string>();
+      result.set(row.deviceId, set);
+    }
+    set.add(row.serverName);
+  }
+  return result;
+}
+
+export async function listDisabledMcpServersForDevice(
+  env: Env,
+  deviceId: string,
+): Promise<Set<string>> {
+  const db = createDb(env);
+  const rows = await db
+    .select({ serverName: deviceMcpSettings.serverName })
+    .from(deviceMcpSettings)
+    .where(
+      and(
+        eq(deviceMcpSettings.deviceId, deviceId),
+        eq(deviceMcpSettings.enabled, false),
+      ),
+    );
+  return new Set(rows.map((row) => row.serverName));
+}
+
+export async function setOwnedDeviceMcpServerEnabled(
+  env: Env,
+  deviceId: string,
+  ownerId: string,
+  serverName: string,
+  enabled: boolean,
+): Promise<boolean> {
+  const device = await findOwnedActiveDevice(env, deviceId, ownerId);
+  if (!device) return false;
+  const db = createDb(env);
+  if (enabled) {
+    await db
+      .delete(deviceMcpSettings)
+      .where(
+        and(
+          eq(deviceMcpSettings.deviceId, deviceId),
+          eq(deviceMcpSettings.serverName, serverName),
+        ),
+      );
+  } else {
+    const now = new Date();
+    await db
+      .insert(deviceMcpSettings)
+      .values({
+        deviceId,
+        serverName,
+        enabled: false,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [deviceMcpSettings.deviceId, deviceMcpSettings.serverName],
+        set: {
+          enabled: false,
+          updatedAt: now,
+        },
+      });
+  }
+  await env.DEVICE_CHANNEL.getByName(deviceId)
+    .markCatalogChanged()
+    .catch(() => {});
+  return true;
 }
 
 async function revoke(

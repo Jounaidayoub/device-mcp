@@ -270,6 +270,15 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                       <span className="wrap-anywhere">
                         {devicePlatformLabel(device.platform)}
                       </span>
+                      {device.online &&
+                      device.mcpSummary &&
+                      device.mcpSummary.total > 0 ? (
+                        <span className="font-mono tabular-nums">
+                          {device.mcpSummary.enabled === device.mcpSummary.total
+                            ? `${device.mcpSummary.total} ${device.mcpSummary.total === 1 ? "MCP" : "MCPs"}`
+                            : `${device.mcpSummary.enabled} of ${device.mcpSummary.total} MCPs`}
+                        </span>
+                      ) : null}
                       {!device.online && (
                         <time dateTime={device.createdAt}>
                           Paired {formatDateTime(device.createdAt)}

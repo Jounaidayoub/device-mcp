@@ -714,3 +714,292 @@ describe("resolveDevice", () => {
     );
   });
 });
+
+describe("device MCP visibility settings API", () => {
+  it("reports mcpSummary on list, live metadata and disconnected overrides on detail, and enforces auth/validation", async () => {
+    const owner = await createUser("mcp-owner");
+    const other = await createUser("mcp-other");
+    const device = await registerDevice(owner.sessionToken, "mcp-box", "linux");
+    const legacy = await registerDevice(
+      owner.sessionToken,
+      "legacy-box",
+      "linux",
+    );
+    const revoked = await registerDevice(
+      owner.sessionToken,
+      "revoked-box",
+      "linux",
+    );
+    await SELF.fetch(`${BASE}/api/devices/${revoked.id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${owner.sessionToken}` },
+    });
+
+    expect((await SELF.fetch(`${BASE}/api/devices/${device.id}`)).status).toBe(
+      401,
+    );
+    expect(
+      (
+        await SELF.fetch(`${BASE}/api/devices/${device.id}/mcp-servers`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "alpha", enabled: false }),
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await SELF.fetch(`${BASE}/api/devices/${device.id}`, {
+          headers: { Authorization: `Bearer ${other.sessionToken}` },
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await SELF.fetch(`${BASE}/api/devices/${device.id}/mcp-servers`, {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${other.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: "alpha", enabled: false }),
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await SELF.fetch(`${BASE}/api/devices/${revoked.id}`, {
+          headers: { Authorization: `Bearer ${owner.sessionToken}` },
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await SELF.fetch(`${BASE}/api/devices/${revoked.id}/mcp-servers`, {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${owner.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: "alpha", enabled: false }),
+        })
+      ).status,
+    ).toBe(404);
+
+    for (const invalidBody of [
+      { name: "", enabled: false },
+      { name: "bad\nname", enabled: false },
+      { name: "alpha", enabled: "no" },
+      null,
+    ]) {
+      const response = await SELF.fetch(
+        `${BASE}/api/devices/${device.id}/mcp-servers`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${owner.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(invalidBody),
+        },
+      );
+      expect(response.status).toBe(400);
+    }
+
+    const offlineList = (await listDevices(owner.sessionToken)) as Array<{
+      id: string;
+      online: boolean;
+      mcpSummary: { total: number; enabled: number } | null;
+    }>;
+    expect(
+      offlineList.find((entry) => entry.id === device.id)?.mcpSummary,
+    ).toBeNull();
+
+    const wsLegacy = await connectDeviceChannel(legacy.id, {
+      id: legacy.id,
+      name: legacy.name,
+      platform: legacy.platform,
+      tools: [],
+    });
+    const scopedName = "@scope/github.mcp";
+    const ws = await connectDeviceChannel(device.id, {
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      tools: [
+        {
+          name: "alpha_ping",
+          description: "Ping alpha server",
+          inputSchema: { type: "object", properties: {} },
+        },
+        {
+          name: `${scopedName}_issues`,
+          description: "List issues",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+      mcpServers: [
+        {
+          name: scopedName,
+          title: "GitHub",
+          description: "Repository access",
+          hasInstructions: true,
+          instructionsSummary: "Use issues tool.",
+          tools: [`${scopedName}_issues`],
+        },
+        {
+          name: "alpha",
+          hasInstructions: false,
+          tools: ["alpha_ping"],
+        },
+      ],
+    });
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    const legacyStub = env.DEVICE_CHANNEL.getByName(legacy.id);
+    try {
+      await waitForOnline(stub, true);
+      await waitForOnline(legacyStub, true);
+
+      const initialList = (await listDevices(owner.sessionToken)) as Array<{
+        id: string;
+        mcpSummary: { total: number; enabled: number } | null;
+      }>;
+      expect(
+        initialList.find((entry) => entry.id === device.id)?.mcpSummary,
+      ).toEqual({ total: 2, enabled: 2 });
+      expect(
+        initialList.find((entry) => entry.id === legacy.id)?.mcpSummary,
+      ).toBeNull();
+
+      const legacyDetailResp = await SELF.fetch(
+        `${BASE}/api/devices/${legacy.id}`,
+        { headers: { Authorization: `Bearer ${owner.sessionToken}` } },
+      );
+      expect(legacyDetailResp.status).toBe(200);
+      expect(await legacyDetailResp.json()).toMatchObject({
+        id: legacy.id,
+        online: true,
+        mcpCatalogSupported: false,
+        mcpServers: [],
+      });
+
+      const disableScoped = await SELF.fetch(
+        `${BASE}/api/devices/${device.id}/mcp-servers`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${owner.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: scopedName, enabled: false }),
+        },
+      );
+      expect(disableScoped.status).toBe(200);
+      expect(await disableScoped.json()).toEqual({
+        name: scopedName,
+        enabled: false,
+      });
+      await waitForNotice(stub, true);
+
+      const disableGhost = await SELF.fetch(
+        `${BASE}/api/devices/${device.id}/mcp-servers`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${owner.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: "removed-server", enabled: false }),
+        },
+      );
+      expect(disableGhost.status).toBe(200);
+
+      const updatedList = (await listDevices(owner.sessionToken)) as Array<{
+        id: string;
+        mcpSummary: { total: number; enabled: number } | null;
+      }>;
+      expect(
+        updatedList.find((entry) => entry.id === device.id)?.mcpSummary,
+      ).toEqual({ total: 2, enabled: 1 });
+
+      const detailResp = await SELF.fetch(`${BASE}/api/devices/${device.id}`, {
+        headers: { Authorization: `Bearer ${owner.sessionToken}` },
+      });
+      expect(detailResp.status).toBe(200);
+      expect(detailResp.headers.get("Cache-Control")).toBe("no-store");
+      const detail = (await detailResp.json()) as {
+        online: boolean;
+        mcpCatalogSupported: boolean | null;
+        mcpServers: unknown[];
+      };
+      expect(detail.online).toBe(true);
+      expect(detail.mcpCatalogSupported).toBe(true);
+      expect(detail.mcpServers).toEqual([
+        {
+          name: scopedName,
+          title: "GitHub",
+          description: "Repository access",
+          hasInstructions: true,
+          instructionsSummary: "Use issues tool.",
+          connected: true,
+          enabled: false,
+          tools: [
+            { name: `${scopedName}_issues`, description: "List issues" },
+          ],
+        },
+        {
+          name: "alpha",
+          hasInstructions: false,
+          connected: true,
+          enabled: true,
+          tools: [{ name: "alpha_ping", description: "Ping alpha server" }],
+        },
+        {
+          name: "removed-server",
+          hasInstructions: false,
+          connected: false,
+          enabled: false,
+          tools: [],
+        },
+      ]);
+
+      const enableGhost = await SELF.fetch(
+        `${BASE}/api/devices/${device.id}/mcp-servers`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${owner.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: "removed-server", enabled: true }),
+        },
+      );
+      expect(enableGhost.status).toBe(200);
+
+      ws.close();
+      await waitForOnline(stub, false);
+
+      const offlineDetailResp = await SELF.fetch(
+        `${BASE}/api/devices/${device.id}`,
+        { headers: { Authorization: `Bearer ${owner.sessionToken}` } },
+      );
+      expect(offlineDetailResp.status).toBe(200);
+      expect(await offlineDetailResp.json()).toMatchObject({
+        online: false,
+        mcpCatalogSupported: null,
+        mcpServers: [
+          {
+            name: scopedName,
+            hasInstructions: false,
+            connected: false,
+            enabled: false,
+            tools: [],
+          },
+        ],
+      });
+    } finally {
+      ws.close();
+      wsLegacy.close();
+    }
+  });
+});

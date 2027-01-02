@@ -63,6 +63,64 @@ describe("protocol round-trip", () => {
     assert.equal(isProtocolMessage(message), true);
   });
 
+  it("round-trips hostChanged with mcpServers", () => {
+    const message = {
+      type: "hostChanged",
+      info: {
+        id: "00000000-0000-4000-8000-000000000001",
+        name: "host-a",
+        platform: "linux",
+        tools: [
+          {
+            name: "read",
+            description: "read a file",
+            inputSchema: { path: { type: "string" } },
+          },
+          {
+            name: "docs_search",
+            description: "search docs",
+            inputSchema: { type: "object", properties: {} },
+          },
+        ],
+        mcpServers: [
+          {
+            name: "docs",
+            title: "Docs",
+            description: "Documentation server",
+            hasInstructions: true,
+            instructionsSummary: "Use docs_search for API references.",
+            tools: ["docs_search"],
+          },
+        ],
+      },
+    };
+    const parsed = parseProtocolMessage(JSON.parse(JSON.stringify(message)));
+    assert.deepEqual(parsed, message);
+    assert.equal(isProtocolMessage(message), true);
+  });
+
+  it("round-trips hello with mcpServers", () => {
+    const message = {
+      type: "hello",
+      info: {
+        id: "00000000-0000-4000-8000-000000000001",
+        name: "host-a",
+        platform: "linux",
+        tools: [],
+        mcpServers: [
+          {
+            name: "empty",
+            hasInstructions: false,
+            tools: [],
+          },
+        ],
+      },
+    };
+    const parsed = parseProtocolMessage(JSON.parse(JSON.stringify(message)));
+    assert.deepEqual(parsed, message);
+    assert.equal(isProtocolMessage(message), true);
+  });
+
   it("round-trips call", () => {
     const message = {
       type: "call",
@@ -131,6 +189,48 @@ describe("invalid wire", () => {
         parseProtocolMessage({
           type: "hostChanged",
           info: { id: "x", name: "", platform: "linux", tools: [] },
+        }),
+      InvalidWireError,
+    );
+  });
+
+  it("rejects hostChanged with invalid mcpServers", () => {
+    const base = {
+      id: "00000000-0000-4000-8000-000000000001",
+      name: "host-a",
+      platform: "linux",
+      tools: [],
+    };
+    assert.throws(
+      () =>
+        parseProtocolMessage({
+          type: "hostChanged",
+          info: {
+            ...base,
+            mcpServers: [{ name: "", hasInstructions: false, tools: [] }],
+          },
+        }),
+      InvalidWireError,
+    );
+    assert.throws(
+      () =>
+        parseProtocolMessage({
+          type: "hostChanged",
+          info: {
+            ...base,
+            mcpServers: [{ name: "docs", hasInstructions: "yes", tools: [] }],
+          },
+        }),
+      InvalidWireError,
+    );
+    assert.throws(
+      () =>
+        parseProtocolMessage({
+          type: "hostChanged",
+          info: {
+            ...base,
+            mcpServers: [{ name: "docs", hasInstructions: false, tools: [""] }],
+          },
         }),
       InvalidWireError,
     );

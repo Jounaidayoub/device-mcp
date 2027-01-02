@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { JsonObject, ToolDefinition } from "@device-mcp/core";
 import {
@@ -840,5 +841,299 @@ describe("codemode gateway MCP integration", () => {
     );
     expect(text).not.toContain("tools.bravo.mcp_instructions");
     expect(cleared.sort()).toEqual(["d-a", "d-b", "d-long"]);
+  });
+
+  it("enforces per-device MCP server visibility across tools/list, search, calls, mcp_instructions, and legacy devices", async () => {
+    const user = await createUser("mcp-visibility");
+    const reg = await registerDevice(user.sessionToken, "vis-host", "linux");
+    const legacy = await registerDevice(
+      user.sessionToken,
+      "legacy-host",
+      "linux",
+    );
+    const row = await getDeviceRow(reg.id);
+    const userId = row.owner_id;
+    const hostCalls: Array<{ name: string; args: JsonObject }> = [];
+
+    const ws = await connectDeviceChannel(reg.id, {
+      id: reg.id,
+      name: reg.name,
+      platform: reg.platform,
+      tools: [
+        makeTool("bash", "Run bash", { command: { type: "string" } }, [
+          "command",
+        ]),
+        makeTool(
+          "mcp_instructions",
+          "Local MCP server guides on this device (alpha, beta). Call {} to list servers, {server} to read instructions.",
+          { server: { type: "string" } },
+        ),
+        makeTool("alpha_ping", "Alpha ping tool"),
+        makeTool("beta_secret", "Beta secret tool"),
+      ],
+      mcpServers: [
+        {
+          name: "alpha",
+          title: "Alpha",
+          hasInstructions: true,
+          instructionsSummary: "Alpha summary",
+          tools: ["alpha_ping"],
+        },
+        {
+          name: "beta",
+          title: "Beta",
+          hasInstructions: true,
+          instructionsSummary: "Beta summary",
+          tools: ["beta_secret"],
+        },
+      ],
+    });
+    ws.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data)) as {
+        type: string;
+        call?: { id: string; name: string; arguments: JsonObject };
+      };
+      if (msg.type !== "call" || !msg.call) return;
+      hostCalls.push({ name: msg.call.name, args: msg.call.arguments });
+      if (msg.call.name === "bash") {
+        ws.send(
+          JSON.stringify({
+            type: "result",
+            id: msg.call.id,
+            result: { content: [{ type: "text", text: "bash-ok" }] },
+          }),
+        );
+      } else if (msg.call.name === "mcp_instructions") {
+        const server = msg.call.arguments.server;
+        ws.send(
+          JSON.stringify({
+            type: "result",
+            id: msg.call.id,
+            result: {
+              content: [{ type: "text", text: `guide:${String(server ?? "")}` }],
+            },
+          }),
+        );
+      } else if (msg.call.name === "beta_secret") {
+        ws.send(
+          JSON.stringify({
+            type: "result",
+            id: msg.call.id,
+            result: { content: [{ type: "text", text: "beta-ok" }] },
+          }),
+        );
+      }
+    });
+
+    const wsLegacy = await connectDeviceChannel(legacy.id, {
+      id: legacy.id,
+      name: legacy.name,
+      platform: legacy.platform,
+      tools: [makeTool("legacy_ping", "Legacy ping")],
+    });
+    wsLegacy.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data)) as {
+        type: string;
+        call?: { id: string; name: string; arguments: JsonObject };
+      };
+      if (msg.type !== "call" || !msg.call) return;
+      wsLegacy.send(
+        JSON.stringify({
+          type: "result",
+          id: msg.call.id,
+          result: { content: [{ type: "text", text: "legacy-ok" }] },
+        }),
+      );
+    });
+
+    const stub = env.DEVICE_CHANNEL.getByName(reg.id);
+    const legacyStub = env.DEVICE_CHANNEL.getByName(legacy.id);
+    try {
+      await waitForOnline(stub, true);
+      await waitForOnline(legacyStub, true);
+
+      const initialDevices = await loadUserDevices(env, userId);
+      const initialList = await mcpJsonRpc(initialDevices, "tools/list");
+      const initialDesc = (
+        initialList.result as {
+          tools: Array<{ name: string; description: string }>;
+        }
+      ).tools[0]!.description;
+      expect(initialDesc).toContain("alpha_ping");
+      expect(initialDesc).toContain("beta_secret");
+      expect(initialDesc).toContain("(alpha, beta)");
+
+      const disableBeta = await SELF.fetch(
+        `${BASE}/api/devices/${reg.id}/mcp-servers`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${user.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: "beta", enabled: false }),
+        },
+      );
+      expect(disableBeta.status).toBe(200);
+      await waitForPendingNotice(stub, true);
+
+      const filteredDevices = await loadUserDevices(env, userId);
+      const filteredList = await mcpJsonRpc(filteredDevices, "tools/list");
+      const filteredDesc = (
+        filteredList.result as {
+          tools: Array<{ name: string; description: string }>;
+        }
+      ).tools[0]!.description;
+      expect(filteredDesc).toContain("alpha_ping");
+      expect(filteredDesc).not.toContain("beta_secret");
+      expect(filteredDesc).toContain(
+        "Local MCP server guides on this device (alpha).",
+      );
+      expect(filteredDesc).not.toContain("beta");
+
+      const inspectResp = await mcpJsonRpc(filteredDevices, "tools/call", {
+        name: "codemode",
+        arguments: {
+          code: `
+            const { devices } = await tools.list_devices();
+            const vis = devices.find((d) => d.id === ${JSON.stringify(reg.id)});
+            const foundBeta = search({ query: "beta", namespace: "vis-host" });
+            const listGuides = await tools["vis-host"].mcp_instructions({});
+            const alphaGuide = await tools["vis-host"].mcp_instructions({ server: "alpha" });
+            const legacyOut = await tools["legacy-host"].legacy_ping({});
+            return { toolCount: vis.toolCount, betaHits: foundBeta.items.length, listGuides, alphaGuide, legacyOut };
+          `,
+        },
+      });
+      const inspectResult = inspectResp.result as {
+        content: Array<{ type: "text"; text: string }>;
+        isError?: boolean;
+      };
+      expect(inspectResult.isError).toBeUndefined();
+      expect(inspectResult.content).toHaveLength(2);
+      expect(JSON.parse(inspectResult.content[0]!.text)).toEqual({
+        toolCount: 3,
+        betaHits: 0,
+        listGuides: {
+          servers: [
+            {
+              name: "alpha",
+              title: "Alpha",
+              hasInstructions: true,
+              summary: "Alpha summary",
+            },
+          ],
+        },
+        alphaGuide: "guide:alpha",
+        legacyOut: "legacy-ok",
+      });
+      expect(inspectResult.content[1]!.text).toContain("now 3 tools");
+      expect(hostCalls).toEqual([
+        { name: "mcp_instructions", args: { server: "alpha" } },
+      ]);
+
+      hostCalls.length = 0;
+      const blockedBetaCall = await mcpJsonRpc(filteredDevices, "tools/call", {
+        name: "codemode",
+        arguments: {
+          code: `return await tools["vis-host"].beta_secret({});`,
+        },
+      });
+      const blockedBetaResult = blockedBetaCall.result as {
+        content: Array<{ type: "text"; text: string }>;
+        isError?: boolean;
+      };
+      expect(blockedBetaResult.isError).toBe(true);
+      expect(blockedBetaResult.content[0]!.text).toMatch(/UnknownTool|not_found/);
+
+      const blockedBetaGuide = await mcpJsonRpc(filteredDevices, "tools/call", {
+        name: "codemode",
+        arguments: {
+          code: `return await tools["vis-host"].mcp_instructions({ server: "beta" });`,
+        },
+      });
+      const blockedBetaGuideResult = blockedBetaGuide.result as {
+        content: Array<{ type: "text"; text: string }>;
+        isError?: boolean;
+      };
+      expect(blockedBetaGuideResult.isError).toBe(true);
+      expect(blockedBetaGuideResult.content[0]!.text).toContain(
+        'Unknown MCP server "beta". Known servers: alpha.',
+      );
+      expect(hostCalls).toEqual([]);
+
+      const disableAlpha = await SELF.fetch(
+        `${BASE}/api/devices/${reg.id}/mcp-servers`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${user.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: "alpha", enabled: false }),
+        },
+      );
+      expect(disableAlpha.status).toBe(200);
+
+      const allHiddenDevices = await loadUserDevices(env, userId);
+      const allHiddenList = await mcpJsonRpc(allHiddenDevices, "tools/list");
+      const allHiddenDesc = (
+        allHiddenList.result as {
+          tools: Array<{ name: string; description: string }>;
+        }
+      ).tools[0]!.description;
+      expect(allHiddenDesc).not.toContain('tools["vis-host"].mcp_instructions');
+      expect(allHiddenDesc).toContain('tools["vis-host"].bash');
+
+      const bashResp = await mcpJsonRpc(allHiddenDevices, "tools/call", {
+        name: "codemode",
+        arguments: {
+          code: `return await tools["vis-host"].bash({ command: "echo hi" });`,
+        },
+      });
+      const bashResult = bashResp.result as {
+        content: Array<{ type: "text"; text: string }>;
+        isError?: boolean;
+      };
+      expect(bashResult.isError).toBeUndefined();
+      expect(bashResult.content[0]!.text).toBe("bash-ok");
+
+      const enableBeta = await SELF.fetch(
+        `${BASE}/api/devices/${reg.id}/mcp-servers`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${user.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: "beta", enabled: true }),
+        },
+      );
+      expect(enableBeta.status).toBe(200);
+
+      const reenabledDevices = await loadUserDevices(env, userId);
+      const reenabledResp = await mcpJsonRpc(reenabledDevices, "tools/call", {
+        name: "codemode",
+        arguments: {
+          code: `
+            const out = await tools["vis-host"].beta_secret({});
+            const guide = await tools["vis-host"].mcp_instructions({ server: "beta" });
+            return { out, guide };
+          `,
+        },
+      });
+      const reenabledResult = reenabledResp.result as {
+        content: Array<{ type: "text"; text: string }>;
+        isError?: boolean;
+      };
+      expect(reenabledResult.isError).toBeUndefined();
+      expect(JSON.parse(reenabledResult.content[0]!.text)).toEqual({
+        out: "beta-ok",
+        guide: "guide:beta",
+      });
+    } finally {
+      ws.close();
+      wsLegacy.close();
+    }
   });
 });
