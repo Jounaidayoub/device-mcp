@@ -58,6 +58,23 @@ async function checkCode(code: string, signal?: AbortSignal) {
 
 const checkWindowMs = 30_000
 
+type ApprovedSession = {
+  ownerId: string
+  baseline: ReadonlyMap<string, boolean>
+}
+
+function findNewlyOnlineDevice(
+  list: Device[] | undefined,
+  baseline: ReadonlyMap<string, boolean>
+): Device | undefined {
+  if (!list) return undefined
+  return list.find((device) => {
+    if (!device.online) return false
+    const previous = baseline.get(device.id)
+    return previous === undefined || previous === false
+  })
+}
+
 function DeviceCheck({
   ownerId,
   deviceId,
@@ -133,12 +150,57 @@ function DeviceCheck({
   )
 }
 
-function ApprovedPairing({ ownerId }: { ownerId: string }) {
+function ApprovedPairing({ ownerId, baseline }: ApprovedSession) {
   const heading = useRef<HTMLHeadingElement>(null)
   const id = useId()
+  const [startedAt] = useState(() => Date.now())
+  const [autoChecking, setAutoChecking] = useState(true)
   const [deviceId, setDeviceId] = useState("")
   const [check, setCheck] = useState<{ id: string; attempt: number }>()
-  const [onlineDevice, setOnlineDevice] = useState<string>()
+  const [manualOnlineDevice, setManualOnlineDevice] = useState<string>()
+
+  const autoPoll = useQuery({
+    ...devicesQuery(ownerId),
+    enabled: !manualOnlineDevice,
+    refetchOnMount: "always",
+    refetchOnReconnect: false,
+    refetchIntervalInBackground: true,
+    refetchInterval: (query) => {
+      if (manualOnlineDevice || !autoChecking) return false
+      if (Date.now() >= startedAt + checkWindowMs) return false
+      if (
+        query.state.error instanceof ApiError &&
+        query.state.error.status === 401
+      ) {
+        return false
+      }
+      if (
+        query.state.status === "success" &&
+        query.state.dataUpdatedAt >= startedAt &&
+        findNewlyOnlineDevice(query.state.data, baseline)
+      ) {
+        return false
+      }
+      return 2_000
+    },
+  })
+
+  const autoChecked = autoPoll.isSuccess && autoPoll.dataUpdatedAt >= startedAt
+  const matchedDevice = autoChecked
+    ? findNewlyOnlineDevice(autoPoll.data, baseline)
+    : undefined
+  const onlineDevice = manualOnlineDevice ?? matchedDevice?.name
+  const autoSignedOut =
+    autoPoll.error instanceof ApiError && autoPoll.error.status === 401
+
+  useEffect(() => {
+    if (onlineDevice) return
+    const timeout = window.setTimeout(
+      () => setAutoChecking(false),
+      checkWindowMs
+    )
+    return () => window.clearTimeout(timeout)
+  }, [onlineDevice])
 
   useEffect(() => {
     heading.current?.focus()
@@ -192,6 +254,24 @@ function ApprovedPairing({ ownerId }: { ownerId: string }) {
         </div>
         {!onlineDevice && (
           <>
+            {autoSignedOut ? (
+              <p className="text-sm text-muted-foreground" role="status">
+                Session expired. Open Devices to sign in.
+              </p>
+            ) : autoChecking ? (
+              <p
+                className="flex items-center gap-2 text-sm text-muted-foreground"
+                role="status"
+              >
+                <Spinner aria-hidden="true" />
+                Waiting for your device to come online…
+              </p>
+            ) : (
+              <p className="text-sm text-muted-foreground" role="status">
+                Automatic check ended. You can check by device ID below or open
+                Devices.
+              </p>
+            )}
             <Separator />
             <details>
               <summary className="text-link w-fit cursor-pointer">
@@ -243,7 +323,7 @@ function ApprovedPairing({ ownerId }: { ownerId: string }) {
                         key={check.attempt}
                         ownerId={ownerId}
                         deviceId={check.id}
-                        onOnline={setOnlineDevice}
+                        onOnline={setManualOnlineDevice}
                       />
                     )}
                   </div>
@@ -262,7 +342,7 @@ function PairForm({
   onApprove,
 }: {
   initialCode: string
-  onApprove: (ownerId: string) => void
+  onApprove: (approved: ApprovedSession) => void
 }) {
   const queryClient = useQueryClient()
   const codeId = useId()
@@ -334,11 +414,22 @@ function PairForm({
         )
         return
       }
+      const baseline = new Map<string, boolean>()
+      try {
+        const existing = await queryClient.fetchQuery(
+          devicesQuery(session.user.id)
+        )
+        for (const device of existing) {
+          baseline.set(device.id, device.online)
+        }
+      } catch {
+        baseline.clear()
+      }
       await request("/api/auth/device/approve", successResponse, {
         method: "POST",
         body: JSON.stringify({ userCode }),
       })
-      onApprove(session.user.id)
+      onApprove({ ownerId: session.user.id, baseline })
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         signInForCurrentPage(
@@ -452,9 +543,16 @@ function PairForm({
 
 export function PairPage({ initialCode }: { initialCode: string }) {
   const [platform, setPlatform] = useState(suggestedPlatform)
-  const [approvedOwnerId, setApprovedOwnerId] = useState<string>()
+  const [approved, setApproved] = useState<ApprovedSession>()
 
-  if (approvedOwnerId) return <ApprovedPairing ownerId={approvedOwnerId} />
+  if (approved) {
+    return (
+      <ApprovedPairing
+        ownerId={approved.ownerId}
+        baseline={approved.baseline}
+      />
+    )
+  }
 
   return (
     <Card frame="inset">
@@ -464,7 +562,7 @@ export function PairPage({ initialCode }: { initialCode: string }) {
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <PairForm initialCode={initialCode} onApprove={setApprovedOwnerId} />
+        <PairForm initialCode={initialCode} onApprove={setApproved} />
         {!initialCode && (
           <details>
             <summary className="text-link w-fit cursor-pointer">

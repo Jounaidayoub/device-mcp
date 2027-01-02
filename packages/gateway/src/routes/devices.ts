@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { DeviceInfo } from "@device-mcp/core";
 import { createGatewayActivity } from "../activity/observe";
 import { createAuth } from "../auth";
+import { probeDevice } from "../channelClient";
 import { createDb } from "../db";
 import {
   findDeviceByToken,
@@ -10,21 +10,16 @@ import {
   listActiveDevices,
   listDisabledMcpServersForDevice,
   listDisabledMcpServersForOwner,
+  listDisabledSkillsForDevice,
+  listDisabledSkillsForOwner,
   revokeDeviceById,
   revokeOwnedDevice,
   setOwnedDeviceMcpServerEnabled,
+  setOwnedDeviceSkillEnabled,
 } from "../devices";
-import { readGatewayConfig, type Env } from "../env";
+import { type Env } from "../env";
 
-interface ChannelStub {
-  describe(): Promise<DeviceInfo | null>;
-}
-
-interface ChannelNamespace {
-  getByName(id: string): ChannelStub;
-}
-
-const mcpServerSettingBody = z.object({
+const visibilitySettingBody = z.object({
   name: z
     .string()
     .min(1)
@@ -35,26 +30,6 @@ const mcpServerSettingBody = z.object({
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-async function probeDevice(env: Env, id: string): Promise<DeviceInfo | null> {
-  const channels = env.DEVICE_CHANNEL as unknown as ChannelNamespace;
-  const onlineTimeoutMs = readGatewayConfig(env).onlineProbeTimeoutMs;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), onlineTimeoutMs);
-  });
-  try {
-    return await Promise.race([
-      channels
-        .getByName(id)
-        .describe()
-        .catch(() => null),
-      timeout,
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function bearerToken(header: string | undefined): string {
@@ -68,9 +43,10 @@ deviceRoutes.get("/devices", async (c) => {
   const auth = createAuth(c.env, new URL(c.req.url).origin);
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!session) return c.json({ error: "unauthorized" }, 401);
-  const [devices, disabledByDevice] = await Promise.all([
+  const [devices, disabledMcpByDevice, disabledSkillsByDevice] = await Promise.all([
     listActiveDevices(c.env, session.user.id),
     listDisabledMcpServersForOwner(c.env, session.user.id),
+    listDisabledSkillsForOwner(c.env, session.user.id),
   ]);
   const infos = await Promise.all(
     devices.map((device) => probeDevice(c.env, device.id)),
@@ -78,7 +54,8 @@ deviceRoutes.get("/devices", async (c) => {
   return c.json(
     devices.map((device, index) => {
       const info = infos[index] ?? null;
-      const disabled = disabledByDevice.get(device.id) ?? new Set<string>();
+      const disabledMcp = disabledMcpByDevice.get(device.id) ?? new Set<string>();
+      const disabledSkills = disabledSkillsByDevice.get(device.id) ?? new Set<string>();
       return {
         id: device.id,
         name: device.name,
@@ -89,7 +66,15 @@ deviceRoutes.get("/devices", async (c) => {
           ? {
               total: info.mcpServers.length,
               enabled: info.mcpServers.filter(
-                (server) => !disabled.has(server.name),
+                (server) => !disabledMcp.has(server.name),
+              ).length,
+            }
+          : null,
+        skillSummary: info?.skills
+          ? {
+              total: info.skills.length,
+              enabled: info.skills.filter(
+                (skill) => !disabledSkills.has(skill.name),
               ).length,
             }
           : null,
@@ -109,9 +94,10 @@ deviceRoutes.get("/devices/:id", async (c) => {
     session.user.id,
   );
   if (!device) return c.json({ error: "not found" }, 404);
-  const [info, disabled] = await Promise.all([
+  const [info, disabledMcp, disabledSkills] = await Promise.all([
     probeDevice(c.env, device.id),
     listDisabledMcpServersForDevice(c.env, device.id),
+    listDisabledSkillsForDevice(c.env, device.id),
   ]);
   const toolsByName = new Map(
     (info?.tools ?? []).map((tool) => [tool.name, tool]),
@@ -127,15 +113,15 @@ deviceRoutes.get("/devices/:id", async (c) => {
         ? { instructionsSummary: server.instructionsSummary }
         : {}),
       connected: true,
-      enabled: !disabled.has(server.name),
+      enabled: !disabledMcp.has(server.name),
       tools: server.tools.map((toolName) => ({
         name: toolName,
         description: toolsByName.get(toolName)?.description ?? "",
       })),
     }));
-  const liveNames = new Set(liveServers.map((server) => server.name));
-  const disconnectedOverrides = [...disabled]
-    .filter((name) => !liveNames.has(name))
+  const liveServerNames = new Set(liveServers.map((server) => server.name));
+  const disconnectedMcpOverrides = [...disabledMcp]
+    .filter((name) => !liveServerNames.has(name))
     .sort(compareText)
     .map((name) => ({
       name,
@@ -144,6 +130,26 @@ deviceRoutes.get("/devices/:id", async (c) => {
       enabled: false,
       tools: [],
     }));
+  const liveSkills = [...(info?.skills ?? [])]
+    .sort((left, right) => compareText(left.name, right.name))
+    .map((skill) => ({
+      name: skill.name,
+      description: skill.description,
+      connected: true,
+      enabled: !disabledSkills.has(skill.name),
+      files: skill.files.map((file) => ({ path: file.path, size: file.size })),
+    }));
+  const liveSkillNames = new Set(liveSkills.map((skill) => skill.name));
+  const disconnectedSkillOverrides = [...disabledSkills]
+    .filter((name) => !liveSkillNames.has(name))
+    .sort(compareText)
+    .map((name) => ({
+      name,
+      description: "",
+      connected: false,
+      enabled: false,
+      files: [],
+    }));
   return c.json({
     id: device.id,
     name: device.name,
@@ -151,7 +157,9 @@ deviceRoutes.get("/devices/:id", async (c) => {
     createdAt: device.createdAt,
     online: info !== null,
     mcpCatalogSupported: info === null ? null : info.mcpServers !== undefined,
-    mcpServers: [...liveServers, ...disconnectedOverrides],
+    mcpServers: [...liveServers, ...disconnectedMcpOverrides],
+    skillCatalogSupported: info === null ? null : info.skills !== undefined,
+    skills: [...liveSkills, ...disconnectedSkillOverrides],
   });
 });
 
@@ -160,13 +168,35 @@ deviceRoutes.patch("/devices/:id/mcp-servers", async (c) => {
   const auth = createAuth(c.env, new URL(c.req.url).origin);
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!session) return c.json({ error: "unauthorized" }, 401);
-  const body = mcpServerSettingBody.safeParse(
+  const body = visibilitySettingBody.safeParse(
     await c.req.json().catch(() => null),
   );
   if (!body.success) {
     return c.json({ error: "name and enabled are required" }, 400);
   }
   const updated = await setOwnedDeviceMcpServerEnabled(
+    c.env,
+    c.req.param("id"),
+    session.user.id,
+    body.data.name,
+    body.data.enabled,
+  );
+  if (!updated) return c.json({ error: "not found" }, 404);
+  return c.json({ name: body.data.name, enabled: body.data.enabled });
+});
+
+deviceRoutes.patch("/devices/:id/skills", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const auth = createAuth(c.env, new URL(c.req.url).origin);
+  const session = await auth.api.getSession({ headers: c.req.raw.headers });
+  if (!session) return c.json({ error: "unauthorized" }, 401);
+  const body = visibilitySettingBody.safeParse(
+    await c.req.json().catch(() => null),
+  );
+  if (!body.success) {
+    return c.json({ error: "name and enabled are required" }, 400);
+  }
+  const updated = await setOwnedDeviceSkillEnabled(
     c.env,
     c.req.param("id"),
     session.user.id,

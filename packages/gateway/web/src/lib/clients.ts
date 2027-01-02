@@ -36,7 +36,7 @@ const publicClientSchema = z.object({
     ),
 })
 
-async function fetchClientNames(
+export async function fetchClientNames(
   clientIds: string[],
   signal?: AbortSignal
 ): Promise<Record<string, string>> {

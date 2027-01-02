@@ -5,10 +5,13 @@ import type { JsonObject, ToolDefinition } from "@device-mcp/core";
 import {
   buildTools,
   CODE_MODE_USAGE_HINT,
+  createGatewaySkillsExtension,
   GATEWAY_INSTRUCTIONS,
   loadUserDevices,
   resolveDevice,
   serveMcp,
+  skillEntryUri,
+  skillFileUri,
   type Device,
   type UserDevices,
 } from "../src/mcp/index.js";
@@ -70,25 +73,51 @@ async function mcpJsonRpc(
   devices: UserDevices,
   method: string,
   params: Record<string, unknown> = {},
+  protocolVersion?: string,
 ): Promise<Record<string, unknown>> {
+  const controller = new AbortController();
+  const isModern = protocolVersion === "2026-07-28";
+  const bodyParams = isModern
+    ? {
+        ...params,
+        _meta: {
+          ...((params._meta as Record<string, unknown> | undefined) ?? {}),
+          "io.modelcontextprotocol/protocolVersion": protocolVersion,
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      }
+    : params;
   const request = new Request(`${BASE}/mcp`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
+      ...(protocolVersion
+        ? {
+            "MCP-Protocol-Version": protocolVersion,
+            ...(isModern ? { "Mcp-Method": method } : {}),
+          }
+        : {}),
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
       method,
-      params,
+      params: bodyParams,
     }),
   });
-  const response = await serveMcp(buildTools(devices), request, {
-    token: "test-token",
-    clientId: "test-client",
-    scopes: [],
-  });
+  const response = await serveMcp(
+    {
+      tools: buildTools(devices),
+      skillsExtension: createGatewaySkillsExtension(devices, controller.signal),
+    },
+    request,
+    {
+      token: "test-token",
+      clientId: "test-client",
+      scopes: [],
+    },
+  );
   expect(response.status).toBe(200);
   return (await response.json()) as Record<string, unknown>;
 }
@@ -120,15 +149,9 @@ describe("codemode gateway MCP integration", () => {
     expect(result.instructions).toContain("tools.list_devices()");
     expect(result.instructions).toContain("search(query)");
     expect(result.instructions).toContain("search({ namespace })");
-    expect(result.instructions).toContain(
-      "tools.<namespace>.mcp_instructions({})",
-    );
-    expect(result.instructions).toContain(
-      "tools.<namespace>.mcp_instructions({ server })",
-    );
-    expect(result.instructions).toContain("truncated or spilled");
-    expect(result.instructions).toContain("Prefer an explicit `return`");
-    expect(result.instructions).toContain("await Promise.allSettled(...)");
+    expect(result.instructions).toContain("tools.<ns>.mcp_instructions({})");
+    expect(result.instructions).toContain("tools.read_skill({ name })");
+    expect(result.instructions).toContain("tools.list_skills()");
     expect(result.instructions).not.toContain("dynamic-device-name");
     expect(result.instructions).not.toContain("dynamic-device-id");
     expect(result.instructions).not.toContain("dynamic_tool");
@@ -141,15 +164,10 @@ describe("codemode gateway MCP integration", () => {
     ).tools[0]!.description;
     expect(CODE_MODE_USAGE_HINT.length).toBeLessThanOrEqual(250);
     expect(description).toContain(CODE_MODE_USAGE_HINT);
-    expect(description).toContain("Usage:");
     expect(description).toContain("tools.list_devices()");
-    expect(description).toContain("search({ namespace })");
-    expect(description).toContain("partial");
-    expect(description).toContain("tools.<namespace>.mcp_instructions({})");
     expect(description).toContain(
-      "Run JavaScript in a confined Code Mode runtime",
+      "Run plain JavaScript in a confined Code Mode runtime",
     );
-    expect(description).toContain("Prefer an explicit `return`");
     expect(description).toContain("Promise.allSettled");
   });
 
@@ -197,6 +215,8 @@ describe("codemode gateway MCP integration", () => {
           online: false,
           namespace: null,
           toolCount: 0,
+          mcpServerCount: 0,
+          skillCount: 0,
         },
       ],
     });
@@ -448,33 +468,22 @@ describe("codemode gateway MCP integration", () => {
       name: "workstation",
       platform: "linux",
       online: true,
-      tools: [
-        makeTool(
-          "mcp_instructions",
-          "Local MCP server guides on this device (browse). Call {} to list servers, {server} to read instructions.",
-          { server: { type: "string" } },
-        ),
-        ...manyTools,
+      tools: [...manyTools],
+      mcpServers: [
+        {
+          name: "browse",
+          hasInstructions: true,
+          instructionsSummary: "Browse guide",
+          tools: [],
+        },
       ],
       async call(name, args) {
         calls.push({ name, args });
-        if (args.server === "browse") {
-          return { content: [{ type: "text", text: "browse full guide" }] };
-        }
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify([
-                {
-                  name: "browse",
-                  hasInstructions: true,
-                  summary: "Browse guide",
-                },
-              ]),
-            },
-          ],
-        };
+        return { content: [{ type: "text", text: "unexpected" }] };
+      },
+      async readMcpInstructions(server) {
+        calls.push({ name: "mcp_instructions", args: { server } });
+        return { content: [{ type: "text", text: "browse full guide" }] };
       },
     };
 
@@ -508,17 +517,18 @@ describe("codemode gateway MCP integration", () => {
     expect(result.isError).toBeUndefined();
     expect(JSON.parse(result.content[0]!.text)).toEqual({
       foundPath: "tools.workstation.mcp_instructions",
-      list: JSON.stringify([
-        {
-          name: "browse",
-          hasInstructions: true,
-          summary: "Browse guide",
-        },
-      ]),
+      list: {
+        servers: [
+          {
+            name: "browse",
+            hasInstructions: true,
+            summary: "Browse guide",
+          },
+        ],
+      },
       full: "browse full guide",
     });
     expect(calls).toEqual([
-      { name: "mcp_instructions", args: {} },
       { name: "mcp_instructions", args: { server: "browse" } },
     ]);
   });
@@ -685,7 +695,7 @@ describe("codemode gateway MCP integration", () => {
         out: "fresh:ready",
       });
       expect(result.content[1]!.text).toContain(
-        'Catalog changed: device "reload-host" tools updated',
+        'Catalog changed: device "reload-host" updated',
       );
       expect(result.content[1]!.text).toContain("await tools.list_devices()");
       expect(result.content[1]!.text).toContain(
@@ -779,12 +789,10 @@ describe("codemode gateway MCP integration", () => {
       name,
       platform: "linux",
       online: true,
-      tools: [
-        makeTool("ping", "Ping"),
-        ...(withInstructions
-          ? [makeTool("mcp_instructions", "Local MCP guides")]
-          : []),
-      ],
+      tools: [makeTool("ping", "Ping")],
+      mcpServers: withInstructions
+        ? [{ name: "docs", hasInstructions: true, tools: [] }]
+        : [],
       async call() {
         return { content: [{ type: "text", text: "ok" }] };
       },
@@ -825,13 +833,13 @@ describe("codemode gateway MCP integration", () => {
       result.content[1]!.type === "text" ? result.content[1]!.text : "";
     expect(text).toContain("await tools.list_devices()");
     expect(text).toContain(
-      'Catalog changed: device "alpha" tools updated (now 2 tools).',
+      'Catalog changed: device "alpha" updated (now 1 tool).',
     );
     expect(text).toContain(
-      'Catalog changed: device "bravo" tools updated (now 1 tool).',
+      'Catalog changed: device "bravo" updated (now 1 tool).',
     );
     expect(text).toContain(
-      `Catalog changed: device ${JSON.stringify(longName.slice(0, 45) + "...")} tools updated`,
+      `Catalog changed: device ${JSON.stringify(longName.slice(0, 45) + "...")} updated`,
     );
     expect(text).not.toContain('"zulu"');
     expect(text).toContain("1 more device(s) updated");
@@ -1012,7 +1020,7 @@ describe("codemode gateway MCP integration", () => {
       expect(inspectResult.isError).toBeUndefined();
       expect(inspectResult.content).toHaveLength(2);
       expect(JSON.parse(inspectResult.content[0]!.text)).toEqual({
-        toolCount: 3,
+        toolCount: 2,
         betaHits: 0,
         listGuides: {
           servers: [
@@ -1027,7 +1035,7 @@ describe("codemode gateway MCP integration", () => {
         alphaGuide: "guide:alpha",
         legacyOut: "legacy-ok",
       });
-      expect(inspectResult.content[1]!.text).toContain("now 3 tools");
+      expect(inspectResult.content[1]!.text).toContain("now 2 tools");
       expect(hostCalls).toEqual([
         { name: "mcp_instructions", args: { server: "alpha" } },
       ]);
@@ -1135,5 +1143,309 @@ describe("codemode gateway MCP integration", () => {
       ws.close();
       wsLegacy.close();
     }
+  });
+
+  it("exposes skills over both SEP-2640 and Code Mode with visibility enforcement and pagination", async () => {
+    const user = await createUser("skills-e2e");
+    const regA = await registerDevice(user.sessionToken, "alpha", "linux");
+    const regB = await registerDevice(user.sessionToken, "beta", "darwin");
+    const rowA = await getDeviceRow(regA.id);
+    const userId = rowA.owner_id;
+    const digest = `sha256:${"a".repeat(64)}`;
+    const longBody = "X".repeat(20_000);
+    const skillFiles = {
+      "SKILL.md": `# Code Review\n${longBody}`,
+      "references/checklist.md": "Check edge cases.",
+    };
+    const alphaSkills = [
+      {
+        name: "code-review",
+        description: "Review changes carefully.",
+        frontmatter: {
+          name: "code-review",
+          description: "Review changes carefully.",
+          license: "MIT",
+        },
+        baseDir: "/home/dev/.config/device-mcp/skills/code-review",
+        files: [
+          { path: "SKILL.md", size: skillFiles["SKILL.md"].length, digest },
+          {
+            path: "references/checklist.md",
+            size: skillFiles["references/checklist.md"].length,
+            digest,
+          },
+        ],
+      },
+      {
+        name: "shared-skill",
+        description: "Shared alpha skill.",
+        frontmatter: {
+          name: "shared-skill",
+          description: "Shared alpha skill.",
+        },
+        baseDir: "/home/dev/.config/device-mcp/skills/shared-skill",
+        files: [{ path: "SKILL.md", size: 12, digest }],
+      },
+    ];
+    const betaSkills = [
+      {
+        name: "shared-skill",
+        description: "Shared beta skill.",
+        frontmatter: {
+          name: "shared-skill",
+          description: "Shared beta skill.",
+        },
+        baseDir: "/Users/dev/.config/device-mcp/skills/shared-skill",
+        files: [{ path: "SKILL.md", size: 11, digest }],
+      },
+    ];
+    const wsA = await connectDeviceChannel(regA.id, {
+      id: regA.id,
+      name: "alpha",
+      platform: "linux",
+      tools: [makeTool("bash", "Run shell command")],
+      skills: alphaSkills,
+    });
+    const wsB = await connectDeviceChannel(regB.id, {
+      id: regB.id,
+      name: "beta",
+      platform: "darwin",
+      tools: [makeTool("bash", "Run shell command")],
+      skills: betaSkills,
+    });
+    const wireA = (msg: {
+      type: string;
+      call?: { id: string; name: string; arguments: JsonObject };
+    }) => {
+      if (msg.type !== "call" || !msg.call) return;
+      const skill = String(msg.call.arguments.skill ?? "");
+      const filePath = String(msg.call.arguments.path ?? "");
+      const content =
+        skill === "code-review"
+          ? skillFiles[filePath as keyof typeof skillFiles]
+          : "shared-alpha";
+      wsA.send(
+        JSON.stringify({
+          type: "result",
+          id: msg.call.id,
+          result: {
+            content: [{ type: "text", text: content ?? "" }],
+            structuredContent: {
+              skill,
+              path: filePath,
+              content: content ?? "",
+              encoding: "utf8",
+              mimeType: "text/markdown",
+              size: (content ?? "").length,
+              digest,
+            },
+          },
+        }),
+      );
+    };
+    wsA.addEventListener("message", (event) => {
+      wireA(JSON.parse(String(event.data)));
+    });
+    wsB.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data)) as {
+        type: string;
+        call?: { id: string; name: string; arguments: JsonObject };
+      };
+      if (msg.type !== "call" || !msg.call) return;
+      wsB.send(
+        JSON.stringify({
+          type: "result",
+          id: msg.call.id,
+          result: {
+            content: [{ type: "text", text: "shared-beta" }],
+            structuredContent: {
+              skill: String(msg.call.arguments.skill ?? ""),
+              path: String(msg.call.arguments.path ?? ""),
+              content: "shared-beta",
+              encoding: "utf8",
+              mimeType: "text/markdown",
+              size: 11,
+              digest,
+            },
+          },
+        }),
+      );
+    });
+    try {
+      const stubA = env.DEVICE_CHANNEL.getByName(regA.id);
+      const stubB = env.DEVICE_CHANNEL.getByName(regB.id);
+      await Promise.all([waitForOnline(stubA, true), waitForOnline(stubB, true)]);
+
+      const devices = await loadUserDevices(env, userId);
+
+      const initResp = await mcpJsonRpc(devices, "initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "test-client", version: "0.0.1" },
+      });
+      const initCaps = (
+        initResp.result as {
+          capabilities?: { extensions?: Record<string, unknown> };
+        }
+      ).capabilities;
+      expect(initCaps?.extensions).toHaveProperty("io.modelcontextprotocol/skills");
+
+      const listResp = await mcpJsonRpc(devices, "tools/list");
+      const desc = (
+        listResp.result as { tools: Array<{ description: string }> }
+      ).tools[0]!.description;
+      expect(desc).toContain("## Available skills");
+      expect(desc).toContain("- code-review (alpha) - Review changes carefully.");
+      expect(desc).toContain("tools.list_skills(");
+      expect(desc).toContain("tools.read_skill(");
+
+      const legacyProtoList = await mcpJsonRpc(devices, "skills/list", {});
+      const legacyProtoListResult = legacyProtoList.result as {
+        skills: Array<{ uri: string; frontmatter: Record<string, unknown> }>;
+      };
+      expect(legacyProtoListResult.skills.map((s) => s.uri)).toEqual(
+        [
+          skillEntryUri(regA.id, "code-review"),
+          skillEntryUri(regA.id, "shared-skill"),
+          skillEntryUri(regB.id, "shared-skill"),
+        ].sort(),
+      );
+
+      const protoList = await mcpJsonRpc(devices, "skills/list", {}, "2026-07-28");
+      const protoListResult = protoList.result as {
+        cacheScope: string;
+        ttlMs: number;
+        skills: Array<{ uri: string; frontmatter: Record<string, unknown> }>;
+      };
+      expect(protoListResult.cacheScope).toBe("private");
+      expect(protoListResult.ttlMs).toBe(60_000);
+      expect(protoListResult.skills.map((s) => s.uri)).toEqual(
+        [
+          skillEntryUri(regA.id, "code-review"),
+          skillEntryUri(regA.id, "shared-skill"),
+          skillEntryUri(regB.id, "shared-skill"),
+        ].sort(),
+      );
+
+      const protoGet = await mcpJsonRpc(devices, "skills/get", {
+        uri: skillEntryUri(regA.id, "code-review"),
+      });
+      expect(
+        (protoGet.result as { skill: { frontmatter: { license: string } } })
+          .skill.frontmatter.license,
+      ).toBe("MIT");
+
+      const protoRead = await mcpJsonRpc(devices, "resources/read", {
+        uri: skillFileUri(regA.id, "code-review", "references/checklist.md"),
+      });
+      expect(
+        (
+          protoRead.result as {
+            contents: Array<{ text: string; uri: string }>;
+          }
+        ).contents[0]?.text,
+      ).toBe("Check edge cases.");
+
+      const cmResp = await mcpJsonRpc(devices, "tools/call", {
+        name: "codemode",
+        arguments: {
+          code: `
+            const { devices } = await tools.list_devices();
+            const { skills } = await tools.list_skills({ query: "review" });
+            const page1 = await tools.read_skill({ name: "code-review", limit: 100 });
+            const page2 = await tools.read_skill({ name: "code-review", offset: 100, limit: 50 });
+            const ref = await tools.read_skill({ name: "code-review", file: "references/checklist.md" });
+            const betaShared = await tools.read_skill({ name: "shared-skill", device: "beta" });
+            return {
+              alphaSkillCount: devices.find((d) => d.name === "alpha").skillCount,
+              listed: skills.map((s) => s.name),
+              page1Truncated: page1.truncated,
+              nextOffset: page1.nextOffset,
+              page2Len: page2.content.length,
+              ref: ref.content,
+              betaShared: betaShared.content,
+            };
+          `,
+        },
+      });
+      const cmResult = cmResp.result as {
+        content: Array<{ type: "text"; text: string }>;
+        isError?: boolean;
+      };
+      expect(cmResult.isError).toBeUndefined();
+      expect(JSON.parse(cmResult.content[0]!.text)).toEqual({
+        alphaSkillCount: 2,
+        listed: ["code-review"],
+        page1Truncated: true,
+        nextOffset: 100,
+        page2Len: 50,
+        ref: "Check edge cases.",
+        betaShared: "shared-beta",
+      });
+
+      const ambigResp = await mcpJsonRpc(devices, "tools/call", {
+        name: "codemode",
+        arguments: {
+          code: `return await tools.read_skill({ name: "shared-skill" });`,
+        },
+      });
+      expect((ambigResp.result as { isError?: boolean }).isError).toBe(true);
+      expect(
+        (ambigResp.result as { content: Array<{ text: string }> }).content[0]!.text,
+      ).toContain("exists on multiple devices");
+
+      const disableRes = await SELF.fetch(
+        `${BASE}/api/devices/${regA.id}/skills`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${user.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: "code-review", enabled: false }),
+        },
+      );
+      expect(disableRes.status).toBe(200);
+
+      const hiddenDevices = await loadUserDevices(env, userId);
+      const hiddenList = await mcpJsonRpc(hiddenDevices, "skills/list", {});
+      expect(
+        (
+          hiddenList.result as { skills: Array<{ uri: string }> }
+        ).skills.some((s) => s.uri === skillEntryUri(regA.id, "code-review")),
+      ).toBe(false);
+      const hiddenRead = await mcpJsonRpc(hiddenDevices, "resources/read", {
+        uri: skillFileUri(regA.id, "code-review", "SKILL.md"),
+      });
+      expect(hiddenRead).toHaveProperty("error");
+      const hiddenCm = await mcpJsonRpc(hiddenDevices, "tools/call", {
+        name: "codemode",
+        arguments: {
+          code: `return await tools.read_skill({ name: "code-review" });`,
+        },
+      });
+      expect((hiddenCm.result as { isError?: boolean }).isError).toBe(true);
+    } finally {
+      wsA.close();
+      wsB.close();
+    }
+  });
+
+  it("does not crash in buildTools catch block when activity is undefined", async () => {
+    const tool = buildTools(makeUserDevices([]))[0]!;
+    const result = await tool.handler(
+      { code: "return 1;" },
+      new AbortController().signal,
+    );
+    expect(result.isError).toBeUndefined();
+    const brokenDevices: UserDevices = {
+      list: () => {
+        throw new Error("boom");
+      },
+      resolve: () => {
+        throw new Error("boom");
+      },
+    };
+    expect(() => buildTools(brokenDevices)).toThrow("boom");
   });
 });

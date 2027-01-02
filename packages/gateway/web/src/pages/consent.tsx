@@ -1,3 +1,4 @@
+import { AppWindowIcon, TriangleAlertIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -12,6 +13,7 @@ import {
 import { Field, FieldGroup } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, request, requireSession } from "@/lib/api"
+import { clientLogoForName, fetchClientNames } from "@/lib/clients"
 import { authRedirect, consentDecision } from "@/lib/schemas"
 
 export function ConsentPage() {
@@ -19,7 +21,12 @@ export function ConsentPage() {
   const [pending, setPending] = useState<"allow" | "deny" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
+  const [clientName, setClientName] = useState<string>()
   const oauthQuery = location.search.slice(1)
+  const clientId = oauthQuery
+    ? (new URLSearchParams(oauthQuery).get("client_id") ?? "")
+    : ""
+  const clientLogo = clientLogoForName(clientName)
   const disabled = checkingSession || pending !== null
 
   const missingRequest = !oauthQuery && !checkingSession
@@ -40,6 +47,19 @@ export function ConsentPage() {
       })
     return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    if (!clientId) return
+    const controller = new AbortController()
+    fetchClientNames([clientId], controller.signal)
+      .then((names) => {
+        if (!controller.signal.aborted) {
+          setClientName(names[clientId])
+        }
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [clientId])
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -89,6 +109,39 @@ export function ConsentPage() {
       <CardContent>
         <form onSubmit={handleSubmit}>
           <FieldGroup>
+            {clientId ? (
+              <div className="flex items-center gap-3 rounded-lg border bg-muted/40 px-3 py-2.5">
+                {clientLogo ? (
+                  <span
+                    aria-hidden="true"
+                    className="size-5 shrink-0 bg-current mask-contain mask-center mask-no-repeat"
+                    style={{ maskImage: `url("${clientLogo}")` }}
+                  />
+                ) : (
+                  <AppWindowIcon
+                    aria-hidden="true"
+                    className="size-5 shrink-0 text-muted-foreground"
+                  />
+                )}
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <bdi className="text-sm font-medium wrap-anywhere">
+                    {clientName ?? "Unnamed app"}
+                  </bdi>
+                  {clientName ? (
+                    <span className="text-xs text-muted-foreground">
+                      Unverified name
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+            <Alert role="note">
+              <TriangleAlertIcon aria-hidden="true" />
+              <AlertDescription>
+                Authorizing grants this app access to run commands, read or edit
+                files, and use MCP servers and skills on your connected devices.
+              </AlertDescription>
+            </Alert>
             {error ? (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>

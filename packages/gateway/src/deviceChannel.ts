@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import {
   DEVICE_REPLACED_CLOSE_CODE,
+  DEVICE_REVOKED_CLOSE_CODE,
   DeviceIdentityMismatchError,
   DeviceOfflineError,
   InvalidWireError,
@@ -74,7 +75,11 @@ function closeReason(message: string): string {
 
 async function catalogSignature(info: DeviceInfo): Promise<string> {
   const data = new TextEncoder().encode(
-    JSON.stringify({ tools: info.tools, mcpServers: info.mcpServers ?? [] }),
+    JSON.stringify({
+      tools: info.tools,
+      mcpServers: info.mcpServers ?? [],
+      skills: info.skills ?? [],
+    }),
   );
   const hash = await crypto.subtle.digest("SHA-256", data);
   return new Uint8Array(hash).toHex();
@@ -498,7 +503,7 @@ export class DeviceChannel extends DurableObject<Env> {
     this.failPending(new DeviceOfflineError(this.deviceId()));
     for (const ws of this.ctx.getWebSockets()) {
       try {
-        ws.close(4001, "device revoked");
+        ws.close(DEVICE_REVOKED_CLOSE_CODE, "device revoked");
       } catch {}
     }
     await this.markDisconnected().catch(() => {});

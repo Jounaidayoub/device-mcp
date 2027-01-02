@@ -30,10 +30,14 @@ export async function request<Schema extends z.ZodType>(
   })
   let data: unknown
   if (response.status !== 204) {
-    data = await response.json().catch((cause: unknown) => {
-      if (options?.signal?.aborted) throw cause
-      return invalidJson
-    })
+    const text = await response.text()
+    if (text) {
+      try {
+        data = JSON.parse(text)
+      } catch {
+        data = invalidJson
+      }
+    }
   }
   if (!response.ok) {
     const { data: error } = errorResponse.safeParse(data)

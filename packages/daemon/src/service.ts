@@ -3,11 +3,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { RpcError, type AuthorizationDetails, type ConnectOptions, type DaemonHandlers, type DaemonLog, type DaemonStatus } from "@device-mcp/client";
 import { DeviceAuthRejectedError } from "@device-mcp/core";
-import { connectDevice, createDeviceHost, createFileHistory, createHostActivity, hostActivityLevelSchema, startMcpCatalog, type DeviceConnectionHandle, type DeviceHost, type McpCatalog } from "@device-mcp/host";
+import { connectDevice, createDeviceHost, createFileHistory, createHostActivity, hostActivityLevelSchema, startMcpCatalog, startSkillCatalog, type DeviceConnectionHandle, type DeviceHost, type McpCatalog, type SkillCatalog } from "@device-mcp/host";
 import { assertVerificationUrl, DEFAULT_CLIENT_ID, pollForSessionToken, requestDeviceCode, signOut } from "./auth.js";
 import {
   defaultGatewayUrl, deviceRuntimeConfigFromEnv, isRegisteredCredential, mcpConfigPath, normalizeGatewayUrl,
-  readCredentialFile, readDaemonState, readMcpServers, writeCredential, writeDaemonState,
+  readCredentialFile, readDaemonState, readMcpServers, skillsDir, writeCredential, writeDaemonState,
   type DaemonState, type DeviceRuntimeConfig, type StoredCredential,
 } from "./config.js";
 import { registerDevice, revokeSelf, type RegisteredDevice } from "./register.js";
@@ -26,6 +26,7 @@ interface Connection {
   fatal: Error | null;
   host: DeviceHost | null;
   catalog: McpCatalog | null;
+  skillCatalog: SkillCatalog | null;
   handle: DeviceConnectionHandle | null;
   release: Promise<void> | null;
   cleanup: Promise<void> | null;
@@ -149,11 +150,20 @@ export class DaemonService {
 
   private reloadCatalog(): void {
     const catalog = this.connection?.catalog;
-    if (!catalog || this.stopping) return;
-    void catalog.reload().then(
-      () => { if (!this.stopping) this.emit("mcp-reloaded"); },
-      () => { if (!this.stopping) this.emit("mcp-config-error"); },
-    );
+    const skillCatalog = this.connection?.skillCatalog;
+    if (this.stopping || (!catalog && !skillCatalog)) return;
+    if (catalog) {
+      void catalog.reload().then(
+        (ok) => { if (!this.stopping) this.emit(ok ? "mcp-reloaded" : "mcp-config-error"); },
+        () => { if (!this.stopping) this.emit("mcp-config-error"); },
+      );
+    }
+    if (skillCatalog) {
+      void skillCatalog.reload().then(
+        (result) => { if (!this.stopping) this.emit(result.ok ? "skills-reloaded" : "skills-error"); },
+        () => { if (!this.stopping) this.emit("skills-error"); },
+      );
+    }
   }
 
   async load(): Promise<void> {
@@ -233,10 +243,18 @@ export class DaemonService {
   private releaseResources(conn: Connection): Promise<void> {
     const host = conn.host;
     const catalog = conn.catalog;
-    if (!host && !catalog) return conn.release ?? Promise.resolve();
+    const skillCatalog = conn.skillCatalog;
+    if (!host && !catalog && !skillCatalog) return conn.release ?? Promise.resolve();
     conn.host = null;
     conn.catalog = null;
-    conn.release = Promise.resolve().then(() => host?.close ? host.close() : catalog?.close()).catch(() => {
+    conn.skillCatalog = null;
+    conn.release = Promise.resolve().then(async () => {
+      if (host?.close) {
+        await host.close();
+        return;
+      }
+      await Promise.all([catalog?.close(), skillCatalog?.close()]);
+    }).catch(() => {
       this.emit("mcp-shutdown-error");
     });
     return conn.release;
@@ -295,9 +313,16 @@ export class DaemonService {
       });
       conn.catalog = catalog;
       if (this.stale(conn)) return void (await this.releaseResources(conn));
+      const skillCatalog = await startSkillCatalog({
+        dir: skillsDir(),
+        signal: conn.controller.signal,
+        activity,
+      });
+      conn.skillCatalog = skillCatalog;
+      if (this.stale(conn)) return void (await this.releaseResources(conn));
       const host = createDeviceHost({
         id: credential.deviceId, name: credential.deviceName ?? hostname(), cwd: this.runtime.cwd,
-        mcpCatalog: catalog, maxInlineOutputBytes: this.runtime.maxInlineOutputBytes, activity,
+        mcpCatalog: catalog, skillCatalog, maxInlineOutputBytes: this.runtime.maxInlineOutputBytes, activity,
         ...(this.runtime.spillDir !== undefined ? { spillDir: this.runtime.spillDir } : {}),
       });
       conn.host = host;
@@ -331,7 +356,7 @@ export class DaemonService {
     const conn: Connection = {
       key, gatewayUrl: credential.gatewayUrl, controller: new AbortController(), started: Promise.resolve(),
       available: Promise.withResolvers<Availability>(), connected: false, closed: false, fatal: null,
-      host: null, catalog: null, handle: null, release: null, cleanup: null,
+      host: null, catalog: null, skillCatalog: null, handle: null, release: null, cleanup: null,
     };
     this.connection = conn;
     conn.started = this.initConnection(conn, credential);

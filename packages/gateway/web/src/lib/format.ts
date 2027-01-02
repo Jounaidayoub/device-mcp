@@ -29,6 +29,16 @@ export function formatDuration(milliseconds: number): string {
   return `${(milliseconds / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 })} s`
 }
 
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  const kb = bytes / 1024
+  if (kb < 1024) {
+    return `${kb.toLocaleString(undefined, { maximumFractionDigits: kb < 10 ? 1 : 0 })} KB`
+  }
+  const mb = kb / 1024
+  return `${mb.toLocaleString(undefined, { maximumFractionDigits: 1 })} MB`
+}
+
 export function gatewayOriginFromMcpEndpoint(endpoint: string): string {
   const parsed = new URL(endpoint)
   parsed.pathname = parsed.pathname.replace(/\/mcp$/, "") || "/"

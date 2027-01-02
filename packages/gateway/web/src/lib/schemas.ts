@@ -9,7 +9,7 @@ export const errorResponse = z.object({
   error: optionalMessage,
 })
 
-const mcpSummary = z.object({
+const catalogSummary = z.object({
   total: z.int().nonnegative(),
   enabled: z.int().nonnegative(),
 })
@@ -20,7 +20,8 @@ const device = z.object({
   platform: z.string().min(1),
   createdAt: z.iso.datetime({ offset: true }),
   online: z.boolean(),
-  mcpSummary: mcpSummary.nullable(),
+  mcpSummary: catalogSummary.nullable(),
+  skillSummary: catalogSummary.nullable().catch(null),
 })
 
 export const deviceList = z.array(device)
@@ -44,6 +45,21 @@ export const deviceMcpServer = z.object({
 })
 export type DeviceMcpServer = z.infer<typeof deviceMcpServer>
 
+export const deviceSkillFile = z.object({
+  path: z.string().min(1),
+  size: z.int().nonnegative(),
+})
+export type DeviceSkillFile = z.infer<typeof deviceSkillFile>
+
+export const deviceSkill = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  connected: z.boolean(),
+  enabled: z.boolean(),
+  files: z.array(deviceSkillFile),
+})
+export type DeviceSkill = z.infer<typeof deviceSkill>
+
 export const deviceDetail = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -52,10 +68,17 @@ export const deviceDetail = z.object({
   online: z.boolean(),
   mcpCatalogSupported: z.boolean().nullable(),
   mcpServers: z.array(deviceMcpServer),
+  skillCatalogSupported: z.boolean().nullable(),
+  skills: z.array(deviceSkill),
 })
 export type DeviceDetail = z.infer<typeof deviceDetail>
 
 export const mcpServerSettingResponse = z.object({
+  name: z.string().min(1),
+  enabled: z.boolean(),
+})
+
+export const skillSettingResponse = z.object({
   name: z.string().min(1),
   enabled: z.boolean(),
 })

@@ -43,7 +43,7 @@ export interface StartMcpOptions {
 export interface McpCatalog {
   executors(): readonly McpExecutor[];
   subscribe(listener: () => void): () => void;
-  reload(): Promise<void>;
+  reload(): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -207,8 +207,8 @@ export async function startMcpCatalog(
     if (changed) notify();
   };
 
-  const doReload = async (): Promise<void> => {
-    if (closing || options.signal?.aborted) return;
+  const doReload = async (): Promise<boolean> => {
+    if (closing || options.signal?.aborted) return false;
     let servers: McpServers;
     try {
       servers = parseMcpServers(await options.readConfig());
@@ -218,7 +218,7 @@ export async function startMcpCatalog(
         outcome: "invalid_config",
       });
       options.onConfigError?.(error);
-      return;
+      return false;
     }
     try {
       await reconcile(servers);
@@ -228,17 +228,22 @@ export async function startMcpCatalog(
         outcome: "reload_failed",
       });
       options.onConfigError?.(error);
-      return;
+      return false;
     }
     if (!closing && !options.signal?.aborted) {
       emitHostActivity(options.activity, { type: "host.config_reloaded" });
+      return true;
     }
+    return false;
   };
 
-  const reload = (): Promise<void> => {
-    if (closing) return Promise.resolve();
+  const reload = (): Promise<boolean> => {
+    if (closing) return Promise.resolve(false);
     const run = chain.then(doReload);
-    chain = run.catch(() => {});
+    chain = run.then(
+      () => {},
+      () => {},
+    );
     return run;
   };
 

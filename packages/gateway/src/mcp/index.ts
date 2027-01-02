@@ -11,4 +11,9 @@ export type {
 } from "./devices";
 export { buildTools, type ToolSpec } from "./tools";
 export { CODE_MODE_USAGE_HINT, GATEWAY_INSTRUCTIONS } from "./guide";
-export { serveMcp } from "./serve";
+export { serveMcp, type ServeMcpOptions } from "./serve";
+export {
+  createGatewaySkillsExtension,
+  skillEntryUri,
+  skillFileUri,
+} from "./skillsProtocol";

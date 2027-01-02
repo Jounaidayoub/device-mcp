@@ -249,9 +249,8 @@ describe("live MCP catalog", () => {
       assert.ok(host.info.tools.some((tool) => tool.name === "beta_v1"));
       assert.ok(host.info.tools.some((tool) => tool.name === "gamma_ping"));
       assert.equal(
-        host.info.tools.find((tool) => tool.name === "mcp_instructions")
-          ?.description,
-        "Local MCP server guides on this device (alpha, beta, gamma). Call {} to list servers, {server} to read instructions.",
+        host.info.tools.some((tool) => tool.name === "mcp_instructions"),
+        false,
       );
       assert.deepEqual(await listInstructions(host), [
         {
@@ -372,9 +371,8 @@ describe("live MCP catalog", () => {
         host.info.tools.some((tool) => tool.name === "delta_deltatool"),
       );
       assert.equal(
-        host.info.tools.find((tool) => tool.name === "mcp_instructions")
-          ?.description,
-        "Local MCP server guides on this device (alpha, beta, delta). Call {} to list servers, {server} to read instructions.",
+        host.info.tools.some((tool) => tool.name === "mcp_instructions"),
+        false,
       );
       assert.deepEqual(await listInstructions(host), [
         {
@@ -939,6 +937,36 @@ describe("live MCP catalog", () => {
       assert.deepEqual(catalog.executors(), []);
       const pid = readPid(pidFile);
       assert.equal(processAlive(pid), false);
+    } finally {
+      await catalog?.close();
+      f.cleanup();
+    }
+  });
+
+  it("returns false from reload on invalid config and true on valid config", async () => {
+    const f = fixture();
+    writeConfig(f.configPath, {});
+    const configErrors: unknown[] = [];
+    let catalog: McpCatalog | null = null;
+    try {
+      catalog = await startMcpCatalog({
+        readConfig: f.readConfig,
+        onConfigError: (error) => configErrors.push(error),
+      });
+      assert.equal(await catalog.reload(), true);
+      assert.equal(configErrors.length, 0);
+
+      fs.writeFileSync(f.configPath, "{not json", "utf8");
+      assert.equal(await catalog.reload(), false);
+      assert.equal(configErrors.length, 1);
+
+      writeConfig(f.configPath, { bad: { command: [] } });
+      assert.equal(await catalog.reload(), false);
+      assert.equal(configErrors.length, 2);
+
+      writeConfig(f.configPath, {});
+      assert.equal(await catalog.reload(), true);
+      assert.equal(configErrors.length, 2);
     } finally {
       await catalog?.close();
       f.cleanup();

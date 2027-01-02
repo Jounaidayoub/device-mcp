@@ -140,29 +140,36 @@ export function summarizeCatalogFromRuntime(
       };
     });
 
-  let remaining =
-    budget -
-    namespaces.reduce(
-      (total, ns) =>
-        total +
-        estimateTokens(
-          namespaceLine({
-            name: ns.name,
-            ...(ns.description !== undefined
-              ? { description: ns.description }
-              : {}),
-            tools: ns.tools,
-            entries: [],
-          }),
-        ),
-      0,
-    ) -
-    namespaces
-      .flatMap((ns) => ns.selectedListings)
-      .reduce((total, listing) => total + estimateTokens(listing.line), 0);
+  const namespaceTokens = namespaces.reduce(
+    (total, ns) =>
+      total +
+      estimateTokens(
+        namespaceLine({
+          name: ns.name,
+          ...(ns.description !== undefined
+            ? { description: ns.description }
+            : {}),
+          tools: ns.tools,
+          entries: [],
+        }),
+      ),
+    0,
+  );
+  const pinnedTokens = namespaces.reduce(
+    (total, ns) =>
+      total +
+      ns.selectedListings.reduce(
+        (nsTotal, listing) => nsTotal + estimateTokens(listing.line),
+        0,
+      ),
+    0,
+  );
+  let remaining = Math.max(0, budget - namespaceTokens - pinnedTokens);
 
-  const active = new Set(namespaces);
-  while (active.size > 0) {
+  const active = new Set(
+    namespaces.filter((ns) => ns.selectionOrder.length > 0),
+  );
+  while (active.size > 0 && remaining > 0) {
     for (const ns of active) {
       const candidate = ns.selectionOrder[ns.selectionIndex];
       if (!candidate) {
@@ -181,6 +188,7 @@ export function summarizeCatalogFromRuntime(
       if (ns.selectionIndex >= ns.selectionOrder.length) {
         active.delete(ns);
       }
+      if (remaining === 0) break;
     }
   }
 
@@ -204,12 +212,11 @@ export function summarizeCatalogFromRuntime(
 
 export function renderCatalogDescription(summary: CatalogSummary): string {
   const baseGuidance = [
-    "Run JavaScript in a confined Code Mode runtime to script tool calls and compose their results.",
-    "Write plain JavaScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.",
-    "Imports, `fetch`, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep. All external access goes through `tools`.",
-    'Call tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>["tool-name"](input)`.',
-    "Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.",
-    "Await every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.",
+    "Run plain JavaScript in a confined Code Mode runtime (no code fence or wrapper) to call `tools` and compose results.",
+    "No imports, `fetch`, filesystem access, or timers (`setTimeout`/sleep); use `tools` for all external access.",
+    'Use exact tool paths and signatures; preserve bracket notation such as `tools.<namespace>["tool-name"](input)`.',
+    "Prefer an explicit `return` (otherwise the final expression is returned).",
+    "Await calls that matter (pending calls stop on exit); run independent calls with `Promise.allSettled`.",
   ];
 
   if (summary.total === 0) {
@@ -223,7 +230,7 @@ export function renderCatalogDescription(summary: CatalogSummary): string {
   const catalogHeader = summary.complete
     ? "The catalog is complete. Do not guess tool names."
     : [
-        "The catalog is partial. Before calling a tool that is not listed below, find it with the global `search(...)` function. Do not guess tool names. Each result's `path` is the complete call expression: write it out as code, for example `await tools.ns.tool_name({ ... })`. Do not use it as a key such as `tools[path]`.",
+        "The catalog is partial. Find unlisted tools with `search(...)` before calling them; do not guess tool names. Write each result's `path` directly as code (e.g. `await tools.ns.tool_name({ ... })`), not `tools[path]`.",
         "",
         `- ${searchSignature}`,
       ].join("\n");

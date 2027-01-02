@@ -10,6 +10,7 @@ import { requireMcpAuthInProcess } from "./auth";
 import { identify } from "./claims";
 import { loadUserDevices } from "./devices";
 import { serveMcp } from "./serve";
+import { createGatewaySkillsExtension } from "./skillsProtocol";
 import { buildTools } from "./tools";
 
 export const mcpRouter = new Hono<{ Bindings: Env }>();
@@ -39,13 +40,22 @@ mcpRouter.all("/mcp", async (c) => {
         callTimeoutMs: config.deviceCallTimeoutMs,
         activity,
       });
+      const tools = buildTools(devices, {
+        ...config,
+        ownerId: userId,
+        oauthAppId,
+        activity,
+      });
+      const skillsExtension = createGatewaySkillsExtension(
+        devices,
+        request.signal,
+        { oauthAppId },
+      );
       return serveMcp(
-        buildTools(devices, {
-          ...config,
-          ownerId: userId,
-          oauthAppId,
-          activity,
-        }),
+        {
+          tools,
+          skillsExtension,
+        },
         request,
         authInfo,
       );

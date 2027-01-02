@@ -6,12 +6,16 @@ import { z } from "zod";
 import { createCodingTools } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/index.js";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
+  INTERNAL_READ_SKILL_TOOL,
+  MCP_INSTRUCTIONS_TOOL,
+  RESERVED_HOST_TOOLS,
   ToolExecutionError,
   ToolNotFoundError,
 } from "@device-mcp/core";
 import type {
   DeviceInfo,
   DeviceMcpServerInfo,
+  DeviceSkillInfo,
   JsonObject,
   ToolCallContent,
   ToolCallInput,
@@ -22,6 +26,7 @@ import type { CallOutcome, HostActivity } from "./activity/events.js";
 import { gatewayDisconnectReason } from "./activity/events.js";
 import { emitHostActivity } from "./activity/observe.js";
 import type { McpCatalog, McpExecutor } from "./mcp.js";
+import type { SkillCatalog } from "./skills.js";
 
 export interface DeviceHostOptions {
   id: string;
@@ -29,6 +34,7 @@ export interface DeviceHostOptions {
   cwd?: string;
   mcp?: McpExecutor[];
   mcpCatalog?: McpCatalog;
+  skillCatalog?: SkillCatalog;
   maxInlineOutputBytes?: number;
   spillDir?: string;
   activity?: HostActivity;
@@ -36,14 +42,19 @@ export interface DeviceHostOptions {
 
 export const DEFAULT_MAX_INLINE_OUTPUT_BYTES = 65_536;
 
-const MCP_INSTRUCTIONS_TOOL = "mcp_instructions";
-const instructionsServer = z.string().trim().optional();
+const instructionsArgsSchema = z.object({
+  server: z.string().trim().optional(),
+  offset: z.number().int().nonnegative().optional(),
+  limit: z.number().int().positive().optional(),
+});
+const readSkillArgsSchema = z.object({
+  skill: z.string().min(1),
+  path: z.string().min(1),
+});
 const MCP_INSTRUCTIONS_MAX_CHARS = 4_000;
 const MCP_INSTRUCTIONS_SUMMARY_MAX_CHARS = 160;
 const MCP_INSTRUCTIONS_TITLE_MAX_CHARS = 80;
 const MCP_INSTRUCTIONS_DESCRIPTION_MAX_CHARS = 160;
-const MCP_INSTRUCTIONS_DESCRIPTION_MAX_NAMES = 6;
-const MCP_INSTRUCTIONS_NAME_MAX_CHARS = 40;
 
 function truncateWithEllipsis(text: string, maxChars: number): string {
   const chars = Array.from(text);
@@ -149,6 +160,7 @@ function buildSnapshot(
   baseDefinitions: readonly ToolDefinition[],
   builtInNames: ReadonlySet<string>,
   executors: readonly McpExecutor[],
+  skills: readonly DeviceSkillInfo[] | undefined,
 ): HostSnapshot {
   const definitions: ToolDefinition[] = [...baseDefinitions];
   const servers = executors.map((executor) => {
@@ -173,34 +185,6 @@ function buildSnapshot(
       : "";
     return { executor, instructions, title, description, summary };
   });
-  if (servers.length > 0) {
-    const names = servers
-      .slice(0, MCP_INSTRUCTIONS_DESCRIPTION_MAX_NAMES)
-      .map(({ executor }) =>
-        truncateWithEllipsis(
-          sanitizeOneLine(executor.name),
-          MCP_INSTRUCTIONS_NAME_MAX_CHARS,
-        ),
-      )
-      .join(", ");
-    const remaining = servers.length - MCP_INSTRUCTIONS_DESCRIPTION_MAX_NAMES;
-    const namesText = remaining > 0 ? `${names}, +${remaining} more` : names;
-    definitions.push({
-      name: MCP_INSTRUCTIONS_TOOL,
-      description: `Local MCP server guides on this device (${namesText}). Call {} to list servers, {server} to read instructions.`,
-      inputSchema: {
-        type: "object",
-        properties: {
-          server: {
-            type: "string",
-            description:
-              "Local MCP server name to read instructions for. Omit to list all proxied servers.",
-          },
-        },
-      },
-    });
-  }
-  const reserved = new Set([MCP_INSTRUCTIONS_TOOL]);
   const mcpByName = new Map<string, McpExecutor>();
   const toolsByExecutor = new Map<McpExecutor, string[]>();
   for (const executor of executors) {
@@ -209,7 +193,7 @@ function buildSnapshot(
       if (
         builtInNames.has(definition.name) ||
         mcpByName.has(definition.name) ||
-        reserved.has(definition.name)
+        RESERVED_HOST_TOOLS.has(definition.name)
       ) {
         continue;
       }
@@ -230,7 +214,14 @@ function buildSnapshot(
     }),
   );
   return {
-    info: { id, name, platform, tools: definitions, mcpServers },
+    info: {
+      id,
+      name,
+      platform,
+      tools: definitions,
+      mcpServers,
+      ...(skills !== undefined ? { skills: [...skills] } : {}),
+    },
     servers,
     mcpByName,
   };
@@ -240,14 +231,21 @@ function readInstructions(
   servers: readonly McpServerEntry[],
   args: JsonObject,
 ): ToolCallResult {
-  const serverArg = instructionsServer.safeParse(args.server);
-  if (!serverArg.success) {
+  const parsed = instructionsArgsSchema.safeParse(args);
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path[0];
+    const message =
+      field === "offset"
+        ? "Expected offset to be a non-negative integer."
+        : field === "limit"
+          ? "Expected limit to be a positive integer."
+          : "Expected server to be a string.";
     return {
-      content: [{ type: "text", text: "Expected server to be a string." }],
+      content: [{ type: "text", text: message }],
       isError: true,
     };
   }
-  const requested = serverArg.data;
+  const requested = parsed.data.server;
   if (!requested) {
     const items = servers.map(
       ({ executor, title, description, summary, instructions }) => ({
@@ -287,11 +285,81 @@ function readInstructions(
     };
   }
   const chars = Array.from(server.instructions);
-  const text =
-    chars.length > MCP_INSTRUCTIONS_MAX_CHARS
-      ? `${chars.slice(0, MCP_INSTRUCTIONS_MAX_CHARS).join("")}\n\n[Instructions truncated: showing first ${MCP_INSTRUCTIONS_MAX_CHARS} of ${chars.length} characters.]`
-      : server.instructions;
+  const offset = parsed.data.offset ?? 0;
+  const limit = parsed.data.limit ?? MCP_INSTRUCTIONS_MAX_CHARS;
+  if (offset >= chars.length) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: `[Instructions offset ${offset} is at or beyond end of instructions (${chars.length} characters).]`,
+        },
+      ],
+    };
+  }
+  const slice = chars.slice(offset, offset + limit);
+  const end = offset + slice.length;
+  let text = slice.join("");
+  if (offset === 0 && end < chars.length) {
+    text += `\n\n[Instructions truncated: showing first ${end} of ${chars.length} characters. Call again with offset=${end} to read more.]`;
+  } else if (offset > 0 && end < chars.length) {
+    text += `\n\n[Instructions truncated: showing characters ${offset}-${end} of ${chars.length}. Call again with offset=${end} to read more.]`;
+  } else if (offset > 0) {
+    text += `\n\n[Instructions slice: showing characters ${offset}-${end} of ${chars.length}.]`;
+  }
   return { content: [{ type: "text", text }] };
+}
+
+async function readSkillFile(
+  skillCatalog: SkillCatalog,
+  args: JsonObject,
+): Promise<ToolCallResult> {
+  const parsed = readSkillArgsSchema.safeParse(args);
+  if (!parsed.success) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: "Expected non-empty string arguments \"skill\" and \"path\".",
+        },
+      ],
+      isError: true,
+    };
+  }
+  const { skill, path: filePath } = parsed.data;
+  try {
+    const file = await skillCatalog.readFile(skill, filePath);
+    return {
+      content: [
+        {
+          type: "text",
+          text:
+            file.encoding === "utf8"
+              ? file.content
+              : `[Binary file ${skill}/${filePath} (${file.mimeType}, ${file.size} bytes, encoding: base64)]`,
+        },
+      ],
+      structuredContent: {
+        skill,
+        path: filePath,
+        content: file.content,
+        encoding: file.encoding,
+        mimeType: file.mimeType,
+        size: file.size,
+        digest: file.digest,
+      },
+    };
+  } catch (error) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: error instanceof Error ? error.message : String(error),
+        },
+      ],
+      isError: true,
+    };
+  }
 }
 
 export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
@@ -315,10 +383,13 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
   const builtInNames = new Set(byName.keys());
   const platform = process.platform;
   const mcpCatalog = options.mcpCatalog;
+  const skillCatalog = options.skillCatalog;
   const activity = options.activity;
   const staticExecutors = options.mcp ?? [];
   const currentExecutors = (): readonly McpExecutor[] =>
     mcpCatalog ? mcpCatalog.executors() : staticExecutors;
+  const currentSkills = (): readonly DeviceSkillInfo[] | undefined =>
+    skillCatalog ? skillCatalog.skills() : undefined;
   let snapshot = buildSnapshot(
     options.id,
     options.name,
@@ -326,10 +397,12 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
     baseDefinitions,
     builtInNames,
     currentExecutors(),
+    currentSkills(),
   );
   const listeners = new Set<(info: DeviceInfo) => void>();
   let closed = false;
   let unsubscribeCatalog: (() => void) | null = null;
+  let unsubscribeSkills: (() => void) | null = null;
   const rebuild = (): void => {
     if (closed) return;
     const next = buildSnapshot(
@@ -339,10 +412,12 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       baseDefinitions,
       builtInNames,
       currentExecutors(),
+      currentSkills(),
     );
     const changed =
       !isDeepStrictEqual(snapshot.info.tools, next.info.tools) ||
-      !isDeepStrictEqual(snapshot.info.mcpServers, next.info.mcpServers);
+      !isDeepStrictEqual(snapshot.info.mcpServers, next.info.mcpServers) ||
+      !isDeepStrictEqual(snapshot.info.skills, next.info.skills);
     snapshot = next;
     if (!changed) return;
     emitHostActivity(activity, {
@@ -358,10 +433,16 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
   if (mcpCatalog) {
     unsubscribeCatalog = mcpCatalog.subscribe(rebuild);
   }
+  if (skillCatalog) {
+    unsubscribeSkills = skillCatalog.subscribe(rebuild);
+  }
   const invoke: DeviceHost["execute"] = async (input, signal) => {
     const current = snapshot;
     if (current.servers.length > 0 && input.name === MCP_INSTRUCTIONS_TOOL) {
       return readInstructions(current.servers, input.arguments);
+    }
+    if (skillCatalog && input.name === INTERNAL_READ_SKILL_TOOL) {
+      return readSkillFile(skillCatalog, input.arguments);
     }
     const proxied = current.mcpByName.get(input.name);
     if (proxied) {
@@ -416,7 +497,11 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       const call = {
         callId: input.id,
         toolName: input.name,
-        operation: input.name === MCP_INSTRUCTIONS_TOOL ? "discovery" : "device",
+        operation:
+          input.name === MCP_INSTRUCTIONS_TOOL ||
+          input.name === INTERNAL_READ_SKILL_TOOL
+            ? "discovery"
+            : "device",
       } as const;
       emitHostActivity(activity, {
         ...call,
@@ -454,15 +539,22 @@ export function createDeviceHost(options: DeviceHostOptions): DeviceHost {
       closed = true;
       unsubscribeCatalog?.();
       unsubscribeCatalog = null;
+      unsubscribeSkills?.();
+      unsubscribeSkills = null;
       listeners.clear();
       try {
+        const closers: Array<Promise<unknown>> = [];
         if (mcpCatalog) {
-          await mcpCatalog.close();
+          closers.push(mcpCatalog.close());
         } else {
-          await Promise.all(
-            staticExecutors.map((executor) => executor.close().catch(() => {})),
-          );
+          for (const executor of staticExecutors) {
+            closers.push(executor.close().catch(() => {}));
+          }
         }
+        if (skillCatalog) {
+          closers.push(skillCatalog.close());
+        }
+        await Promise.all(closers);
       } finally {
         emitHostActivity(activity, { type: "host.stopped" });
       }

@@ -3,6 +3,13 @@ import { jsonObjectSchema, type JsonObject } from "./json.js";
 
 export type ToolName = string;
 
+export const MCP_INSTRUCTIONS_TOOL = "mcp_instructions";
+export const INTERNAL_READ_SKILL_TOOL = "__device_mcp_read_skill";
+export const RESERVED_HOST_TOOLS: ReadonlySet<string> = new Set([
+  MCP_INSTRUCTIONS_TOOL,
+  INTERNAL_READ_SKILL_TOOL,
+]);
+
 export const toolNameSchema = z.string().min(1);
 
 export interface ToolDefinition {
