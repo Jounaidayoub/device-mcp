@@ -1,18 +1,41 @@
-import { AppWindowIcon, ChevronDownIcon } from "lucide-react"
-import { useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { AppWindowIcon } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { z } from "zod"
 
 import { ConnectApp } from "@/components/connect-app"
 import {
-  CopyButton,
+  ClientIdDisclosure,
   ErrorAlert,
   PageHeader,
   RefreshButton,
 } from "@/components/page-chrome"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
 import { Empty, EmptyTitle } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
-import { errorMessage, request } from "@/lib/api"
+import { Spinner } from "@/components/ui/spinner"
+import {
+  ApiError,
+  errorMessage,
+  request,
+  signInForCurrentPage,
+} from "@/lib/api"
+import { clientLogoForName, useClientNames } from "@/lib/clients"
 import { formatDate } from "@/lib/format"
+import { dashboardSessionQuery } from "@/lib/query-client"
+import { emptyResponse } from "@/lib/schemas"
 
 const authorizedApps = z.array(
   z.object({
@@ -21,45 +44,7 @@ const authorizedApps = z.array(
     createdAt: z.iso.datetime({ offset: true }).nullish(),
   })
 )
-type AuthorizedApps = z.infer<typeof authorizedApps>
-
-const publicClient = z.object({
-  client_id: z.string().min(1),
-  client_name: z
-    .string()
-    .nullish()
-    .transform((name) =>
-      name
-        ?.replace(/[\p{Cc}\p{Bidi_Control}]/gu, "")
-        .trim()
-        .slice(0, 120)
-    ),
-})
-
-async function loadClientNames(apps: AuthorizedApps, signal?: AbortSignal) {
-  const ids = [...new Set(apps.map((app) => app.clientId))]
-  const names = new Map<string, string>()
-  let cursor = 0
-  const workers = Array.from({ length: Math.min(4, ids.length) }, async () => {
-    while (cursor < ids.length && !signal?.aborted) {
-      const id = ids[cursor++]
-      try {
-        const client = await request(
-          `/api/auth/oauth2/public-client?${new URLSearchParams({ client_id: id })}`,
-          publicClient,
-          { signal }
-        )
-        if (client.client_id === id && client.client_name) {
-          names.set(id, client.client_name)
-        }
-      } catch {
-        continue
-      }
-    }
-  })
-  await Promise.all(workers)
-  return names
-}
+type AuthorizedApp = z.infer<typeof authorizedApps>[number]
 
 export function ClientsPage({ ownerId }: { ownerId: string }) {
   return (
@@ -72,23 +57,100 @@ export function ClientsPage({ ownerId }: { ownerId: string }) {
 }
 
 function AuthorizedAppsSection({ ownerId }: { ownerId: string }) {
+  const [selectedApp, setSelectedApp] = useState<AuthorizedApp | null>(null)
+  const [revokeError, setRevokeError] = useState("")
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const queryClient = useQueryClient()
   const appsQuery = useQuery({
     queryKey: ["authorized-apps", ownerId],
-    queryFn: async ({ signal }) => {
-      const apps = await request(
-        "/api/auth/oauth2/get-consents",
-        authorizedApps,
-        { signal }
-      )
-      return { apps, clientNames: await loadClientNames(apps, signal) }
-    },
+    queryFn: ({ signal }) =>
+      request("/api/auth/oauth2/get-consents", authorizedApps, { signal }),
     retry: false,
     meta: { requiresSession: true, ownerId },
   })
-  const apps = appsQuery.data?.apps
-  const clientNames = appsQuery.data?.clientNames ?? new Map<string, string>()
+  const apps = appsQuery.data
+  const clientIds = apps?.map((app) => app.clientId) ?? []
+  const clientNamesQuery = useClientNames(ownerId, clientIds)
+  const clientNames = clientNamesQuery.data ?? {}
+
+  const revokeMutation = useMutation({
+    mutationFn: async ({
+      app,
+      mutationOwnerId,
+    }: {
+      app: AuthorizedApp
+      mutationOwnerId: string
+    }) => {
+      await queryClient.cancelQueries({
+        queryKey: ["authorized-apps", mutationOwnerId],
+      })
+      try {
+        await request("/api/auth/oauth2/delete-consent", emptyResponse, {
+          method: "POST",
+          body: JSON.stringify({ id: app.id }),
+        })
+      } catch (cause) {
+        if (!(cause instanceof ApiError && cause.status === 404)) throw cause
+      }
+      return { appId: app.id, mutationOwnerId }
+    },
+    onSuccess: ({ appId, mutationOwnerId }) => {
+      if (
+        queryClient.getQueryData(dashboardSessionQuery.queryKey)?.user.id !==
+        mutationOwnerId
+      ) {
+        return
+      }
+      queryClient.setQueryData<AuthorizedApp[]>(
+        ["authorized-apps", mutationOwnerId],
+        (current) => current?.filter((app) => app.id !== appId)
+      )
+      if (mountedRef.current) {
+        setSelectedApp(null)
+      }
+    },
+    onError: (cause, { mutationOwnerId }) => {
+      if (!mountedRef.current) return
+      if (
+        queryClient.getQueryData(dashboardSessionQuery.queryKey)?.user.id !==
+        mutationOwnerId
+      ) {
+        return
+      }
+      if (cause instanceof ApiError && cause.status === 401) {
+        signInForCurrentPage()
+        return
+      }
+      setRevokeError(errorMessage(cause))
+    },
+    onSettled: (_data, _error, { mutationOwnerId }) => {
+      if (
+        queryClient.getQueryData(dashboardSessionQuery.queryKey)?.user.id ===
+        mutationOwnerId
+      ) {
+        void queryClient.invalidateQueries({
+          queryKey: ["authorized-apps", mutationOwnerId],
+        })
+      }
+    },
+  })
+
+  const revoking = revokeMutation.isPending
   const pending = appsQuery.isPending || appsQuery.isFetching
   const error = appsQuery.error ? errorMessage(appsQuery.error) : ""
+
+  function revoke() {
+    if (!selectedApp || revoking) return
+    setRevokeError("")
+    revokeMutation.mutate({ app: selectedApp, mutationOwnerId: ownerId })
+  }
 
   return (
     <section aria-labelledby="authorized-apps" className="flex flex-col gap-4">
@@ -103,6 +165,7 @@ function AuthorizedAppsSection({ ownerId }: { ownerId: string }) {
         </div>
         <RefreshButton
           pending={pending}
+          disabled={revoking}
           onClick={() => void appsQuery.refetch()}
         />
       </div>
@@ -110,7 +173,7 @@ function AuthorizedAppsSection({ ownerId }: { ownerId: string }) {
         <ErrorAlert
           message={error}
           onRetry={() => void appsQuery.refetch()}
-          retryDisabled={pending}
+          retryDisabled={pending || revoking}
         />
       )}
       {pending && !apps && (
@@ -148,48 +211,102 @@ function AuthorizedAppsSection({ ownerId }: { ownerId: string }) {
           className="divide-y divide-border/70"
         >
           {apps.map((app) => {
-            const name = clientNames.get(app.clientId)
+            const name = clientNames[app.clientId]
+            const logo = clientLogoForName(name)
+            const displayName = name ?? "Unnamed app"
             return (
-              <li key={app.id}>
-                <details className="group">
-                  <summary className="grid min-h-12 cursor-pointer list-none grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-3 rounded-sm py-3 text-foreground">
+              <li
+                key={app.id}
+                className="flex min-w-0 items-start justify-between gap-3 py-3"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  {logo ? (
+                    <span
+                      aria-hidden="true"
+                      className="mt-0.5 size-5 shrink-0 bg-current text-muted-foreground mask-contain mask-center mask-no-repeat"
+                      style={{ maskImage: `url("${logo}")` }}
+                    />
+                  ) : (
                     <AppWindowIcon
                       aria-hidden="true"
-                      className="size-5 text-muted-foreground"
+                      className="mt-0.5 size-5 shrink-0 text-muted-foreground"
                     />
-                    <span className="flex min-w-0 flex-col gap-1">
-                      <bdi className="font-medium wrap-anywhere">
-                        {name ?? "Unnamed app"}
-                      </bdi>
-                      <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-                        {name && <span>Unverified name</span>}
-                        {app.createdAt && (
-                          <time dateTime={app.createdAt}>
-                            Authorized {formatDate(app.createdAt)}
-                          </time>
-                        )}
-                      </span>
+                  )}
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <bdi className="font-medium wrap-anywhere">
+                      {displayName}
+                    </bdi>
+                    <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                      {name && <span>Unverified name</span>}
+                      {app.createdAt && (
+                        <time dateTime={app.createdAt}>
+                          Authorized {formatDate(app.createdAt)}
+                        </time>
+                      )}
                     </span>
-                    <span className="flex items-center gap-1 text-xs whitespace-nowrap text-muted-foreground group-hover:text-foreground">
-                      Client ID
-                      <ChevronDownIcon
-                        aria-hidden="true"
-                        className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none"
-                      />
-                    </span>
-                  </summary>
-                  <div className="flex flex-col items-start gap-2 pb-3 pl-8">
-                    <p className="font-mono text-xs wrap-anywhere">
-                      {app.clientId}
-                    </p>
-                    <CopyButton
-                      value={app.clientId}
-                      label="Copy ID"
-                      fallbackLabel="Client ID to copy"
-                      size="sm"
-                    />
+                    <ClientIdDisclosure clientId={app.clientId} />
                   </div>
-                </details>
+                </div>
+                <AlertDialog
+                  open={selectedApp?.id === app.id}
+                  onOpenChange={(open, details) => {
+                    if (revoking) {
+                      details.cancel()
+                      return
+                    }
+                    setSelectedApp(open ? app : null)
+                    setRevokeError("")
+                  }}
+                >
+                  <AlertDialogTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        className="shrink-0 text-muted-foreground"
+                      />
+                    }
+                    aria-label={`Revoke ${displayName}`}
+                    disabled={pending || revoking}
+                  >
+                    Revoke
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Revoke this app?</AlertDialogTitle>
+                      <AlertDialogDescription className="wrap-anywhere">
+                        Revoking removes the stored authorization for{" "}
+                        <bdi>{displayName}</bdi>. It will need to ask for your
+                        approval again next time it connects.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    {revokeError ? (
+                      <Alert variant="destructive">
+                        <AlertDescription>{revokeError}</AlertDescription>
+                      </Alert>
+                    ) : null}
+                    <AlertDialogFooter>
+                      <AlertDialogCancel disabled={revoking}>
+                        Cancel
+                      </AlertDialogCancel>
+                      <AlertDialogAction
+                        variant="destructive"
+                        disabled={revoking}
+                        onClick={(event) => {
+                          event.preventDefault()
+                          revoke()
+                        }}
+                      >
+                        {revoking ? (
+                          <Spinner
+                            data-icon="inline-start"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        {revoking ? "Revoking…" : "Revoke app"}
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </li>
             )
           })}

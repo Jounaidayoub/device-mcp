@@ -1,11 +1,11 @@
 export const GATEWAY_INSTRUCTIONS = [
-  "device-mcp exposes your devices and their tools through the `codemode` tool, which runs plain JavaScript in a confined runtime where all external access goes through `tools`.",
+  "device-mcp exposes your devices, local MCP servers, and skills through `codemode` (plain JS; all external access goes through `tools`).",
   "",
-  "- Start with `await tools.list_devices()` to see device namespaces and online status.",
-  "- Discover tools inside codemode with `search(query)` or `search({ namespace })`. Never guess tool names; if the catalog is partial, use search.",
-  "- If a device's namespace exposes `mcp_instructions`, call it inside codemode as `await tools.<namespace>.mcp_instructions({})` to list its local MCP servers, or `await tools.<namespace>.mcp_instructions({ server })` to read one server's instructions.",
-  "- Tool output may be truncated or spilled. Prefer an explicit `return`, and run independent calls concurrently with `await Promise.allSettled(...)`.",
+  "- Start with `await tools.list_devices()` to see device namespaces, online status, and MCP/skill counts.",
+  "- When a catalog is partial, find tools with `search(query)` or `search({ namespace })`. Never guess tool names.",
+  "- If a device exposes `mcp_instructions`, call `await tools.<ns>.mcp_instructions({})` to list its local MCP servers or `{ server }` to read a guide.",
+  "- If skills are listed, call `await tools.read_skill({ name })` before starting a matching task; use `tools.list_skills()` to browse all skills.",
 ].join("\n");
 
 export const CODE_MODE_USAGE_HINT =
-  "Usage: start with `await tools.list_devices()`, discover tools with `search(query)` or `search({ namespace })` (use search when the catalog is partial; never guess tool names), and call optional `tools.<namespace>.mcp_instructions({})`.";
+  "Start with `await tools.list_devices()` to inspect namespaces and counts.";

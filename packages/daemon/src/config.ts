@@ -137,6 +137,10 @@ export function mcpConfigPath(): string {
   return join(daemonConfigDir(), "mcp.json");
 }
 
+export function skillsDir(): string {
+  return join(daemonConfigDir(), "skills");
+}
+
 export function statePath(): string {
   return join(daemonConfigDir(), "state.json");
 }

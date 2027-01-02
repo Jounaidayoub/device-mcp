@@ -1,10 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEVICE_REPLACED_CLOSE_CODE,
+  DEVICE_REVOKED_CLOSE_CODE,
   DeviceAuthRejectedError,
   DeviceIdentityMismatchError,
   DeviceOfflineError,
+  INTERNAL_READ_SKILL_TOOL,
   InvalidWireError,
+  MCP_INSTRUCTIONS_TOOL,
+  RESERVED_HOST_TOOLS,
   ToolExecutionError,
   ToolNotFoundError,
   coreErrorToResult,
@@ -369,5 +374,97 @@ describe("DeviceInfo", () => {
     const shape = deviceInfoSchema.shape;
     assert.equal("ownerId" in shape, false);
     assert.equal("owner" in shape, false);
+  });
+
+  it("exports shared protocol constants and reserved host tool names", () => {
+    assert.equal(DEVICE_REPLACED_CLOSE_CODE, 4000);
+    assert.equal(DEVICE_REVOKED_CLOSE_CODE, 4001);
+    assert.equal(MCP_INSTRUCTIONS_TOOL, "mcp_instructions");
+    assert.equal(INTERNAL_READ_SKILL_TOOL, "__device_mcp_read_skill");
+    assert.equal(RESERVED_HOST_TOOLS.has(MCP_INSTRUCTIONS_TOOL), true);
+    assert.equal(RESERVED_HOST_TOOLS.has(INTERNAL_READ_SKILL_TOOL), true);
+  });
+
+  it("parses DeviceInfo with skills and preserves extra frontmatter fields", () => {
+    const digest = `sha256:${"a".repeat(64)}`;
+    const message = {
+      type: "hello",
+      info: {
+        id: "00000000-0000-4000-8000-000000000001",
+        name: "host-a",
+        platform: "linux",
+        tools: [],
+        skills: [
+          {
+            name: "code-review",
+            description: "Review code changes carefully.",
+            frontmatter: {
+              name: "code-review",
+              description: "Review code changes carefully.",
+              license: "MIT",
+              metadata: { version: "1.0" },
+            },
+            baseDir: "/home/user/.config/device-mcp/skills/code-review",
+            files: [
+              { path: "SKILL.md", size: 120, digest },
+              { path: "references/checklist.md", size: 48, digest },
+            ],
+          },
+        ],
+      },
+    };
+    const parsed = parseProtocolMessage(JSON.parse(JSON.stringify(message)));
+    assert.deepEqual(parsed, message);
+    assert.equal(isProtocolMessage(message), true);
+  });
+
+  it("rejects DeviceInfo skills with invalid digest or empty files list", () => {
+    const base = {
+      id: "00000000-0000-4000-8000-000000000001",
+      name: "host-a",
+      platform: "linux",
+      tools: [],
+    };
+    const validSkill = {
+      name: "code-review",
+      description: "Review code.",
+      frontmatter: { name: "code-review", description: "Review code." },
+      baseDir: "/skills/code-review",
+      files: [{ path: "SKILL.md", size: 10, digest: `sha256:${"b".repeat(64)}` }],
+    };
+    assert.throws(
+      () =>
+        parseDeviceInfo({
+          ...base,
+          skills: [{ ...validSkill, files: [] }],
+        }),
+      InvalidWireError,
+    );
+    assert.throws(
+      () =>
+        parseDeviceInfo({
+          ...base,
+          skills: [
+            {
+              ...validSkill,
+              files: [{ path: "SKILL.md", size: 10, digest: "md5:1234" }],
+            },
+          ],
+        }),
+      InvalidWireError,
+    );
+    assert.throws(
+      () =>
+        parseDeviceInfo({
+          ...base,
+          skills: [
+            {
+              ...validSkill,
+              files: [{ path: "SKILL.md", size: -1, digest: `sha256:${"b".repeat(64)}` }],
+            },
+          ],
+        }),
+      InvalidWireError,
+    );
   });
 });

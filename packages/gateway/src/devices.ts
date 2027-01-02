@@ -1,7 +1,7 @@
 import { and, eq, type SQL } from "drizzle-orm";
 import type { GatewayActivity } from "./activity/events";
 import { createDb, type Db } from "./db";
-import { deviceMcpSettings, devices } from "./db/schema";
+import { deviceMcpSettings, deviceSkillSettings, devices } from "./db/schema";
 import type { Env } from "./env";
 
 function toBase64Url(bytes: Uint8Array) {
@@ -206,6 +206,97 @@ export async function setOwnedDeviceMcpServerEnabled(
       })
       .onConflictDoUpdate({
         target: [deviceMcpSettings.deviceId, deviceMcpSettings.serverName],
+        set: {
+          enabled: false,
+          updatedAt: now,
+        },
+      });
+  }
+  await env.DEVICE_CHANNEL.getByName(deviceId)
+    .markCatalogChanged()
+    .catch(() => {});
+  return true;
+}
+
+export async function listDisabledSkillsForOwner(
+  env: Env,
+  ownerId: string,
+): Promise<Map<string, Set<string>>> {
+  const db = createDb(env);
+  const rows = await db
+    .select({
+      deviceId: deviceSkillSettings.deviceId,
+      skillName: deviceSkillSettings.skillName,
+    })
+    .from(deviceSkillSettings)
+    .innerJoin(devices, eq(deviceSkillSettings.deviceId, devices.id))
+    .where(
+      and(
+        eq(devices.ownerId, ownerId),
+        eq(devices.active, true),
+        eq(deviceSkillSettings.enabled, false),
+      ),
+    );
+  const result = new Map<string, Set<string>>();
+  for (const row of rows) {
+    let set = result.get(row.deviceId);
+    if (!set) {
+      set = new Set<string>();
+      result.set(row.deviceId, set);
+    }
+    set.add(row.skillName);
+  }
+  return result;
+}
+
+export async function listDisabledSkillsForDevice(
+  env: Env,
+  deviceId: string,
+): Promise<Set<string>> {
+  const db = createDb(env);
+  const rows = await db
+    .select({ skillName: deviceSkillSettings.skillName })
+    .from(deviceSkillSettings)
+    .where(
+      and(
+        eq(deviceSkillSettings.deviceId, deviceId),
+        eq(deviceSkillSettings.enabled, false),
+      ),
+    );
+  return new Set(rows.map((row) => row.skillName));
+}
+
+export async function setOwnedDeviceSkillEnabled(
+  env: Env,
+  deviceId: string,
+  ownerId: string,
+  skillName: string,
+  enabled: boolean,
+): Promise<boolean> {
+  const device = await findOwnedActiveDevice(env, deviceId, ownerId);
+  if (!device) return false;
+  const db = createDb(env);
+  if (enabled) {
+    await db
+      .delete(deviceSkillSettings)
+      .where(
+        and(
+          eq(deviceSkillSettings.deviceId, deviceId),
+          eq(deviceSkillSettings.skillName, skillName),
+        ),
+      );
+  } else {
+    const now = new Date();
+    await db
+      .insert(deviceSkillSettings)
+      .values({
+        deviceId,
+        skillName,
+        enabled: false,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [deviceSkillSettings.deviceId, deviceSkillSettings.skillName],
         set: {
           enabled: false,
           updatedAt: now,

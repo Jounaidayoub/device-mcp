@@ -149,16 +149,7 @@ describe("proxied MCP server instructions", () => {
       const definition = host.info.tools.find(
         (tool) => tool.name === "mcp_instructions",
       );
-      assert.ok(definition);
-      assert.equal(
-        definition.description,
-        "Local MCP server guides on this device (browse). Call {} to list servers, {server} to read instructions.",
-      );
-      assert.equal(
-        (definition.inputSchema as { properties?: Record<string, unknown> })
-          .properties?.server !== undefined,
-        true,
-      );
+      assert.equal(definition, undefined);
       assert.ok(
         host.info.tools.some((tool) => tool.name === "browse_ping"),
       );
@@ -193,8 +184,8 @@ describe("proxied MCP server instructions", () => {
     }
   });
 
-  it("truncates long instructions with a clear note", async () => {
-    const long = "A".repeat(5_000);
+  it("truncates long instructions with a clear note and supports offset and limit", async () => {
+    const long = `${"A".repeat(4_000)}${"B".repeat(1_000)}`;
     const executor = await startServer("browse", { instructions: long });
     const host = makeHost([executor]);
     try {
@@ -204,8 +195,50 @@ describe("proxied MCP server instructions", () => {
       assert.equal(text.startsWith("A".repeat(4_000)), true);
       assert.match(
         text,
-        /Instructions truncated: showing first 4000 of 5000 characters\./,
+        /Instructions truncated: showing first 4000 of 5000 characters\. Call again with offset=4000 to read more\./,
       );
+
+      const page2 = await callInstructions(host, {
+        server: "browse",
+        offset: 4_000,
+        limit: 600,
+      });
+      assert.equal(page2.isError ?? false, false);
+      const page2Text = resultText(page2);
+      assert.equal(page2Text.startsWith("B".repeat(600)), true);
+      assert.match(
+        page2Text,
+        /showing characters 4000-4600 of 5000\. Call again with offset=4600 to read more\./,
+      );
+
+      const page3 = await callInstructions(host, {
+        server: "browse",
+        offset: 4_600,
+        limit: 600,
+      });
+      assert.equal(page3.isError ?? false, false);
+      const page3Text = resultText(page3);
+      assert.equal(page3Text.startsWith("B".repeat(400)), true);
+      assert.match(page3Text, /showing characters 4600-5000 of 5000\./);
+
+      const beyond = await callInstructions(host, {
+        server: "browse",
+        offset: 5_000,
+      });
+      assert.equal(beyond.isError ?? false, false);
+      assert.match(resultText(beyond), /at or beyond end of instructions/);
+
+      const badOffset = await callInstructions(host, {
+        server: "browse",
+        offset: -1,
+      });
+      assert.equal(badOffset.isError, true);
+
+      const badLimit = await callInstructions(host, {
+        server: "browse",
+        limit: 0,
+      });
+      assert.equal(badLimit.isError, true);
     } finally {
       await host.close?.();
     }
@@ -282,7 +315,7 @@ describe("proxied MCP server instructions", () => {
     }
   });
 
-  it("lists proxied server names in the tool description with capping", async () => {
+  it("lists all proxied servers in mcpServers without adding mcp_instructions to tools", async () => {
     const names = [
       "alpha",
       "beta",
@@ -298,13 +331,13 @@ describe("proxied MCP server instructions", () => {
     );
     const host = makeHost(executors);
     try {
-      const definition = host.info.tools.find(
-        (tool) => tool.name === "mcp_instructions",
-      );
-      assert.ok(definition);
       assert.equal(
-        definition.description,
-        "Local MCP server guides on this device (alpha, beta, gamma, delta, epsilon, zeta, +2 more). Call {} to list servers, {server} to read instructions.",
+        host.info.tools.some((tool) => tool.name === "mcp_instructions"),
+        false,
+      );
+      assert.deepEqual(
+        host.info.mcpServers?.map((item) => item.name),
+        names,
       );
       const listed = await listInstructions(host);
       assert.deepEqual(
@@ -336,13 +369,16 @@ describe("proxied MCP server instructions", () => {
     }
   });
 
-  it("exposes mcp_instructions when a proxied server publishes no instructions", async () => {
+  it("serves mcp_instructions internally when a proxied server publishes no instructions", async () => {
     const executor = await startServer("browse", {});
     const host = makeHost([executor]);
     try {
       const names = host.info.tools.map((tool) => tool.name);
-      assert.equal(names.includes("mcp_instructions"), true);
+      assert.equal(names.includes("mcp_instructions"), false);
       assert.equal(names.includes("browse_ping"), true);
+      assert.deepEqual(host.info.mcpServers, [
+        { name: "browse", hasInstructions: false, tools: ["browse_ping"] },
+      ]);
 
       const listed = await listInstructions(host);
       assert.deepEqual(listed, [{ name: "browse", hasInstructions: false }]);
@@ -412,7 +448,7 @@ describe("proxied MCP server instructions", () => {
       const matching = host.info.tools.filter(
         (tool) => tool.name === "mcp_instructions",
       );
-      assert.equal(matching.length, 1);
+      assert.equal(matching.length, 0);
       const listed = await listInstructions(host);
       assert.deepEqual(listed, [{ name: "mcp", hasInstructions: false }]);
       assert.deepEqual(host.info.mcpServers, [
@@ -437,7 +473,7 @@ describe("proxied MCP server instructions", () => {
       const matching = host.info.tools.filter(
         (tool) => tool.name === "mcp_instructions",
       );
-      assert.equal(matching.length, 1);
+      assert.equal(matching.length, 0);
       const listed = await listInstructions(host);
       assert.deepEqual(listed, [
         { name: "mcp", hasInstructions: true, summary: "Guide body." },

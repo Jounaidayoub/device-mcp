@@ -13,12 +13,37 @@ export const deviceMcpServerSchema = z.object({
 });
 export type DeviceMcpServerInfo = z.infer<typeof deviceMcpServerSchema>;
 
+export const deviceSkillFileSchema = z.object({
+  path: z.string().min(1),
+  size: z.number().int().nonnegative(),
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+});
+export type DeviceSkillFile = z.infer<typeof deviceSkillFileSchema>;
+
+export const deviceSkillFrontmatterSchema = z
+  .object({
+    name: z.string().min(1),
+    description: z.string().min(1),
+  })
+  .catchall(z.unknown());
+export type DeviceSkillFrontmatter = z.infer<typeof deviceSkillFrontmatterSchema>;
+
+export const deviceSkillSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().min(1),
+  frontmatter: deviceSkillFrontmatterSchema,
+  baseDir: z.string().min(1),
+  files: z.array(deviceSkillFileSchema).min(1),
+});
+export type DeviceSkillInfo = z.infer<typeof deviceSkillSchema>;
+
 export const deviceInfoSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   platform: z.string().min(1),
   tools: z.array(toolDefinitionSchema),
   mcpServers: z.array(deviceMcpServerSchema).optional(),
+  skills: z.array(deviceSkillSchema).optional(),
 });
 export type DeviceInfo = z.infer<typeof deviceInfoSchema>;
 

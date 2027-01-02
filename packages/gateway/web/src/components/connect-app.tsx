@@ -19,11 +19,10 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { FieldLegend, FieldSet } from "@/components/ui/field"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
-import { request } from "@/lib/api"
-import { resourceMetadata } from "@/lib/schemas"
+import { resourceQuery } from "@/lib/resource-query"
 
 const verificationPrompt =
-  "Use Device MCP’s codemode to list my devices, their online status, and available tool names. Don’t run any device tools."
+  "Use Device MCP’s codemode to list my devices, their online status, available MCP servers, and skills. Don’t run any device tools."
 
 const recipes = [
   {
@@ -47,6 +46,14 @@ const recipes = [
     docs: "https://developers.openai.com/api/docs/guides/custom-mcp-server",
   },
   {
+    name: "Cursor",
+    steps: [
+      "In Cursor Settings → MCP, add a new remote MCP server.",
+      "Choose Streamable HTTP, paste the URL, and complete OAuth sign-in when prompted.",
+    ],
+    docs: "https://docs.cursor.com/context/model-context-protocol",
+  },
+  {
     name: "VS Code",
     logo: copilotLogo,
     steps: [
@@ -60,7 +67,7 @@ const recipes = [
     name: "OpenCode",
     logo: openCodeLogo,
     steps: [
-      "In OpenCode V2, replace MCP_SERVER_URL with the copied URL and run:",
+      "In OpenCode V2, run:",
       "If authentication is needed, open /mcps, select device-mcp, and sign in.",
     ],
     example: 'opencode mcp add device-mcp --global --url "MCP_SERVER_URL"',
@@ -80,14 +87,12 @@ const recipes = [
 export function ConnectApp() {
   const [selectedApp, setSelectedApp] = useState(recipes[0].name)
   const recipe = recipes.find(({ name }) => name === selectedApp) ?? recipes[0]
-  const metadataQuery = useQuery({
-    queryKey: ["setup-resource-metadata"],
-    queryFn: ({ signal }) =>
-      request("/.well-known/oauth-protected-resource/mcp", resourceMetadata, {
-        signal,
-      }),
-  })
+  const metadataQuery = useQuery(resourceQuery)
   const resource = metadataQuery.data?.resource.href
+  const resolvedExample = recipe.example?.replaceAll(
+    "MCP_SERVER_URL",
+    resource ?? "MCP_SERVER_URL"
+  )
 
   return (
     <section id="connect-an-app" aria-labelledby="connect-an-app-heading">
@@ -189,11 +194,23 @@ export function ConnectApp() {
               >
                 {recipe.steps.map((step, index) => (
                   <li key={step}>
-                    {step}
-                    {index === 0 && recipe.example && (
-                      <code className="mt-2 block rounded-lg border bg-muted/50 px-3 py-2 font-mono text-xs wrap-anywhere">
-                        {recipe.example}
-                      </code>
+                    {index === 0 && resolvedExample && !resource
+                      ? "In OpenCode V2, replace MCP_SERVER_URL with the copied URL and run:"
+                      : step}
+                    {index === 0 && resolvedExample && (
+                      <div className="mt-2 flex flex-col items-start gap-2">
+                        <code className="block w-full rounded-lg border bg-muted/50 px-3 py-2 font-mono text-xs wrap-anywhere">
+                          {resolvedExample}
+                        </code>
+                        <CopyButton
+                          key={resolvedExample}
+                          value={resolvedExample}
+                          label="Copy command"
+                          copiedLabel="Command copied"
+                          fallbackLabel="OpenCode command to copy"
+                          size="sm"
+                        />
+                      </div>
                     )}
                   </li>
                 ))}

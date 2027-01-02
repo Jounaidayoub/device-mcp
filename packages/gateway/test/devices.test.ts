@@ -996,10 +996,152 @@ describe("device MCP visibility settings API", () => {
             tools: [],
           },
         ],
+        skillCatalogSupported: null,
+        skills: [],
       });
     } finally {
       ws.close();
       wsLegacy.close();
+    }
+  });
+});
+
+describe("per-device skill visibility settings", () => {
+  it("exposes skillSummary, device detail skills, auth isolation, and offline overrides", async () => {
+    const owner = await createUser("skills-owner");
+    const other = await createUser("skills-other");
+    const device = await registerDevice(owner.sessionToken, "skill-box", "linux");
+    const stub = env.DEVICE_CHANNEL.getByName(device.id);
+    const digest = `sha256:${"c".repeat(64)}`;
+    const ws = await connectDeviceChannel(device.id, {
+      id: device.id,
+      name: "skill-box",
+      platform: "linux",
+      tools: [],
+      skills: [
+        {
+          name: "alpha-skill",
+          description: "Alpha workflow.",
+          frontmatter: { name: "alpha-skill", description: "Alpha workflow." },
+          baseDir: "/skills/alpha-skill",
+          files: [
+            { path: "SKILL.md", size: 42, digest },
+            { path: "references/notes.md", size: 19, digest },
+          ],
+        },
+        {
+          name: "beta-skill",
+          description: "Beta workflow.",
+          frontmatter: { name: "beta-skill", description: "Beta workflow." },
+          baseDir: "/skills/beta-skill",
+          files: [{ path: "SKILL.md", size: 25, digest }],
+        },
+      ],
+    });
+    try {
+      await waitForOnline(stub, true);
+      const unauthPatch = await SELF.fetch(
+        `${BASE}/api/devices/${device.id}/skills`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "alpha-skill", enabled: false }),
+        },
+      );
+      expect(unauthPatch.status).toBe(401);
+
+      const otherPatch = await SELF.fetch(
+        `${BASE}/api/devices/${device.id}/skills`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${other.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: "alpha-skill", enabled: false }),
+        },
+      );
+      expect(otherPatch.status).toBe(404);
+
+      const disableResp = await SELF.fetch(
+        `${BASE}/api/devices/${device.id}/skills`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${owner.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: "alpha-skill", enabled: false }),
+        },
+      );
+      expect(disableResp.status).toBe(200);
+      expect(disableResp.headers.get("Cache-Control")).toBe("no-store");
+      expect(await disableResp.json()).toEqual({
+        name: "alpha-skill",
+        enabled: false,
+      });
+
+      const list = (await listDevices(owner.sessionToken)) as Array<{
+        id: string;
+        skillSummary: { total: number; enabled: number } | null;
+      }>;
+      expect(list.find((entry) => entry.id === device.id)?.skillSummary).toEqual({
+        total: 2,
+        enabled: 1,
+      });
+
+      const detailResp = await SELF.fetch(`${BASE}/api/devices/${device.id}`, {
+        headers: { Authorization: `Bearer ${owner.sessionToken}` },
+      });
+      expect(detailResp.status).toBe(200);
+      const detail = (await detailResp.json()) as {
+        skillCatalogSupported: boolean | null;
+        skills: unknown[];
+      };
+      expect(detail.skillCatalogSupported).toBe(true);
+      expect(detail.skills).toEqual([
+        {
+          name: "alpha-skill",
+          description: "Alpha workflow.",
+          connected: true,
+          enabled: false,
+          files: [
+            { path: "SKILL.md", size: 42 },
+            { path: "references/notes.md", size: 19 },
+          ],
+        },
+        {
+          name: "beta-skill",
+          description: "Beta workflow.",
+          connected: true,
+          enabled: true,
+          files: [{ path: "SKILL.md", size: 25 }],
+        },
+      ]);
+
+      ws.close();
+      await waitForOnline(stub, false);
+
+      const offlineDetailResp = await SELF.fetch(
+        `${BASE}/api/devices/${device.id}`,
+        { headers: { Authorization: `Bearer ${owner.sessionToken}` } },
+      );
+      expect(offlineDetailResp.status).toBe(200);
+      expect(await offlineDetailResp.json()).toMatchObject({
+        online: false,
+        skillCatalogSupported: null,
+        skills: [
+          {
+            name: "alpha-skill",
+            description: "",
+            connected: false,
+            enabled: false,
+            files: [],
+          },
+        ],
+      });
+    } finally {
+      ws.close();
     }
   });
 });

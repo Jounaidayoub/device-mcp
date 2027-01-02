@@ -1,15 +1,12 @@
-import { z } from "zod";
-import type {
-  DeviceInfo,
-  DeviceMcpServerInfo,
-  JsonObject,
-  ToolCallResult,
-  ToolDefinition,
+import {
+  INTERNAL_READ_SKILL_TOOL,
+  MCP_INSTRUCTIONS_TOOL,
+  type DeviceInfo,
+  type DeviceMcpServerInfo,
+  type DeviceSkillInfo,
+  type ToolDefinition,
 } from "@device-mcp/core";
 
-export const MCP_INSTRUCTIONS_TOOL = "mcp_instructions";
-
-const instructionsServer = z.string().trim().optional();
 const MCP_INSTRUCTIONS_DESCRIPTION_MAX_NAMES = 6;
 const MCP_INSTRUCTIONS_NAME_MAX_CHARS = 40;
 
@@ -40,36 +37,37 @@ export function formatMcpInstructionsDescription(
   return `Local MCP server guides on this device (${namesText}). Call {} to list servers, {server} to read instructions.`;
 }
 
-export interface FilteredDeviceTools {
-  readonly tools: readonly ToolDefinition[];
-  readonly visibleServers: readonly DeviceMcpServerInfo[];
-  readonly filteringActive: boolean;
+export function listVisibleMcpServersPayload(
+  visibleServers: readonly DeviceMcpServerInfo[],
+) {
+  return visibleServers.map(
+    ({ name, title, description, hasInstructions, instructionsSummary }) => ({
+      name,
+      ...(title ? { title } : {}),
+      ...(description ? { description } : {}),
+      hasInstructions,
+      ...(hasInstructions && instructionsSummary
+        ? { summary: instructionsSummary }
+        : {}),
+    }),
+  );
 }
 
-export function filterDeviceTools(
+export interface FilteredDeviceCapabilities {
+  readonly tools: readonly ToolDefinition[];
+  readonly visibleServers: readonly DeviceMcpServerInfo[];
+  readonly visibleSkills: readonly DeviceSkillInfo[];
+}
+
+export function filterDeviceCapabilities(
   info: DeviceInfo,
   disabledServers: ReadonlySet<string>,
-): FilteredDeviceTools {
-  if (!info.mcpServers) {
-    return {
-      tools: info.tools,
-      visibleServers: [],
-      filteringActive: false,
-    };
-  }
-  if (disabledServers.size === 0) {
-    return {
-      tools: info.tools,
-      visibleServers: info.mcpServers,
-      filteringActive: false,
-    };
-  }
+  disabledSkills: ReadonlySet<string>,
+): FilteredDeviceCapabilities {
   const visibleServers: DeviceMcpServerInfo[] = [];
   const hiddenTools = new Set<string>();
-  let hiddenCount = 0;
-  for (const server of info.mcpServers) {
+  for (const server of info.mcpServers ?? []) {
     if (disabledServers.has(server.name)) {
-      hiddenCount += 1;
       for (const toolName of server.tools) {
         hiddenTools.add(toolName);
       }
@@ -77,83 +75,18 @@ export function filterDeviceTools(
       visibleServers.push(server);
     }
   }
-  if (hiddenCount === 0) {
-    return {
-      tools: info.tools,
-      visibleServers: info.mcpServers,
-      filteringActive: false,
-    };
-  }
-  const tools: ToolDefinition[] = [];
-  for (const tool of info.tools) {
-    if (hiddenTools.has(tool.name)) continue;
-    if (tool.name === MCP_INSTRUCTIONS_TOOL) {
-      if (visibleServers.length === 0) continue;
-      tools.push({
-        ...tool,
-        description: formatMcpInstructionsDescription(visibleServers),
-      });
-      continue;
-    }
-    tools.push(tool);
-  }
+  const tools = info.tools.filter((tool) => {
+    if (tool.name === INTERNAL_READ_SKILL_TOOL) return false;
+    if (tool.name === MCP_INSTRUCTIONS_TOOL) return false;
+    if (hiddenTools.has(tool.name)) return false;
+    return true;
+  });
+  const visibleSkills = (info.skills ?? []).filter(
+    (skill) => !disabledSkills.has(skill.name),
+  );
   return {
     tools,
     visibleServers,
-    filteringActive: true,
+    visibleSkills,
   };
-}
-
-export function handleFilteredMcpInstructions(
-  visibleServers: readonly DeviceMcpServerInfo[],
-  args: JsonObject,
-): { handled: true; result: ToolCallResult } | { handled: false; server: string } {
-  const serverArg = instructionsServer.safeParse(args.server);
-  if (!serverArg.success) {
-    return {
-      handled: true,
-      result: {
-        content: [{ type: "text", text: "Expected server to be a string." }],
-        isError: true,
-      },
-    };
-  }
-  const requested = serverArg.data;
-  if (!requested) {
-    const items = visibleServers.map(
-      ({ name, title, description, hasInstructions, instructionsSummary }) => ({
-        name,
-        ...(title ? { title } : {}),
-        ...(description ? { description } : {}),
-        hasInstructions,
-        ...(hasInstructions && instructionsSummary
-          ? { summary: instructionsSummary }
-          : {}),
-      }),
-    );
-    return {
-      handled: true,
-      result: {
-        content: [{ type: "text", text: JSON.stringify(items) }],
-        structuredContent: { servers: items },
-      },
-    };
-  }
-  const server = visibleServers.find((entry) => entry.name === requested);
-  if (!server) {
-    const names = visibleServers.map((entry) => entry.name).join(", ");
-    return {
-      handled: true,
-      result: {
-        content: [
-          {
-            type: "text",
-            text: `Unknown MCP server "${requested}". Known servers: ${names}.`,
-          },
-        ],
-        isError: true,
-      },
-    };
-  }
-  return { handled: false, server: requested };
 }

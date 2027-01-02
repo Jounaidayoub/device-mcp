@@ -1,6 +1,7 @@
 import WebSocket from "ws";
 import {
   DEVICE_REPLACED_CLOSE_CODE,
+  DEVICE_REVOKED_CLOSE_CODE,
   coreErrorToResult,
   DeviceAuthRejectedError,
   DeviceIdentityMismatchError,
@@ -261,7 +262,7 @@ export function connectDevice(
       helloSent = false;
       clearHeartbeat();
       if (closed || fatal) return;
-      if (code === 4001) {
+      if (code === DEVICE_REVOKED_CLOSE_CODE) {
         settle(new DeviceAuthRejectedError(deviceId), "auth_rejected");
         return;
       }

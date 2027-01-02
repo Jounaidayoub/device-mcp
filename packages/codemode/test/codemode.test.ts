@@ -294,6 +294,54 @@ describe("@device-mcp/codemode", () => {
     assert.equal(partialDesc.includes("tools[path]"), true);
     assert.equal(partialDesc.includes(SEARCH_SIGNATURE), true);
     assert.equal(partialDesc.includes("tools.pinned_status"), true);
+    assert.equal(
+      partialDesc.includes("## Available tools (call only inside `codemode`)"),
+      true,
+    );
+
+    const emptyDesc = renderCodeModeDescription([]);
+    assert.equal(
+      emptyDesc.includes("No Code Mode tools are currently available."),
+      true,
+    );
+  });
+
+  it("keeps pinned tools and stops round-robin cleanly when pinned listings exhaust the budget", () => {
+    const entries: ToolEntry[] = [
+      {
+        name: "ns_a",
+        description: "Namespace A",
+        tools: [
+          makeCallable(
+            "pinned_a",
+            "Pinned tool with a long description to consume the entire token budget cleanly",
+            async () => ({ content: [] }),
+            { pinned: true },
+          ),
+          makeCallable("extra_a", "Tiny", async () => ({ content: [] })),
+        ],
+      },
+      {
+        name: "ns_b",
+        description: "Namespace B",
+        tools: [
+          makeCallable(
+            "pinned_b",
+            "Another pinned tool with a long description to exceed budget",
+            async () => ({ content: [] }),
+            { pinned: true },
+          ),
+          makeCallable("extra_b", "Tiny", async () => ({ content: [] })),
+        ],
+      },
+    ];
+
+    const summary = summarizeCatalog(entries, { budget: 10 });
+    assert.equal(summary.complete, false);
+    assert.deepEqual(
+      summary.namespaces.map((ns) => ns.entries.map((entry) => entry.path)),
+      [["ns_a.pinned_a"], ["ns_b.pinned_b"]],
+    );
   });
 
   it("enforces maxToolCalls, propagates tool errors, forwards AbortSignal, and passes images through", async () => {

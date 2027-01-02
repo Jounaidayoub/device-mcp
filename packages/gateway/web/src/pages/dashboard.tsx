@@ -209,9 +209,30 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                     <h2 className="text-lg">Add your first device</h2>
                   </EmptyTitle>
                   <EmptyDescription>
-                    Use tools from your computer in your apps.
+                    Give any AI app access to your computer&apos;s tools, MCP
+                    servers, and skills.
                   </EmptyDescription>
                 </EmptyHeader>
+                <ol className="flex w-full max-w-md flex-col gap-2 text-sm text-muted-foreground">
+                  <li className="flex items-baseline gap-2.5">
+                    <span className="font-mono text-xs text-foreground tabular-nums">
+                      1.
+                    </span>
+                    <span>Pair a device</span>
+                  </li>
+                  <li className="flex items-baseline gap-2.5">
+                    <span className="font-mono text-xs text-foreground tabular-nums">
+                      2.
+                    </span>
+                    <span>Review its MCPs &amp; skills</span>
+                  </li>
+                  <li className="flex items-baseline gap-2.5">
+                    <span className="font-mono text-xs text-foreground tabular-nums">
+                      3.
+                    </span>
+                    <span>Connect any AI app</span>
+                  </li>
+                </ol>
                 <EmptyContent className="max-w-none flex-wrap items-start sm:flex-row sm:items-center">
                   <Link
                     ref={addDeviceAction}
@@ -277,6 +298,16 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
                           {device.mcpSummary.enabled === device.mcpSummary.total
                             ? `${device.mcpSummary.total} ${device.mcpSummary.total === 1 ? "MCP" : "MCPs"}`
                             : `${device.mcpSummary.enabled} of ${device.mcpSummary.total} MCPs`}
+                        </span>
+                      ) : null}
+                      {device.online &&
+                      device.skillSummary &&
+                      device.skillSummary.total > 0 ? (
+                        <span className="font-mono tabular-nums">
+                          {device.skillSummary.enabled ===
+                          device.skillSummary.total
+                            ? `${device.skillSummary.total} ${device.skillSummary.total === 1 ? "skill" : "skills"}`
+                            : `${device.skillSummary.enabled} of ${device.skillSummary.total} skills`}
                         </span>
                       ) : null}
                       {!device.online && (

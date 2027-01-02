@@ -39,3 +39,19 @@ export const deviceMcpSettings = sqliteTable(
     index("device_mcp_setting_device_id_idx").on(table.deviceId),
   ],
 );
+
+export const deviceSkillSettings = sqliteTable(
+  "device_skill_setting",
+  {
+    deviceId: text("device_id")
+      .notNull()
+      .references(() => devices.id, { onDelete: "cascade" }),
+    skillName: text("skill_name").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.deviceId, table.skillName] }),
+    index("device_skill_setting_device_id_idx").on(table.deviceId),
+  ],
+);

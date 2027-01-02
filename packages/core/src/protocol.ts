@@ -4,6 +4,7 @@ import { deviceInfoSchema } from "./device.js";
 import { InvalidWireError } from "./errors.js";
 
 export const DEVICE_REPLACED_CLOSE_CODE = 4000;
+export const DEVICE_REVOKED_CLOSE_CODE = 4001;
 
 export const helloMessageSchema = z.object({
   type: z.literal("hello"),

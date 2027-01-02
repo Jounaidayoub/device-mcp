@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { ArrowRightIcon } from "lucide-react"
 import { useState } from "react"
@@ -19,17 +20,23 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
+import { gatewayOriginFromMcpEndpoint } from "@/lib/format"
+import { resourceQuery } from "@/lib/resource-query"
 
 const installerBase =
   "https://github.com/Jounaidayoub/device-mcp/releases/latest/download"
 
 export function SetupPage() {
   const [platform, setPlatform] = useState(suggestedPlatform)
+  const metadata = useQuery(resourceQuery)
+  const gatewayOrigin = metadata.data
+    ? gatewayOriginFromMcpEndpoint(metadata.data.resource.href)
+    : location.origin
   const terminal = platformTerminal(platform)
   const installCommand =
     platform === "windows"
-      ? "irm https://devicemcp.jounaid.dev/install.ps1 | iex"
-      : "curl -fsSL https://devicemcp.jounaid.dev/install.sh | bash"
+      ? `irm ${gatewayOrigin}/install.ps1 | iex`
+      : `curl -fsSL ${gatewayOrigin}/install.sh | bash`
   const target = platform === "macos" ? "darwin" : "linux"
 
   return (
