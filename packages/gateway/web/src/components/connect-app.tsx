@@ -1,10 +1,9 @@
-import { Link } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 import {
   AppWindowIcon,
   ArrowUpRightIcon,
-  CheckIcon,
-  ChevronDownIcon,
+  ChevronRightIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 import { useState } from "react"
@@ -13,12 +12,21 @@ import claudeLogo from "@/assets/models-dev/anthropic.svg?no-inline"
 import copilotLogo from "@/assets/models-dev/github-copilot.svg?no-inline"
 import chatGptLogo from "@/assets/models-dev/openai.svg?no-inline"
 import openCodeLogo from "@/assets/models-dev/opencode.svg?no-inline"
-import { CopyButton, ErrorAlert } from "@/components/page-chrome"
+import {
+  ClientLogo,
+  CopyableField,
+  ErrorAlert,
+} from "@/components/page-chrome"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
-import { FieldLegend, FieldSet } from "@/components/ui/field"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { resourceQuery } from "@/lib/resource-query"
 
 const verificationPrompt =
@@ -86,13 +94,8 @@ const recipes = [
 
 export function ConnectApp() {
   const [selectedApp, setSelectedApp] = useState(recipes[0].name)
-  const recipe = recipes.find(({ name }) => name === selectedApp) ?? recipes[0]
   const metadataQuery = useQuery(resourceQuery)
   const resource = metadataQuery.data?.resource.href
-  const resolvedExample = recipe.example?.replaceAll(
-    "MCP_SERVER_URL",
-    resource ?? "MCP_SERVER_URL"
-  )
 
   return (
     <section id="connect-an-app" aria-labelledby="connect-an-app-heading">
@@ -100,33 +103,29 @@ export function ConnectApp() {
         <CardHeader>
           <h2
             id="connect-an-app-heading"
-            className="font-heading text-lg font-medium"
+            data-slot="card-title"
+            className="font-heading text-lg leading-snug font-semibold tracking-tight text-foreground"
           >
             Connect an app
           </h2>
         </CardHeader>
-        <CardContent className="flex flex-col gap-4">
+        <CardContent className="flex flex-col gap-5">
           <div className="flex min-w-0 flex-col gap-2">
-            <h3 className="font-medium">1. Copy the MCP URL</h3>
+            <h3 className="text-sm font-medium text-foreground">
+              1. Copy the MCP URL
+            </h3>
             {resource ? (
-              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 [&>input]:col-span-2">
-                <code className="min-w-0 rounded-lg border bg-muted/50 px-3 py-2 font-mono text-xs wrap-anywhere">
-                  {resource}
-                </code>
-                <CopyButton
-                  value={resource}
-                  label="Copy URL"
-                  copiedLabel="URL copied"
-                  fallbackLabel="MCP server URL to copy"
-                  variant="default"
-                />
-              </div>
+              <CopyableField
+                value={resource}
+                label="Copy URL"
+                fallbackLabel="MCP server URL to copy"
+              />
             ) : metadataQuery.isPending ? (
               <>
                 <span className="sr-only" role="status">
                   Loading the MCP server URL…
                 </span>
-                <Skeleton aria-hidden="true" className="h-9 w-full" />
+                <Skeleton aria-hidden="true" className="h-10 w-full" />
               </>
             ) : (
               <ErrorAlert
@@ -137,161 +136,176 @@ export function ConnectApp() {
             )}
           </div>
 
-          <Alert role="note">
+          <Alert variant="warning" role="note">
             <TriangleAlertIcon aria-hidden="true" />
             <AlertDescription>
-              <strong>Only authorize apps you trust.</strong> Authorized apps
-              may read or change files and run commands on your devices.
+              <strong className="font-medium text-foreground">
+                Only authorize apps you trust.
+              </strong>{" "}
+              Authorized apps may read or change files and run commands on your
+              devices.
             </AlertDescription>
           </Alert>
 
           <Separator />
 
-          <FieldSet className="min-w-0">
-            <FieldLegend variant="label" className="mb-2">
+          <div className="flex min-w-0 flex-col gap-3">
+            <h3 className="text-sm font-medium text-foreground">
               2. Choose your app
-            </FieldLegend>
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-              {recipes.map(({ name, logo }) => (
-                <label
-                  key={name}
-                  className="group/choice flex min-h-10 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border bg-control px-2 font-medium hover:border-ring/70 has-checked:border-ring has-checked:bg-muted has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring sm:gap-2 sm:px-2.5"
-                >
-                  <input
-                    type="radio"
-                    name="mcp-app"
-                    className="sr-only"
-                    checked={name === selectedApp}
-                    onChange={() => setSelectedApp(name)}
-                  />
-                  {logo ? (
-                    <span
-                      aria-hidden="true"
-                      className="size-4 shrink-0 bg-current mask-contain mask-center mask-no-repeat"
-                      style={{ maskImage: `url("${logo}")` }}
-                    />
-                  ) : (
-                    <AppWindowIcon
-                      aria-hidden="true"
-                      className="size-4 shrink-0"
-                    />
-                  )}
-                  <span className="min-w-0 wrap-anywhere">{name}</span>
-                  <CheckIcon
-                    aria-hidden="true"
-                    className="invisible ml-auto size-3.5 shrink-0 group-has-checked/choice:visible"
-                  />
-                </label>
-              ))}
-            </div>
-          </FieldSet>
-
-          <div className="grid gap-5 lg:grid-cols-2">
-            <div className="flex min-w-0 flex-col items-start gap-2">
-              <ol
-                aria-label={`${recipe.name} setup`}
-                className="flex list-decimal flex-col gap-1.5 pl-5"
-              >
-                {recipe.steps.map((step, index) => (
-                  <li key={step}>
-                    {index === 0 && resolvedExample && !resource
-                      ? "In OpenCode V2, replace MCP_SERVER_URL with the copied URL and run:"
-                      : step}
-                    {index === 0 && resolvedExample && (
-                      <div className="mt-2 flex flex-col items-start gap-2">
-                        <code className="block w-full rounded-lg border bg-muted/50 px-3 py-2 font-mono text-xs wrap-anywhere">
-                          {resolvedExample}
-                        </code>
-                        <CopyButton
-                          key={resolvedExample}
-                          value={resolvedExample}
-                          label="Copy command"
-                          copiedLabel="Command copied"
-                          fallbackLabel="OpenCode command to copy"
-                          size="sm"
-                        />
-                      </div>
+            </h3>
+            <Tabs
+              value={selectedApp}
+              onValueChange={(value) => {
+                if (typeof value === "string") setSelectedApp(value)
+              }}
+              className="gap-4"
+            >
+              <TabsList className="flex w-full flex-wrap justify-start gap-1 p-1 group-data-horizontal/tabs:h-auto">
+                {recipes.map(({ name, logo }) => (
+                  <TabsTrigger
+                    key={name}
+                    value={name}
+                    className="flex-none gap-1.5 px-2.5 py-1.5"
+                  >
+                    {logo ? (
+                      <ClientLogo src={logo} className="size-4" />
+                    ) : (
+                      <AppWindowIcon
+                        aria-hidden="true"
+                        className="size-4 shrink-0"
+                      />
                     )}
-                  </li>
+                    <span>{name}</span>
+                  </TabsTrigger>
                 ))}
-              </ol>
-              <a
-                href={recipe.docs}
-                aria-label={`Official ${recipe.name} setup guide`}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-sm text-sm font-medium underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              >
-                Official setup guide
-                <ArrowUpRightIcon
-                  className="size-3.5 shrink-0"
-                  aria-hidden="true"
-                />
-              </a>
-            </div>
+              </TabsList>
 
-            <div className="flex min-w-0 flex-col items-start gap-2 border-t pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
-              <h3 className="font-medium">3. Verify in your app</h3>
-              <p className="rounded-lg border bg-muted/50 px-3 py-2">
-                {verificationPrompt}
-              </p>
-              <CopyButton
-                value={verificationPrompt}
-                label="Copy prompt"
-                copiedLabel="Prompt copied"
-                fallbackLabel="Verification prompt to copy"
-              />
-              <p className="text-sm text-muted-foreground">
-                Paste into chat. A successful tool call confirms the connection.
-              </p>
-            </div>
+              <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+                <div className="min-w-0">
+                  {recipes.map((recipe) => {
+                    const resolvedExample = recipe.example?.replaceAll(
+                      "MCP_SERVER_URL",
+                      resource ?? "MCP_SERVER_URL"
+                    )
+                    return (
+                      <TabsContent
+                        key={recipe.name}
+                        value={recipe.name}
+                        className="flex flex-col items-start gap-3"
+                      >
+                        <ol
+                          aria-label={`${recipe.name} setup`}
+                          className="flex w-full list-decimal flex-col gap-2 pl-5 text-sm text-foreground"
+                        >
+                          {recipe.steps.map((step, index) => (
+                            <li key={step} className="leading-relaxed">
+                              {index === 0 && resolvedExample && !resource
+                                ? "In OpenCode V2, replace MCP_SERVER_URL with the copied URL and run:"
+                                : step}
+                              {index === 0 && resolvedExample && (
+                                <CopyableField
+                                  key={resolvedExample}
+                                  value={resolvedExample}
+                                  label="Copy command"
+                                  fallbackLabel="OpenCode command to copy"
+                                  className="mt-2"
+                                />
+                              )}
+                            </li>
+                          ))}
+                        </ol>
+                        <a
+                          href={recipe.docs}
+                          aria-label={`Official ${recipe.name} setup guide`}
+                          className="text-link inline-flex min-h-8 items-center gap-1 rounded-sm text-sm"
+                        >
+                          Official setup guide
+                          <ArrowUpRightIcon
+                            className="size-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                        </a>
+                      </TabsContent>
+                    )
+                  })}
+                </div>
+
+                <Separator className="lg:hidden" />
+                <Separator
+                  orientation="vertical"
+                  className="hidden lg:block"
+                />
+
+                <div className="flex min-w-0 flex-col gap-2.5">
+                  <h3 className="text-sm font-medium text-foreground">
+                    3. Verify in your app
+                  </h3>
+                  <CopyableField
+                    value={verificationPrompt}
+                    label="Copy prompt"
+                    fallbackLabel="Verification prompt to copy"
+                    multiline
+                  />
+                  <p className="text-sm text-muted-foreground">
+                    Paste into chat. A successful tool call confirms the
+                    connection.
+                  </p>
+                </div>
+              </div>
+            </Tabs>
           </div>
 
           <Separator />
 
-          <details className="group">
-            <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between gap-3 rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              Troubleshooting
-              <ChevronDownIcon
+          <Collapsible>
+            <CollapsibleTrigger className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm py-1 text-sm font-medium text-foreground transition-colors hover:text-foreground">
+              <span>Troubleshooting</span>
+              <ChevronRightIcon
                 aria-hidden="true"
-                className="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+                className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
               />
-            </summary>
-            <dl className="flex flex-col gap-3 pb-1 text-sm">
-              <div>
-                <dt className="font-medium">
-                  There’s no place to add a server.
-                </dt>
-                <dd className="text-muted-foreground">
-                  Check your plan and workspace settings. On Claude Team or
-                  Enterprise, ask a workspace owner to add the connector.
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium">
-                  The URL or sign-in doesn’t work.
-                </dt>
-                <dd className="text-muted-foreground">
-                  Cloud apps must reach the URL over HTTPS. Restart sign-in from
-                  your app and use the account you paired your devices with.
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium">
-                  The app is authorized, but tools are missing.
-                </dt>
-                <dd className="text-muted-foreground">
-                  Enable Device MCP in the conversation. To see device tools,
-                  make sure a paired device is online in{" "}
-                  <Link
-                    to="/dashboard"
-                    className="text-foreground underline underline-offset-4"
-                  >
-                    Devices
-                  </Link>
-                  . The app discovers them through <code>codemode</code>.
-                </dd>
-              </div>
-            </dl>
-          </details>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-3">
+              <dl className="flex flex-col gap-3 text-sm">
+                <div className="flex flex-col gap-0.5">
+                  <dt className="font-medium text-foreground">
+                    There’s no place to add a server.
+                  </dt>
+                  <dd className="text-muted-foreground">
+                    Check your plan and workspace settings. On Claude Team or
+                    Enterprise, ask a workspace owner to add the connector.
+                  </dd>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <dt className="font-medium text-foreground">
+                    The URL or sign-in doesn’t work.
+                  </dt>
+                  <dd className="text-muted-foreground">
+                    Cloud apps must reach the URL over HTTPS. Restart sign-in
+                    from your app and use the account you paired your devices
+                    with.
+                  </dd>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <dt className="font-medium text-foreground">
+                    The app is authorized, but tools are missing.
+                  </dt>
+                  <dd className="text-muted-foreground">
+                    Enable Device MCP in the conversation. To see device tools,
+                    make sure a paired device is online in{" "}
+                    <Link to="/dashboard" className="text-link">
+                      Devices
+                    </Link>
+                    . The app discovers them through{" "}
+                    <code className="rounded border border-border/70 bg-code-bg px-1.5 py-0.5 font-mono text-xs text-foreground">
+                      codemode
+                    </code>
+                    .
+                  </dd>
+                </div>
+              </dl>
+            </CollapsibleContent>
+          </Collapsible>
         </CardContent>
       </Card>
     </section>

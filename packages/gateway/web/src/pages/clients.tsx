@@ -3,29 +3,26 @@ import { AppWindowIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { z } from "zod"
 
+import { EmptyStateArt } from "@/components/artwork"
 import { ConnectApp } from "@/components/connect-app"
 import {
   ClientIdDisclosure,
+  ClientLogo,
+  ConfirmRevokeDialog,
   ErrorAlert,
   PageHeader,
   RefreshButton,
 } from "@/components/page-chrome"
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyTitle } from "@/components/ui/empty"
+import { Card } from "@/components/ui/card"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import {
   ApiError,
   errorMessage,
@@ -156,9 +153,19 @@ function AuthorizedAppsSection({ ownerId }: { ownerId: string }) {
     <section aria-labelledby="authorized-apps" className="flex flex-col gap-4">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 id="authorized-apps" className="font-heading text-lg font-medium">
-            Authorized apps
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2
+              id="authorized-apps"
+              className="font-heading text-lg font-semibold tracking-tight text-foreground"
+            >
+              Authorized apps
+            </h2>
+            {apps?.length ? (
+              <Badge variant="secondary" className="font-mono tabular-nums">
+                {apps.length}
+              </Badge>
+            ) : null}
+          </div>
           <p className="text-sm text-muted-foreground">
             Access history, not live connection status.
           </p>
@@ -177,140 +184,116 @@ function AuthorizedAppsSection({ ownerId }: { ownerId: string }) {
         />
       )}
       {pending && !apps && (
-        <div>
+        <Card className="gap-0 p-0">
           <p className="sr-only" role="status">
             Loading authorizations…
           </p>
-          <div aria-hidden="true">
-            <ul className="divide-y divide-border/70">
-              {Array.from({ length: 3 }, (_, index) => (
-                <li
-                  key={index}
-                  className="grid min-h-16 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-3 py-3"
-                >
-                  <Skeleton className="size-5" />
-                  <div className="flex min-w-0 flex-col gap-2">
-                    <Skeleton className="h-4 w-40 max-w-full" />
-                    <Skeleton className="h-3 w-28 max-w-full" />
-                  </div>
-                  <Skeleton className="h-4 w-16" />
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
+          <ul aria-hidden="true" className="divide-y divide-border">
+            {Array.from({ length: 3 }, (_, index) => (
+              <li
+                key={index}
+                className="grid min-h-16 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 sm:px-5"
+              >
+                <Skeleton className="size-5" />
+                <div className="flex min-w-0 flex-col gap-2">
+                  <Skeleton className="h-4 w-40 max-w-full" />
+                  <Skeleton className="h-3 w-28 max-w-full" />
+                </div>
+                <Skeleton className="h-7 w-16" />
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
       {apps?.length === 0 && (
-        <Empty className="items-start rounded-lg border p-3">
-          <EmptyTitle>No authorized apps yet</EmptyTitle>
-        </Empty>
+        <Card>
+          <Empty>
+            <EmptyHeader>
+              <EmptyStateArt variant="clients" />
+              <EmptyTitle>No authorized apps yet</EmptyTitle>
+              <EmptyDescription>
+                Apps you authorize with OAuth will appear here.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        </Card>
       )}
       {!!apps?.length && (
-        <ul
-          aria-labelledby="authorized-apps"
-          className="divide-y divide-border/70"
-        >
-          {apps.map((app) => {
-            const name = clientNames[app.clientId]
-            const logo = clientLogoForName(name)
-            const displayName = name ?? "Unnamed app"
-            return (
-              <li
-                key={app.id}
-                className="flex min-w-0 items-start justify-between gap-3 py-3"
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  {logo ? (
-                    <span
-                      aria-hidden="true"
-                      className="mt-0.5 size-5 shrink-0 bg-current text-muted-foreground mask-contain mask-center mask-no-repeat"
-                      style={{ maskImage: `url("${logo}")` }}
-                    />
-                  ) : (
-                    <AppWindowIcon
-                      aria-hidden="true"
-                      className="mt-0.5 size-5 shrink-0 text-muted-foreground"
-                    />
-                  )}
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <bdi className="font-medium wrap-anywhere">
-                      {displayName}
-                    </bdi>
-                    <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-                      {name && <span>Unverified name</span>}
-                      {app.createdAt && (
-                        <time dateTime={app.createdAt}>
-                          Authorized {formatDate(app.createdAt)}
-                        </time>
-                      )}
-                    </span>
-                    <ClientIdDisclosure clientId={app.clientId} />
-                  </div>
-                </div>
-                <AlertDialog
-                  open={selectedApp?.id === app.id}
-                  onOpenChange={(open, details) => {
-                    if (revoking) {
-                      details.cancel()
-                      return
-                    }
-                    setSelectedApp(open ? app : null)
-                    setRevokeError("")
-                  }}
+        <Card className="gap-0 p-0">
+          <ul aria-labelledby="authorized-apps" className="divide-y divide-border">
+            {apps.map((app) => {
+              const name = clientNames[app.clientId]
+              const logo = clientLogoForName(name)
+              const displayName = name ?? "Unnamed app"
+              return (
+                <li
+                  key={app.id}
+                  className="flex min-w-0 items-start justify-between gap-3 px-4 py-3.5 sm:px-5"
                 >
-                  <AlertDialogTrigger
-                    render={
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    {logo ? (
+                      <ClientLogo
+                        src={logo}
+                        className="mt-0.5 size-5 text-muted-foreground"
+                      />
+                    ) : (
+                      <AppWindowIcon
+                        aria-hidden="true"
+                        className="mt-0.5 size-5 shrink-0 text-muted-foreground"
+                      />
+                    )}
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <bdi className="text-sm font-medium text-foreground wrap-anywhere">
+                        {displayName}
+                      </bdi>
+                      <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                        {name && <span>Unverified name</span>}
+                        {app.createdAt && (
+                          <time dateTime={app.createdAt}>
+                            Authorized {formatDate(app.createdAt)}
+                          </time>
+                        )}
+                      </span>
+                      <ClientIdDisclosure clientId={app.clientId} />
+                    </div>
+                  </div>
+                  <ConfirmRevokeDialog
+                    open={selectedApp?.id === app.id}
+                    onOpenChange={(open) => {
+                      if (revoking) return
+                      setSelectedApp(open ? app : null)
+                      setRevokeError("")
+                    }}
+                    trigger={
                       <Button
                         variant="ghost"
-                        className="shrink-0 text-muted-foreground"
-                      />
+                        size="sm"
+                        className="shrink-0"
+                        aria-label={`Revoke ${displayName}`}
+                        disabled={pending || revoking}
+                      >
+                        Revoke
+                      </Button>
                     }
-                    aria-label={`Revoke ${displayName}`}
-                    disabled={pending || revoking}
-                  >
-                    Revoke
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Revoke this app?</AlertDialogTitle>
-                      <AlertDialogDescription className="wrap-anywhere">
+                    title="Revoke this app?"
+                    description={
+                      <span className="wrap-anywhere">
                         Revoking removes the stored authorization for{" "}
                         <bdi>{displayName}</bdi>. It will need to ask for your
                         approval again next time it connects.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    {revokeError ? (
-                      <Alert variant="destructive">
-                        <AlertDescription>{revokeError}</AlertDescription>
-                      </Alert>
-                    ) : null}
-                    <AlertDialogFooter>
-                      <AlertDialogCancel disabled={revoking}>
-                        Cancel
-                      </AlertDialogCancel>
-                      <AlertDialogAction
-                        variant="destructive"
-                        disabled={revoking}
-                        onClick={(event) => {
-                          event.preventDefault()
-                          revoke()
-                        }}
-                      >
-                        {revoking ? (
-                          <Spinner
-                            data-icon="inline-start"
-                            aria-hidden="true"
-                          />
-                        ) : null}
-                        {revoking ? "Revoking…" : "Revoke app"}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              </li>
-            )
-          })}
-        </ul>
+                      </span>
+                    }
+                    confirmLabel="Revoke app"
+                    pendingLabel="Revoking…"
+                    pending={revoking}
+                    error={revokeError || null}
+                    onConfirm={revoke}
+                  />
+                </li>
+              )
+            })}
+          </ul>
+        </Card>
       )}
     </section>
   )

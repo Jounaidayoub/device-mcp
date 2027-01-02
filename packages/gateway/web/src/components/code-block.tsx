@@ -1,6 +1,12 @@
 import { useMemo, useState } from "react"
-import { Check, ChevronRight, Copy } from "lucide-react"
+import { ChevronRightIcon } from "lucide-react"
 
+import { CopyButton } from "@/components/page-chrome"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { cn } from "@/lib/utils"
 
 type TokenKind =
@@ -135,12 +141,12 @@ function tokenizeJson(code: string): Token[] {
 const tokenClasses: Record<TokenKind, string> = {
   plain: "text-foreground",
   comment: "text-muted-foreground italic",
-  string: "text-emerald-700 dark:text-emerald-400",
-  keyword: "text-violet-700 dark:text-violet-400 font-medium",
-  literal: "text-amber-700 dark:text-amber-400",
-  number: "text-sky-700 dark:text-sky-400",
-  property: "text-sky-800 dark:text-sky-300",
-  call: "text-indigo-700 dark:text-indigo-300",
+  string: "text-syntax-string",
+  keyword: "text-syntax-keyword font-medium",
+  literal: "text-syntax-boolean",
+  number: "text-syntax-number",
+  property: "text-syntax-key",
+  call: "text-syntax-key",
 }
 
 export function formatPayload(value: unknown): {
@@ -171,88 +177,65 @@ export function CollapsibleCodeBlock({
   defaultOpen?: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen)
-  const [copied, setCopied] = useState(false)
   const lineCount = useMemo(() => code.split("\n").length, [code])
   const tokens = useMemo(() => {
     if (!open || language === "text") return null
     return language === "js" ? tokenizeJs(code) : tokenizeJson(code)
   }, [code, language, open])
 
-  async function copyCode() {
-    try {
-      await navigator.clipboard.writeText(code)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
-    } catch {
-      setCopied(false)
-    }
-  }
-
   return (
-    <div
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
       className={cn(
-        "overflow-hidden rounded-md border",
+        "overflow-hidden rounded-lg border",
         tone === "error"
           ? "border-destructive/30 bg-destructive/5"
-          : "border-border bg-muted/35"
+          : "border-border bg-code-bg"
       )}
     >
-      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
-        <button
-          type="button"
-          onClick={() => setOpen((value) => !value)}
-          aria-expanded={open}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium text-foreground/85 transition-colors hover:text-foreground"
-        >
-          <ChevronRight
-            className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform",
-              open && "rotate-90"
-            )}
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+        <CollapsibleTrigger className="group flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-xs font-medium text-foreground transition-opacity hover:opacity-80">
+          <ChevronRightIcon
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-data-panel-open:rotate-90"
           />
           <span>{label}</span>
-          <span className="font-mono text-[11px] font-normal text-muted-foreground">
+          <span className="font-mono text-xs font-normal text-muted-foreground tabular-nums">
             {language === "text"
               ? `${code.length} chars`
               : `${lineCount} ${lineCount === 1 ? "line" : "lines"}`}
           </span>
-        </button>
-        {open && (
-          <button
-            type="button"
-            onClick={copyCode}
-            aria-label={`Copy ${label.toLowerCase()}`}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            {copied ? (
-              <>
-                <Check className="size-3" />
-                Copied
-              </>
-            ) : (
-              <>
-                <Copy className="size-3" />
-                Copy
-              </>
-            )}
-          </button>
-        )}
+        </CollapsibleTrigger>
+        {open ? (
+          <CopyButton
+            value={code}
+            label="Copy"
+            copiedLabel="Copied"
+            fallbackLabel={`${label} to copy`}
+            size="xs"
+            variant="ghost"
+          />
+        ) : null}
       </div>
-      {open && (
-        <div className="border-t border-border/70 bg-background/80">
-          <pre className="max-h-96 overflow-auto p-3 font-mono text-[12px] leading-relaxed">
-            <code>
-              {tokens
-                ? tokens.map((token, index) => (
-                    <span key={index} className={tokenClasses[token.kind]}>
-                      {token.text}
-                    </span>
-                  ))
-                : code}
-            </code>
-          </pre>
-        </div>
-      )}
-    </div>
+      <CollapsibleContent
+        className={cn(
+          "border-t bg-code-bg",
+          tone === "error" ? "border-destructive/20" : "border-border"
+        )}
+      >
+        <pre className="max-h-96 overflow-auto p-3 font-mono text-xs leading-relaxed">
+          <code>
+            {tokens
+              ? tokens.map((token, index) => (
+                  <span key={index} className={tokenClasses[token.kind]}>
+                    {token.text}
+                  </span>
+                ))
+              : code}
+          </code>
+        </pre>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

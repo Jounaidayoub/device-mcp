@@ -1,9 +1,16 @@
-import {
-  AppleIcon,
-  LayoutGridIcon,
-  MonitorIcon,
-  SquareTerminalIcon,
-} from "lucide-react"
+import { MonitorIcon } from "lucide-react"
+
+import appleLogo from "@/assets/devicon/apple.svg?no-inline"
+import linuxLogo from "@/assets/devicon/linux.svg?no-inline"
+import windowsLogo from "@/assets/devicon/windows11.svg?no-inline"
+import { Badge } from "@/components/ui/badge"
+import { cn } from "@/lib/utils"
+
+const platformLogos = new Map([
+  ["Windows", windowsLogo],
+  ["Linux", linuxLogo],
+  ["macOS", appleLogo],
+])
 
 export function devicePlatformLabel(platform: string): string {
   const normalized = platform.trim().toLowerCase()
@@ -16,17 +23,30 @@ export function devicePlatformLabel(platform: string): string {
   return platform.trim()
 }
 
-export function DevicePlatformIcon({ platform }: { platform: string }) {
-  const normalized = platform.trim().toLowerCase()
-  const Icon = ["win32", "windows", "win"].includes(normalized)
-    ? LayoutGridIcon
-    : ["darwin", "mac", "macos", "osx"].includes(normalized)
-      ? AppleIcon
-      : normalized === "linux"
-        ? SquareTerminalIcon
-        : MonitorIcon
+export function DevicePlatformIcon({
+  platform,
+  className,
+}: {
+  platform: string
+  className?: string
+}) {
+  const logo = platformLogos.get(devicePlatformLabel(platform))
+  const iconClassName = cn("size-4 shrink-0", className)
 
-  return <Icon aria-hidden="true" className="size-5 shrink-0" />
+  if (!logo) {
+    return <MonitorIcon aria-hidden="true" className={iconClassName} />
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "bg-current mask-contain mask-center mask-no-repeat",
+        iconClassName
+      )}
+      style={{ maskImage: `url("${logo}")` }}
+    />
+  )
 }
 
 export function DeviceConnectionStatus({
@@ -37,22 +57,18 @@ export function DeviceConnectionStatus({
   size?: "sm" | "default"
 }) {
   return (
-    <span
-      className={
-        online
-          ? `inline-flex items-center gap-1.5 text-success ${size === "sm" ? "text-xs" : "text-sm"}`
-          : `inline-flex items-center gap-1.5 text-muted-foreground ${size === "sm" ? "text-xs" : "text-sm"}`
-      }
+    <Badge
+      variant={online ? "success" : "secondary"}
+      className={cn("gap-1.5", size === "sm" && "h-5 px-1.5 text-[11px]")}
     >
       <span
         aria-hidden="true"
-        className={
-          online
-            ? "size-1.5 shrink-0 rounded-full bg-current"
-            : "size-1.5 shrink-0 rounded-full bg-muted-foreground/50"
-        }
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          online ? "bg-success" : "bg-muted-foreground"
+        )}
       />
       {online ? "Online" : "Offline"}
-    </span>
+    </Badge>
   )
 }

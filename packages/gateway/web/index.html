@@ -1,10 +1,25 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Device MCP</title>
+    <script>
+      ;(() => {
+        try {
+          const saved = localStorage.getItem("device-mcp-theme")
+          const systemDark = window.matchMedia(
+            "(prefers-color-scheme: dark)"
+          ).matches
+          const isDark =
+            saved === "dark" ||
+            ((saved === null || saved === "system") && systemDark)
+          document.documentElement.classList.toggle("dark", isDark)
+          document.documentElement.style.colorScheme = isDark ? "dark" : "light"
+        } catch {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,38 +1,31 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { LaptopMinimalIcon, PlusIcon } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { ChevronRightIcon, PlusIcon } from "lucide-react"
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react"
 
+import { EmptyStateArt } from "@/components/artwork"
 import {
   DeviceConnectionStatus,
   DevicePlatformIcon,
   devicePlatformLabel,
 } from "@/components/device-platform"
-import { ErrorAlert, PageHeader, RefreshButton } from "@/components/page-chrome"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
-import { Button, buttonVariants } from "@/components/ui/button"
+  ConfirmRevokeDialog,
+  ErrorAlert,
+  PageHeader,
+  RefreshButton,
+} from "@/components/page-chrome"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
   Empty,
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import {
   ApiError,
   errorMessage,
@@ -43,7 +36,42 @@ import { devicesQuery } from "@/lib/devices-query"
 import { formatDateTime } from "@/lib/format"
 import { dashboardSessionQuery } from "@/lib/query-client"
 import { emptyResponse, type Device } from "@/lib/schemas"
-import { cn } from "@/lib/utils"
+
+function deviceMetaParts(device: Device): ReactNode[] {
+  const parts: ReactNode[] = [
+    <span key="platform" className="wrap-anywhere">
+      {devicePlatformLabel(device.platform)}
+    </span>,
+  ]
+
+  if (device.online && device.mcpSummary && device.mcpSummary.total > 0) {
+    const { enabled, total } = device.mcpSummary
+    const label = total === 1 ? "MCP server" : "MCP servers"
+    parts.push(
+      <span key="mcp" className="font-mono tabular-nums">
+        {enabled === total ? `${total} ${label}` : `${enabled}/${total} ${label}`}
+      </span>
+    )
+  }
+
+  if (device.online && device.skillSummary && device.skillSummary.total > 0) {
+    const { enabled, total } = device.skillSummary
+    const label = total === 1 ? "skill" : "skills"
+    parts.push(
+      <span key="skills" className="font-mono tabular-nums">
+        {enabled === total ? `${total} ${label}` : `${enabled}/${total} ${label}`}
+      </span>
+    )
+  }
+
+  parts.push(
+    <time key="created" dateTime={device.createdAt}>
+      Paired {formatDateTime(device.createdAt)}
+    </time>
+  )
+
+  return parts
+}
 
 export function DashboardPage({ ownerId }: { ownerId: string }) {
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null)
@@ -124,6 +152,9 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
   const refreshing = isFetching && !isPending
   const error = queryError ? errorMessage(queryError) : ""
   const empty = !error && devices?.length === 0
+  const onlineCount = devices
+    ? devices.filter((device) => device.online).length
+    : 0
 
   function refresh() {
     if (loading || refreshing || revoking) return
@@ -140,25 +171,39 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
     <section className="flex flex-col gap-6">
       <PageHeader
         title="Devices"
+        meta={
+          devices && devices.length > 0 ? (
+            <Badge variant="secondary" className="font-mono tabular-nums">
+              {onlineCount > 0
+                ? `${onlineCount} online · ${devices.length} total`
+                : `${devices.length} ${devices.length === 1 ? "device" : "devices"}`}
+            </Badge>
+          ) : undefined
+        }
         description={!empty ? "Manage your paired computers." : undefined}
         actions={
           !empty && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                ref={addDeviceAction}
-                to="/dashboard"
-                search={{ view: "setup" }}
-                className={buttonVariants({ size: "lg" })}
+            <>
+              <Button
+                size="sm"
+                nativeButton={false}
+                render={
+                  <Link
+                    ref={addDeviceAction}
+                    to="/dashboard"
+                    search={{ view: "setup" }}
+                  />
+                }
               >
                 <PlusIcon data-icon="inline-start" aria-hidden="true" />
                 Add a device
-              </Link>
+              </Button>
               <RefreshButton
                 pending={refreshing}
                 disabled={loading || revoking}
                 onClick={refresh}
               />
-            </div>
+            </>
           )
         }
       />
@@ -176,210 +221,178 @@ export function DashboardPage({ ownerId }: { ownerId: string }) {
           <p className="sr-only" role="status">
             Loading devices…
           </p>
-          <ul aria-hidden="true" className="divide-y divide-border/70">
-            {Array.from({ length: 3 }, (_, index) => (
-              <li
-                key={index}
-                className="flex min-h-14 items-center gap-3 px-3 sm:px-4"
-              >
-                <Skeleton className="size-8 shrink-0" />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <Skeleton className="h-4 w-40 max-w-full" />
-                  <Skeleton className="h-3 w-28 max-w-full" />
-                </div>
-                <Skeleton className="h-4 w-12" />
-              </li>
-            ))}
-          </ul>
+          <Card className="gap-0 overflow-hidden p-0">
+            <ul aria-hidden="true" className="divide-y divide-border">
+              {Array.from({ length: 3 }, (_, index) => (
+                <li
+                  key={index}
+                  className="flex items-center gap-3.5 px-4 py-3 sm:px-5"
+                >
+                  <Skeleton className="size-9 shrink-0 rounded-sm" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-2">
+                    <Skeleton className="h-4 w-44 max-w-full" />
+                    <Skeleton className="h-3 w-56 max-w-full" />
+                  </div>
+                  <Skeleton className="h-7 w-16 rounded-sm" />
+                </li>
+              ))}
+            </ul>
+          </Card>
         </>
-      ) : !devices?.length ? (
-        <Card frame="inset">
+      ) : !devices ? null : devices.length === 0 ? (
+        <Card>
           <CardContent>
-            {!devices ? (
-              <p className="text-sm text-muted-foreground">
-                The list is unavailable.
-              </p>
-            ) : (
-              <Empty className="items-start p-0 text-left">
-                <EmptyHeader className="max-w-none items-start text-left">
-                  <EmptyMedia variant="icon" className="mb-0">
-                    <LaptopMinimalIcon aria-hidden="true" />
-                  </EmptyMedia>
-                  <EmptyTitle>
-                    <h2 className="text-lg">Add your first device</h2>
-                  </EmptyTitle>
-                  <EmptyDescription>
-                    Give any AI app access to your computer&apos;s tools, MCP
-                    servers, and skills.
-                  </EmptyDescription>
-                </EmptyHeader>
-                <ol className="flex w-full max-w-md flex-col gap-2 text-sm text-muted-foreground">
-                  <li className="flex items-baseline gap-2.5">
-                    <span className="font-mono text-xs text-foreground tabular-nums">
-                      1.
-                    </span>
-                    <span>Pair a device</span>
-                  </li>
-                  <li className="flex items-baseline gap-2.5">
-                    <span className="font-mono text-xs text-foreground tabular-nums">
-                      2.
-                    </span>
-                    <span>Review its MCPs &amp; skills</span>
-                  </li>
-                  <li className="flex items-baseline gap-2.5">
-                    <span className="font-mono text-xs text-foreground tabular-nums">
-                      3.
-                    </span>
-                    <span>Connect any AI app</span>
-                  </li>
-                </ol>
-                <EmptyContent className="max-w-none flex-wrap items-start sm:flex-row sm:items-center">
-                  <Link
-                    ref={addDeviceAction}
-                    to="/dashboard"
-                    search={{ view: "setup" }}
-                    className={buttonVariants({ size: "lg" })}
-                  >
-                    <PlusIcon data-icon="inline-start" aria-hidden="true" />
-                    Add a device
-                  </Link>
-                  <Link
-                    to="/device"
-                    className={buttonVariants({
-                      variant: "outline",
-                      size: "lg",
-                    })}
-                  >
-                    Enter a pairing code
-                  </Link>
-                </EmptyContent>
-              </Empty>
-            )}
+            <Empty className="py-8">
+              <EmptyHeader className="max-w-md">
+                <EmptyStateArt variant="devices" />
+                <EmptyTitle>
+                  <h2 className="font-display text-2xl font-normal tracking-tight">
+                    Add your first device
+                  </h2>
+                </EmptyTitle>
+                <EmptyDescription>
+                  Give any AI app access to your computer&apos;s tools, MCP
+                  servers, and skills.
+                </EmptyDescription>
+              </EmptyHeader>
+              <ol className="flex w-full max-w-sm flex-col gap-2 rounded-sm border border-border/70 bg-muted/40 p-4 text-left text-sm text-muted-foreground">
+                <li className="flex items-baseline gap-2.5">
+                  <span className="font-mono text-xs font-medium text-foreground tabular-nums">
+                    1.
+                  </span>
+                  <span>Pair a device</span>
+                </li>
+                <li className="flex items-baseline gap-2.5">
+                  <span className="font-mono text-xs font-medium text-foreground tabular-nums">
+                    2.
+                  </span>
+                  <span>Review its MCP servers &amp; skills</span>
+                </li>
+                <li className="flex items-baseline gap-2.5">
+                  <span className="font-mono text-xs font-medium text-foreground tabular-nums">
+                    3.
+                  </span>
+                  <span>Connect any AI app</span>
+                </li>
+              </ol>
+              <EmptyContent className="max-w-none flex-row flex-wrap justify-center">
+                <Button
+                  nativeButton={false}
+                  render={
+                    <Link
+                      ref={addDeviceAction}
+                      to="/dashboard"
+                      search={{ view: "setup" }}
+                    />
+                  }
+                >
+                  <PlusIcon data-icon="inline-start" aria-hidden="true" />
+                  Add a device
+                </Button>
+                <Button
+                  variant="outline"
+                  nativeButton={false}
+                  render={<Link to="/device" />}
+                >
+                  Enter pairing code
+                </Button>
+              </EmptyContent>
+            </Empty>
           </CardContent>
         </Card>
       ) : (
-        <ul aria-label="Paired devices" className="divide-y divide-border/70">
-          {[...devices]
-            .sort((a, b) => Number(b.online) - Number(a.online))
-            .map((device) => (
-              <li
-                key={device.id}
-                className={cn(
-                  "flex min-w-0 items-center gap-2 border-l-2 px-3 py-1.5 sm:px-4",
-                  device.online
-                    ? "border-l-primary/70 bg-action/45"
-                    : "border-l-transparent"
-                )}
-              >
-                <Link
-                  className="group flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md"
-                  to="/dashboard"
-                  search={{ device: device.id }}
-                >
-                  <span className="grid size-8 shrink-0 place-items-center text-muted-foreground">
-                    <DevicePlatformIcon platform={device.platform} />
-                  </span>
-                  <span className="flex min-w-0 flex-col gap-1">
-                    <span className="text-sm font-medium wrap-anywhere underline-offset-4 group-hover:underline">
-                      {device.name}
-                    </span>
-                    <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                      <DeviceConnectionStatus
-                        online={device.online}
-                        size="sm"
-                      />
-                      <span className="wrap-anywhere">
-                        {devicePlatformLabel(device.platform)}
-                      </span>
-                      {device.online &&
-                      device.mcpSummary &&
-                      device.mcpSummary.total > 0 ? (
-                        <span className="font-mono tabular-nums">
-                          {device.mcpSummary.enabled === device.mcpSummary.total
-                            ? `${device.mcpSummary.total} ${device.mcpSummary.total === 1 ? "MCP" : "MCPs"}`
-                            : `${device.mcpSummary.enabled} of ${device.mcpSummary.total} MCPs`}
-                        </span>
-                      ) : null}
-                      {device.online &&
-                      device.skillSummary &&
-                      device.skillSummary.total > 0 ? (
-                        <span className="font-mono tabular-nums">
-                          {device.skillSummary.enabled ===
-                          device.skillSummary.total
-                            ? `${device.skillSummary.total} ${device.skillSummary.total === 1 ? "skill" : "skills"}`
-                            : `${device.skillSummary.enabled} of ${device.skillSummary.total} skills`}
-                        </span>
-                      ) : null}
-                      {!device.online && (
-                        <time dateTime={device.createdAt}>
-                          Paired {formatDateTime(device.createdAt)}
-                        </time>
-                      )}
-                    </span>
-                  </span>
-                </Link>
-                <AlertDialog
-                  open={selectedDevice?.id === device.id}
-                  onOpenChange={(open, details) => {
-                    if (revoking) {
-                      details.cancel()
-                      return
-                    }
-                    setSelectedDevice(open ? device : null)
-                    setRevokeError("")
-                  }}
-                >
-                  <AlertDialogTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        className="text-muted-foreground"
-                      />
-                    }
-                    aria-label={`Revoke ${device.name}`}
-                    disabled={refreshing || revoking}
+        <Card className="gap-0 p-0">
+          <ul aria-label="Paired devices" className="divide-y divide-border">
+            {[...devices]
+              .sort((a, b) => Number(b.online) - Number(a.online))
+              .map((device) => {
+                const metaParts = deviceMetaParts(device)
+                return (
+                  <li
+                    key={device.id}
+                    className="flex min-w-0 items-center gap-2 px-4 py-3 transition-colors hover:bg-muted/40 sm:px-5"
                   >
-                    Revoke
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Revoke this device?</AlertDialogTitle>
-                      <AlertDialogDescription className="wrap-anywhere">
-                        {device.name} will lose access to your account. This
-                        cannot be undone.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    {revokeError ? (
-                      <Alert variant="destructive">
-                        <AlertDescription>{revokeError}</AlertDescription>
-                      </Alert>
-                    ) : null}
-                    <AlertDialogFooter>
-                      <AlertDialogCancel disabled={revoking}>
-                        Cancel
-                      </AlertDialogCancel>
-                      <AlertDialogAction
-                        variant="destructive"
-                        disabled={revoking}
-                        onClick={(event) => {
-                          event.preventDefault()
-                          void revoke()
-                        }}
-                      >
-                        {revoking ? (
-                          <Spinner
-                            data-icon="inline-start"
-                            aria-hidden="true"
+                    <Link
+                      className="group flex min-w-0 flex-1 items-center gap-3.5 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      to="/dashboard"
+                      search={{ device: device.id }}
+                    >
+                      <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-border/70 bg-muted text-foreground">
+                        <DevicePlatformIcon platform={device.platform} />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-1">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium text-foreground underline-offset-4 wrap-anywhere group-hover:underline">
+                            {device.name}
+                          </span>
+                          <DeviceConnectionStatus
+                            online={device.online}
+                            size="sm"
                           />
-                        ) : null}
-                        {revoking ? "Revoking…" : "Revoke device"}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              </li>
-            ))}
-        </ul>
+                        </span>
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground sm:gap-x-1.5">
+                          {metaParts.map((part, index) => (
+                            <Fragment key={index}>
+                              {index > 0 ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="hidden sm:inline"
+                                >
+                                  ·
+                                </span>
+                              ) : null}
+                              <span className="whitespace-nowrap">{part}</span>
+                            </Fragment>
+                          ))}
+                        </span>
+                      </span>
+                    </Link>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <ConfirmRevokeDialog
+                        trigger={
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="hover:text-destructive"
+                            aria-label={`Revoke ${device.name}`}
+                            disabled={refreshing || revoking}
+                          >
+                            Revoke
+                          </Button>
+                        }
+                        title="Revoke this device?"
+                        description={
+                          <span className="wrap-anywhere">
+                            {device.name} will lose access to your account. This
+                            cannot be undone.
+                          </span>
+                        }
+                        confirmLabel="Revoke device"
+                        pending={revoking}
+                        error={revokeError}
+                        open={selectedDevice?.id === device.id}
+                        onOpenChange={(open) => {
+                          if (revoking) return
+                          setSelectedDevice(open ? device : null)
+                          setRevokeError("")
+                        }}
+                        onConfirm={revoke}
+                      />
+                      <Link
+                        to="/dashboard"
+                        search={{ device: device.id }}
+                        aria-hidden="true"
+                        tabIndex={-1}
+                        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        <ChevronRightIcon className="size-4" />
+                      </Link>
+                    </div>
+                  </li>
+                )
+              })}
+          </ul>
+        </Card>
       )}
     </section>
   )

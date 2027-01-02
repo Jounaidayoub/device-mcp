@@ -1,9 +1,37 @@
-import { CheckIcon, CopyIcon, RefreshCwIcon } from "lucide-react"
-import { useRef, useState, type ReactNode } from "react"
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CircleAlertIcon,
+  CopyIcon,
+  RefreshCwIcon,
+} from "lucide-react"
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react"
 
 import { HeaderBackdrop } from "@/components/artwork"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
@@ -27,14 +55,14 @@ export function PageHeader({
     <div className="relative flex flex-col gap-5">
       {art === "activity" ? <HeaderBackdrop /> : null}
       <div className="relative z-10 flex flex-col items-start gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex min-w-0 flex-col gap-1.5">
           {leading}
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="workspace-title wrap-anywhere">{title}</h1>
             {meta}
           </div>
           {description ? (
-            <p className="max-w-xl text-sm text-muted-foreground">
+            <p className="max-w-2xl text-sm text-muted-foreground">
               {description}
             </p>
           ) : null}
@@ -61,7 +89,7 @@ export function RefreshButton({
     <Button
       type="button"
       variant="outline"
-      size="lg"
+      size="sm"
       disabled={disabled || pending}
       onClick={onClick}
     >
@@ -88,13 +116,14 @@ export function ErrorAlert({
 }) {
   return (
     <Alert variant="destructive">
+      <CircleAlertIcon aria-hidden="true" />
       <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
         <span>{message}</span>
         {onRetry ? (
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="xs"
             disabled={retryDisabled}
             onClick={onRetry}
           >
@@ -120,20 +149,31 @@ export function CopyButton({
   label?: string
   copiedLabel?: string
   fallbackLabel?: string
-  size?: "sm" | "default" | "lg"
+  size?: "xs" | "sm" | "default" | "lg"
   variant?: "default" | "outline" | "secondary" | "ghost"
   className?: string
   onStatus?: (ok: boolean) => void
 }) {
   const [result, setResult] = useState<"copied" | "failed" | null>(null)
   const fallbackInput = useRef<HTMLInputElement>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    }
+  }, [])
 
   async function copy() {
+    if (timerRef.current) clearTimeout(timerRef.current)
     setResult(null)
     try {
       await navigator.clipboard.writeText(value)
       setResult("copied")
       onStatus?.(true)
+      timerRef.current = setTimeout(() => {
+        setResult(null)
+      }, 2000)
     } catch {
       setResult("failed")
       onStatus?.(false)
@@ -178,21 +218,144 @@ export function CopyButton({
   )
 }
 
+export function CopyableField({
+  value,
+  label = "Copy",
+  fallbackLabel = "Value to copy",
+  multiline = false,
+  className,
+}: {
+  value: string
+  label?: string
+  fallbackLabel?: string
+  multiline?: boolean
+  className?: string
+}) {
+  return (
+    <div
+      className={cn(
+        "flex flex-col gap-2 rounded-sm border border-border bg-code-bg p-2.5 sm:flex-row",
+        multiline ? "sm:items-start" : "sm:items-center",
+        className
+      )}
+    >
+      <code
+        className={cn(
+          "min-w-0 flex-1 font-mono text-xs leading-relaxed text-foreground",
+          multiline
+            ? "wrap-anywhere whitespace-pre-wrap"
+            : "overflow-x-auto py-0.5 whitespace-nowrap"
+        )}
+      >
+        {value}
+      </code>
+      <CopyButton
+        value={value}
+        label={label}
+        fallbackLabel={fallbackLabel}
+        size="xs"
+        variant="outline"
+        className="self-start sm:self-auto"
+      />
+    </div>
+  )
+}
+
+export function ClientLogo({
+  src,
+  className,
+}: {
+  src: string
+  className?: string
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "inline-block size-4 shrink-0 bg-current mask-contain mask-center mask-no-repeat",
+        className
+      )}
+      style={{ maskImage: `url("${src}")` }}
+    />
+  )
+}
+
 export function ClientIdDisclosure({ clientId }: { clientId: string }) {
   return (
-    <details className="w-fit">
-      <summary className="w-fit cursor-pointer py-1 text-xs text-muted-foreground hover:text-foreground">
-        Client ID
-      </summary>
-      <div className="flex flex-col items-start gap-2 pt-1">
-        <code className="font-mono text-xs wrap-anywhere">{clientId}</code>
-        <CopyButton
-          value={clientId}
-          label="Copy ID"
-          fallbackLabel="Client ID to copy"
-          size="sm"
+    <Collapsible className="w-fit">
+      <CollapsibleTrigger
+        className={cn(
+          "group inline-flex cursor-pointer items-center gap-1 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+        )}
+      >
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="size-3.5 transition-transform duration-150 group-data-panel-open:rotate-90"
         />
-      </div>
-    </details>
+        Client ID
+      </CollapsibleTrigger>
+      <CollapsibleContent className="pt-2">
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-code-bg px-2.5 py-2">
+          <code className="font-mono text-xs text-foreground wrap-anywhere">
+            {clientId}
+          </code>
+          <CopyButton
+            value={clientId}
+            label="Copy ID"
+            fallbackLabel="Client ID to copy"
+            size="xs"
+            variant="ghost"
+          />
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+export function ConfirmRevokeDialog({
+  trigger,
+  title,
+  description,
+  confirmLabel,
+  pendingLabel = "Revoking…",
+  pending,
+  error,
+  open,
+  onOpenChange,
+  onConfirm,
+}: {
+  trigger: ReactElement
+  title: string
+  description: ReactNode
+  confirmLabel: string
+  pendingLabel?: string
+  pending: boolean
+  error?: string | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onConfirm: () => void
+}) {
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogTrigger render={trigger} />
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {error ? <ErrorAlert message={error} /> : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={pending}
+            onClick={onConfirm}
+          >
+            {pending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+            {pending ? pendingLabel : confirmLabel}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
