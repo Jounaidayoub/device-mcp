@@ -5,29 +5,36 @@ import {
 } from "@tanstack/react-query"
 import { useMemo, useState } from "react"
 import { Link, useSearch } from "@tanstack/react-router"
+import { SearchIcon, XIcon } from "lucide-react"
 
 import { EmptyStateArt } from "@/components/artwork"
 import { ActivityEntriesSkeleton } from "@/components/loading-skeletons"
 import { ErrorAlert, PageHeader, RefreshButton } from "@/components/page-chrome"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card"
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, request } from "@/lib/api"
 import {
@@ -41,6 +48,22 @@ import { dashboardSessionQuery } from "@/lib/query-client"
 import { ActivityEntryCard, outcomes } from "@/pages/activity-entry"
 
 const pageSize = 50
+
+const kindItems = [
+  { value: "all", label: "All activity" },
+  { value: "run", label: "Code Mode runs" },
+  { value: "call", label: "Calls" },
+  { value: "device", label: "Device changes" },
+  { value: "oauth", label: "OAuth" },
+]
+
+const outcomeItems = [
+  { value: "all", label: "Any outcome" },
+  ...activityOutcome.options.map((value) => ({
+    value,
+    label: outcomes[value].label,
+  })),
+]
 
 function loadActivityPage(cursor: string | null, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(pageSize) })
@@ -149,6 +172,12 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
     await activityQuery.fetchNextPage({ cancelRefetch: false })
   }
 
+  function clearFilters() {
+    setQuery("")
+    setKind("")
+    setOutcome("")
+  }
+
   const entries = useMemo(() => activityEntries(events), [events])
   const clientIds = useMemo(
     () =>
@@ -227,11 +256,23 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
     })
   }, [callsByRun, clientNames, deviceId, kind, outcome, query, topLevel])
 
+  const hasFilters = Boolean(query || kind || outcome)
+  const isFiltered = hasFilters || Boolean(deviceId)
+
   return (
     <section className="flex flex-col gap-6">
       <PageHeader
         title="Activity"
         art="activity"
+        meta={
+          !loading && topLevel.length > 0 ? (
+            <Badge variant="secondary" className="font-mono tabular-nums">
+              {isFiltered
+                ? `${filtered.length} of ${topLevel.length}`
+                : topLevel.length}
+            </Badge>
+          ) : null
+        }
         description="Code Mode runs with nested tool spans, plus device and account events."
         actions={
           <RefreshButton
@@ -262,76 +303,100 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
         <Alert>
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
             <span className="wrap-anywhere">
-              Filtering loaded history for device <code>{deviceId}</code>.
+              Filtering loaded history for device{" "}
+              <code className="font-mono text-xs">{deviceId}</code>.
             </span>
-            <Link
-              to="/dashboard"
-              search={{ view: "activity" }}
-              className="text-link text-sm"
+            <Button
+              variant="outline"
+              size="xs"
+              nativeButton={false}
+              render={<Link to="/dashboard" search={{ view: "activity" }} />}
             >
-              Clear device filter
-            </Link>
+              Show all devices
+            </Button>
           </AlertDescription>
         </Alert>
       ) : null}
 
-      <Card frame="inset">
-        <CardHeader>
-          <CardTitle>History</CardTitle>
-          <CardDescription>
-            Newest first. Filters search loaded events.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <FieldGroup className="grid gap-3 min-[360px]:grid-cols-2 sm:grid-cols-[minmax(0,2fr)_1fr_1fr]">
-            <Field className="min-[360px]:col-span-2 sm:col-span-1">
-              <FieldLabel htmlFor="activity-search">
-                Search tool, app, or device
-              </FieldLabel>
-              <Input
-                id="activity-search"
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search loaded activity"
-              />
-            </Field>
-            <Field className="min-w-0">
-              <FieldLabel htmlFor="activity-kind">Event type</FieldLabel>
-              <NativeSelect
-                id="activity-kind"
-                value={kind}
-                onChange={(event) => setKind(event.target.value)}
-                className="w-full"
-              >
-                <NativeSelectOption value="">All activity</NativeSelectOption>
-                <NativeSelectOption value="run">
-                  Code Mode runs
-                </NativeSelectOption>
-                <NativeSelectOption value="call">Calls</NativeSelectOption>
-                <NativeSelectOption value="device">
-                  Device changes
-                </NativeSelectOption>
-                <NativeSelectOption value="oauth">OAuth</NativeSelectOption>
-              </NativeSelect>
-            </Field>
-            <Field className="min-w-0">
-              <FieldLabel htmlFor="activity-outcome">Outcome</FieldLabel>
-              <NativeSelect
-                id="activity-outcome"
-                value={outcome}
-                onChange={(event) => setOutcome(event.target.value)}
-                className="w-full"
-              >
-                <NativeSelectOption value="">Any outcome</NativeSelectOption>
-                {activityOutcome.options.map((value) => (
-                  <NativeSelectOption key={value} value={value}>
-                    {outcomes[value].label}
-                  </NativeSelectOption>
+      <Card size="sm">
+        <CardContent className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <InputGroup className="flex-1">
+            <InputGroupAddon>
+              <SearchIcon aria-hidden="true" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search tool, app, or device"
+              aria-label="Search tool, app, or device"
+            />
+            {query ? (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label="Clear search"
+                  onClick={() => setQuery("")}
+                >
+                  <XIcon aria-hidden="true" />
+                </InputGroupButton>
+              </InputGroupAddon>
+            ) : null}
+          </InputGroup>
+
+          <Select
+            items={kindItems}
+            value={kind || "all"}
+            onValueChange={(value) =>
+              setKind(!value || value === "all" ? "" : value)
+            }
+          >
+            <SelectTrigger aria-label="Event type" className="w-full sm:w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {kindItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
                 ))}
-              </NativeSelect>
-            </Field>
-          </FieldGroup>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <Select
+            items={outcomeItems}
+            value={outcome || "all"}
+            onValueChange={(value) =>
+              setOutcome(!value || value === "all" ? "" : value)
+            }
+          >
+            <SelectTrigger aria-label="Outcome" className="w-full sm:w-36">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {outcomeItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          {hasFilters ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={clearFilters}
+              className="shrink-0"
+            >
+              Clear filters
+            </Button>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -362,34 +427,42 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
             ))}
           </ol>
         ) : events.length ? (
-          <Card frame="inset">
+          <Card>
             <CardContent>
               <Empty>
                 <EmptyHeader>
-                  <EmptyMedia>
-                    <EmptyStateArt variant="activity" />
-                  </EmptyMedia>
+                  <EmptyStateArt variant="activity" />
                   <EmptyTitle>No matching activity</EmptyTitle>
                   <EmptyDescription>
                     Adjust or clear the filters to see other loaded events.
                   </EmptyDescription>
                 </EmptyHeader>
-                {nextCursor && (
-                  <p className="text-sm text-muted-foreground">
-                    Load older pages to search more history.
-                  </p>
-                )}
+                <EmptyContent>
+                  {hasFilters ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={clearFilters}
+                    >
+                      Clear filters
+                    </Button>
+                  ) : null}
+                  {nextCursor ? (
+                    <p className="text-sm text-muted-foreground">
+                      Load older pages to search more history.
+                    </p>
+                  ) : null}
+                </EmptyContent>
               </Empty>
             </CardContent>
           </Card>
         ) : error ? null : (
-          <Card frame="inset">
+          <Card>
             <CardContent>
               <Empty>
                 <EmptyHeader>
-                  <EmptyMedia>
-                    <EmptyStateArt variant="activity" />
-                  </EmptyMedia>
+                  <EmptyStateArt variant="activity" />
                   <EmptyTitle>No activity recorded</EmptyTitle>
                   <EmptyDescription>
                     Gateway activity will appear here when events are available.
@@ -401,7 +474,7 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
         )}
 
         {nextCursor ? (
-          <div className="flex justify-center border-t pt-4">
+          <div className="flex justify-center border-t border-border pt-4">
             <Button
               type="button"
               variant="outline"
@@ -415,7 +488,7 @@ export function ActivityPage({ ownerId }: { ownerId: string }) {
             </Button>
           </div>
         ) : events.length ? (
-          <p className="border-t pt-4 text-center text-sm text-muted-foreground">
+          <p className="border-t border-border pt-4 text-center text-sm text-muted-foreground">
             You’ve reached the end of available history.
           </p>
         ) : null}

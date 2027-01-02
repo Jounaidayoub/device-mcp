@@ -1,6 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ArrowRightIcon, CheckIcon, CircleCheckIcon } from "lucide-react"
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 
 import {
@@ -9,15 +16,19 @@ import {
   suggestedPlatform,
 } from "@/components/device-setup"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import {
   Field,
   FieldDescription,
@@ -124,11 +135,15 @@ function DeviceCheck({
 
   if (device?.online) return null
   if (signedOut) {
-    return <p>Session expired. Open Devices to sign in.</p>
+    return (
+      <p className="text-sm text-muted-foreground">
+        Session expired. Open Devices to sign in.
+      </p>
+    )
   }
 
   return (
-    <div className="flex flex-col gap-1 text-muted-foreground">
+    <div className="flex flex-col gap-1 text-sm text-muted-foreground">
       {checking ? (
         <p className="flex items-center gap-2">
           <Spinner aria-hidden="true" />
@@ -207,50 +222,52 @@ function ApprovedPairing({ ownerId, baseline }: ApprovedSession) {
   }, [onlineDevice])
 
   return (
-    <Card frame="inset">
-      <CardHeader>
-        <CardTitle>
-          <p
-            id={`${id}-status`}
-            className="mb-2 flex items-center gap-2 text-sm text-success"
-          >
-            <CircleCheckIcon aria-hidden="true" className="size-4 shrink-0" />
-            {onlineDevice ? "Device confirmed" : "Code approved"}
-          </p>
-          <h1
-            ref={heading}
-            tabIndex={-1}
-            aria-describedby={`${id}-status`}
-            className="workspace-title"
-          >
-            {onlineDevice
-              ? "Ready to connect an app"
-              : "Finish in your terminal"}
-          </h1>
-        </CardTitle>
+    <Card className="w-full">
+      <CardHeader className="gap-2">
+        <p
+          id={`${id}-status`}
+          className="flex items-center gap-2 text-sm font-medium text-success"
+        >
+          <CircleCheckIcon aria-hidden="true" className="size-4 shrink-0" />
+          {onlineDevice ? "Device confirmed" : "Code approved"}
+        </p>
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          aria-describedby={`${id}-status`}
+          data-slot="card-title"
+          className="font-display text-2xl leading-tight font-normal tracking-tight text-foreground"
+        >
+          {onlineDevice ? "Ready to connect an app" : "Finish in your terminal"}
+        </h1>
         <CardDescription className="wrap-anywhere">
           {onlineDevice
             ? `${onlineDevice} was online at the last check.`
             : "When Device MCP says it’s connected, open Apps to use your device’s tools."}
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      <CardContent className="flex flex-col gap-4">
         <div className="flex flex-wrap gap-2">
-          <Link
-            to="/dashboard"
-            search={{ view: "clients" }}
-            hash="connect-an-app"
-            className={buttonVariants()}
+          <Button
+            nativeButton={false}
+            render={
+              <Link
+                to="/dashboard"
+                search={{ view: "clients" }}
+                hash="connect-an-app"
+              />
+            }
           >
             Open Apps
             <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
-          </Link>
-          <Link
-            to="/dashboard"
-            className={buttonVariants({ variant: "outline" })}
+          </Button>
+          <Button
+            variant="outline"
+            nativeButton={false}
+            render={<Link to="/dashboard" />}
           >
             View devices
-          </Link>
+          </Button>
         </div>
         {!onlineDevice && (
           <>
@@ -273,63 +290,76 @@ function ApprovedPairing({ ownerId, baseline }: ApprovedSession) {
               </p>
             )}
             <Separator />
-            <details>
-              <summary className="text-link w-fit cursor-pointer">
+            <Collapsible>
+              <CollapsibleTrigger className="group inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm text-sm font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground">
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
+                />
                 Check connection by device ID
-              </summary>
-              <form
-                className="pt-3"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  if (!deviceId.trim()) return
-                  setCheck({
-                    id: deviceId.trim(),
-                    attempt: (check?.attempt ?? 0) + 1,
-                  })
-                }}
-              >
-                <FieldGroup className="gap-3">
-                  <Field>
-                    <FieldLabel htmlFor={id}>Device ID</FieldLabel>
-                    <Input
-                      id={id}
-                      aria-describedby={`${id}-help`}
-                      autoCapitalize="none"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={deviceId}
-                      onChange={(event) => setDeviceId(event.target.value)}
-                    />
-                    <FieldDescription id={`${id}-help`}>
-                      Paste the ID after <code>connected as</code> or{" "}
-                      <code>registered device</code> in your terminal.
-                    </FieldDescription>
-                  </Field>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="submit"
-                      variant="outline"
-                      disabled={!deviceId.trim()}
-                    >
-                      Check connection
-                    </Button>
-                    <span className="text-muted-foreground">
-                      Up to 30 seconds
-                    </span>
-                  </div>
-                  <div role="status">
-                    {check && check.id === deviceId.trim() && (
-                      <DeviceCheck
-                        key={check.attempt}
-                        ownerId={ownerId}
-                        deviceId={check.id}
-                        onOnline={setManualOnlineDevice}
+              </CollapsibleTrigger>
+              <CollapsibleContent className="pt-3">
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    if (!deviceId.trim()) return
+                    setCheck({
+                      id: deviceId.trim(),
+                      attempt: (check?.attempt ?? 0) + 1,
+                    })
+                  }}
+                >
+                  <FieldGroup className="gap-3">
+                    <Field>
+                      <FieldLabel htmlFor={id}>Device ID</FieldLabel>
+                      <Input
+                        id={id}
+                        aria-describedby={`${id}-help`}
+                        autoCapitalize="none"
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="font-mono"
+                        value={deviceId}
+                        onChange={(event) => setDeviceId(event.target.value)}
                       />
-                    )}
-                  </div>
-                </FieldGroup>
-              </form>
-            </details>
+                      <FieldDescription id={`${id}-help`}>
+                        Paste the ID after{" "}
+                        <code className="rounded border border-border/70 bg-code-bg px-1.5 py-0.5 font-mono text-xs text-foreground">
+                          connected as
+                        </code>{" "}
+                        or{" "}
+                        <code className="rounded border border-border/70 bg-code-bg px-1.5 py-0.5 font-mono text-xs text-foreground">
+                          registered device
+                        </code>{" "}
+                        in your terminal.
+                      </FieldDescription>
+                    </Field>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="submit"
+                        variant="outline"
+                        disabled={!deviceId.trim()}
+                      >
+                        Check connection
+                      </Button>
+                      <span className="text-sm text-muted-foreground">
+                        Up to 30 seconds
+                      </span>
+                    </div>
+                    <div role="status">
+                      {check && check.id === deviceId.trim() && (
+                        <DeviceCheck
+                          key={check.attempt}
+                          ownerId={ownerId}
+                          deviceId={check.id}
+                          onOnline={setManualOnlineDevice}
+                        />
+                      )}
+                    </div>
+                  </FieldGroup>
+                </form>
+              </CollapsibleContent>
+            </Collapsible>
           </>
         )}
       </CardContent>
@@ -450,7 +480,7 @@ function PairForm({
         void verify()
       }}
     >
-      <FieldGroup className="gap-3">
+      <FieldGroup className="gap-4">
         {pending === "session" && (
           <p
             className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -468,10 +498,12 @@ function PairForm({
           <Input
             id={codeId}
             name="user_code"
+            placeholder="ABCD-EFGH"
             autoComplete="one-time-code"
             autoCapitalize="characters"
             spellCheck={false}
             required
+            className="font-mono tracking-widest uppercase"
             value={code}
             disabled={disabled}
             aria-invalid={codeInvalid || undefined}
@@ -484,7 +516,8 @@ function PairForm({
           />
         </Field>
         {verified && (
-          <Alert role="status">
+          <Alert variant="warning" role="status">
+            <TriangleAlertIcon aria-hidden="true" />
             <AlertDescription id={`${codeId}-confirm`}>
               Only approve if the code matches your terminal.
             </AlertDescription>
@@ -492,6 +525,7 @@ function PairForm({
         )}
         {error && (
           <Alert variant="destructive">
+            <CircleAlertIcon aria-hidden="true" />
             <AlertDescription id={`${codeId}-error`}>{error}</AlertDescription>
           </Alert>
         )}
@@ -555,35 +589,48 @@ export function PairPage({ initialCode }: { initialCode: string }) {
   }
 
   return (
-    <Card frame="inset">
+    <Card className="w-full">
       <CardHeader>
-        <CardTitle>
-          <h1 className="workspace-title">Pair a device</h1>
-        </CardTitle>
+        <h1
+          data-slot="card-title"
+          className="font-display text-2xl leading-tight font-normal tracking-tight text-foreground"
+        >
+          Pair a device
+        </h1>
+        <CardDescription>
+          Enter the pairing code displayed in your terminal.
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <PairForm initialCode={initialCode} onApprove={setApproved} />
         {!initialCode && (
-          <details>
-            <summary className="text-link w-fit cursor-pointer">
-              Need a code?
-            </summary>
-            <div className="flex flex-col gap-3 pt-3">
-              <PlatformPicker platform={platform} onChange={setPlatform} />
-              <GatewayValue platform={platform} />
-              <p className="text-muted-foreground">
-                Run on the device you want to pair.{" "}
-                <Link
-                  to="/dashboard"
-                  search={{ view: "setup" }}
-                  className="text-link"
-                >
-                  View install steps
-                </Link>
-                .
-              </p>
-            </div>
-          </details>
+          <>
+            <Separator />
+            <Collapsible>
+              <CollapsibleTrigger className="group inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm text-sm font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground">
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
+                />
+                Need a code?
+              </CollapsibleTrigger>
+              <CollapsibleContent className="flex flex-col gap-3 pt-3">
+                <PlatformPicker platform={platform} onChange={setPlatform} />
+                <GatewayValue platform={platform} />
+                <p className="text-sm text-muted-foreground">
+                  Run on the device you want to pair.{" "}
+                  <Link
+                    to="/dashboard"
+                    search={{ view: "setup" }}
+                    className="text-link"
+                  >
+                    View install steps
+                  </Link>
+                  .
+                </p>
+              </CollapsibleContent>
+            </Collapsible>
+          </>
         )}
       </CardContent>
       <CardFooter>

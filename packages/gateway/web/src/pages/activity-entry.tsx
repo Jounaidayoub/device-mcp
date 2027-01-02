@@ -1,27 +1,37 @@
-import { useState } from "react"
 import { Link } from "@tanstack/react-router"
 import {
-  ChevronRight,
-  Code2,
-  FilePenLine,
-  FilePlus2,
-  FileText,
-  Globe,
-  KeyRound,
-  Monitor,
-  Plug,
-  RefreshCw,
-  ShieldCheck,
-  Terminal,
-  Unplug,
-  Wrench,
+  ChevronRightIcon,
+  Code2Icon,
+  FilePenLineIcon,
+  FilePlus2Icon,
+  FileTextIcon,
+  GlobeIcon,
+  KeyRoundIcon,
+  MonitorIcon,
+  PlugIcon,
+  RefreshCwIcon,
+  ShieldCheckIcon,
+  TerminalIcon,
+  UnplugIcon,
+  WrenchIcon,
   type LucideIcon,
 } from "lucide-react"
 
 import { CollapsibleCodeBlock, formatPayload } from "@/components/code-block"
 import { devicePlatformLabel } from "@/components/device-platform"
+import { ClientLogo } from "@/components/page-chrome"
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import type { ActivityEntry, ActivityOutcome } from "@/lib/activity"
 import { clientLogoForName } from "@/lib/clients"
 import { formatDetailedDateTime, formatDuration } from "@/lib/format"
@@ -58,16 +68,16 @@ function entryIcon(entry: ActivityEntry): {
 } {
   if (entry.kind === "run") {
     return {
-      icon: Code2,
-      tone: "border-violet-500/25 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+      icon: Code2Icon,
+      tone: "border-kind-codemode/30 bg-kind-codemode/10 text-kind-codemode",
     }
   }
   if (entry.kind === "call") {
     const name = (entry.toolName ?? "").toLowerCase()
     if (name === "read" || name.endsWith(".read") || name.endsWith("_read")) {
       return {
-        icon: FileText,
-        tone: "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+        icon: FileTextIcon,
+        tone: "border-kind-mcp/30 bg-kind-mcp/10 text-kind-mcp",
       }
     }
     if (
@@ -76,14 +86,14 @@ function entryIcon(entry: ActivityEntry): {
       name.endsWith("_write")
     ) {
       return {
-        icon: FilePlus2,
-        tone: "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+        icon: FilePlus2Icon,
+        tone: "border-kind-device/30 bg-kind-device/10 text-kind-device",
       }
     }
     if (name === "edit" || name.endsWith(".edit") || name.endsWith("_edit")) {
       return {
-        icon: FilePenLine,
-        tone: "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+        icon: FilePenLineIcon,
+        tone: "border-kind-skill/30 bg-kind-skill/10 text-kind-skill",
       }
     }
     if (
@@ -93,61 +103,61 @@ function entryIcon(entry: ActivityEntry): {
       name.endsWith("_bash")
     ) {
       return {
-        icon: Terminal,
+        icon: TerminalIcon,
         tone: "border-border bg-muted text-foreground",
       }
     }
     if (name.includes("browse")) {
       return {
-        icon: Globe,
-        tone: "border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300",
+        icon: GlobeIcon,
+        tone: "border-kind-mcp/30 bg-kind-mcp/10 text-kind-mcp",
       }
     }
     if (name.includes("codemode")) {
       return {
-        icon: Code2,
-        tone: "border-violet-500/25 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+        icon: Code2Icon,
+        tone: "border-kind-codemode/30 bg-kind-codemode/10 text-kind-codemode",
       }
     }
     return {
-      icon: Wrench,
-      tone: "border-border bg-muted/60 text-muted-foreground",
+      icon: WrenchIcon,
+      tone: "border-border bg-muted text-muted-foreground",
     }
   }
   if (entry.kind === "device") {
     switch (entry.eventType) {
       case "device.connected":
         return {
-          icon: Plug,
-          tone: "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+          icon: PlugIcon,
+          tone: "border-kind-device/30 bg-kind-device/10 text-kind-device",
         }
       case "device.disconnected":
       case "device.revoked":
         return {
-          icon: Unplug,
-          tone: "border-border bg-muted/60 text-muted-foreground",
+          icon: UnplugIcon,
+          tone: "border-border bg-muted text-muted-foreground",
         }
       case "device.catalog_changed":
         return {
-          icon: RefreshCw,
-          tone: "border-border bg-muted/60 text-muted-foreground",
+          icon: RefreshCwIcon,
+          tone: "border-border bg-muted text-muted-foreground",
         }
       default:
         return {
-          icon: Monitor,
-          tone: "border-border bg-muted/60 text-muted-foreground",
+          icon: MonitorIcon,
+          tone: "border-border bg-muted text-muted-foreground",
         }
     }
   }
   if (entry.eventType === "oauth.consent_stored") {
     return {
-      icon: ShieldCheck,
-      tone: "border-border bg-muted/60 text-muted-foreground",
+      icon: ShieldCheckIcon,
+      tone: "border-border bg-muted text-muted-foreground",
     }
   }
   return {
-    icon: KeyRound,
-    tone: "border-border bg-muted/60 text-muted-foreground",
+    icon: KeyRoundIcon,
+    tone: "border-border bg-muted text-muted-foreground",
   }
 }
 
@@ -197,7 +207,6 @@ function CallSpanRow({
   runStart: number
   runSpanMs: number
 }) {
-  const [expanded, setExpanded] = useState(false)
   const { icon: Icon, tone } = entryIcon(call)
   const span = spanGeometry(call, runStart, runSpanMs)
   const hasArgs = call.arguments !== undefined
@@ -206,31 +215,27 @@ function CallSpanRow({
   const hasPayloads = hasArgs || hasOutput || hasDetail
   const isError = call.outcome !== undefined && call.outcome !== "succeeded"
   const isSuccess = call.outcome === "succeeded"
+  const outcomeLabel = call.outcome ? outcomes[call.outcome].label : "Incomplete"
 
   return (
-    <div className="relative flex flex-col gap-1.5 py-1.5">
+    <Collapsible className="relative flex flex-col gap-1.5 py-1.5">
       <div className="flex items-center gap-2">
         <span
           className="absolute top-4.5 -left-3.25 h-px w-2.5 bg-border"
           aria-hidden="true"
         />
         {hasPayloads ? (
-          <button
-            type="button"
-            onClick={() => setExpanded((value) => !value)}
-            aria-expanded={expanded}
+          <CollapsibleTrigger
             aria-label={`Toggle details for ${call.toolName ?? "tool call"}`}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left transition-opacity hover:opacity-85"
+            className="group flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left transition-opacity hover:opacity-80"
           >
-            <ChevronRight
-              className={cn(
-                "size-3 shrink-0 text-muted-foreground transition-transform",
-                expanded && "rotate-90"
-              )}
+            <ChevronRightIcon
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-data-panel-open:rotate-90"
             />
             <span
               className={cn(
-                "flex size-5.5 shrink-0 items-center justify-center rounded border",
+                "flex size-6 shrink-0 items-center justify-center rounded-md border",
                 tone
               )}
               aria-hidden="true"
@@ -240,12 +245,13 @@ function CallSpanRow({
             <span className="min-w-0 truncate font-mono text-xs text-foreground">
               {call.toolName ?? "Tool call"}
             </span>
-          </button>
+          </CollapsibleTrigger>
         ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-2 pl-5">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="size-3.5 shrink-0" aria-hidden="true" />
             <span
               className={cn(
-                "flex size-5.5 shrink-0 items-center justify-center rounded border",
+                "flex size-6 shrink-0 items-center justify-center rounded-md border",
                 tone
               )}
               aria-hidden="true"
@@ -258,13 +264,16 @@ function CallSpanRow({
           </div>
         )}
 
-        {call.operation === "discovery" && (
-          <span className="hidden rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground sm:inline">
+        {call.operation === "discovery" ? (
+          <Badge
+            variant="outline"
+            className="hidden h-5 px-1.5 text-xs font-normal text-muted-foreground sm:inline-flex"
+          >
             discovery
-          </span>
-        )}
+          </Badge>
+        ) : null}
 
-        {span && (
+        {span ? (
           <div
             className="relative hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-muted sm:block md:w-32"
             aria-hidden="true"
@@ -284,72 +293,82 @@ function CallSpanRow({
               }}
             />
           </div>
-        )}
+        ) : null}
 
-        <span
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            isError
-              ? "bg-destructive"
-              : isSuccess
-                ? "bg-success"
-                : "bg-muted-foreground/40"
-          )}
-          title={call.outcome ? outcomes[call.outcome].label : "Incomplete"}
-          aria-label={
-            call.outcome ? outcomes[call.outcome].label : "Incomplete"
-          }
-        />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full" />
+            }
+          >
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                isError
+                  ? "bg-destructive"
+                  : isSuccess
+                    ? "bg-success"
+                    : "bg-muted-foreground/40"
+              )}
+              aria-hidden="true"
+            />
+            <span className="sr-only">{outcomeLabel}</span>
+          </TooltipTrigger>
+          <TooltipContent>{outcomeLabel}</TooltipContent>
+        </Tooltip>
 
-        <span className="w-12 shrink-0 text-right font-mono text-[11px] text-muted-foreground">
+        <span className="w-14 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">
           {call.durationMs !== undefined
             ? formatDuration(call.durationMs)
             : "—"}
         </span>
       </div>
 
-      {expanded && hasPayloads && (
-        <div className="ml-5 flex flex-col gap-1.5 pb-1">
-          {hasArgs &&
-            (() => {
-              const payload = formatPayload(call.arguments)
-              return (
-                <CollapsibleCodeBlock
-                  label="Arguments"
-                  code={payload.code}
-                  language={payload.language}
-                  defaultOpen={false}
-                />
-              )
-            })()}
-          {hasOutput &&
-            (() => {
-              const payload = formatPayload(call.output)
-              return (
-                <CollapsibleCodeBlock
-                  label="Output"
-                  code={payload.code}
-                  language={payload.language}
-                  defaultOpen={false}
-                />
-              )
-            })()}
-          {hasDetail &&
-            (() => {
-              const payload = formatPayload(call.detail)
-              return (
-                <CollapsibleCodeBlock
-                  label="Error"
-                  code={payload.code}
-                  language={payload.language}
-                  tone="error"
-                  defaultOpen={false}
-                />
-              )
-            })()}
-        </div>
-      )}
-    </div>
+      {hasPayloads ? (
+        <CollapsibleContent className="ml-5.5 flex flex-col gap-1.5 pb-1">
+          {hasArgs
+            ? (() => {
+                const payload = formatPayload(call.arguments)
+                return (
+                  <CollapsibleCodeBlock
+                    label="Arguments"
+                    code={payload.code}
+                    language={payload.language}
+                    defaultOpen={false}
+                  />
+                )
+              })()
+            : null}
+          {hasOutput
+            ? (() => {
+                const payload = formatPayload(call.output)
+                return (
+                  <CollapsibleCodeBlock
+                    label="Output"
+                    code={payload.code}
+                    language={payload.language}
+                    defaultOpen={false}
+                  />
+                )
+              })()
+            : null}
+          {hasDetail
+            ? (() => {
+                const payload = formatPayload(call.detail)
+                return (
+                  <CollapsibleCodeBlock
+                    label="Error"
+                    code={payload.code}
+                    language={payload.language}
+                    tone="error"
+                    defaultOpen={false}
+                  />
+                )
+              })()
+            : null}
+        </CollapsibleContent>
+      ) : null}
+    </Collapsible>
   )
 }
 
@@ -362,7 +381,6 @@ export function ActivityEntryCard({
   childCalls?: ActivityEntry[]
   clientName?: string
 }) {
-  const [open, setOpen] = useState(false)
   const { kind, outcome, deviceId, eventType } = entry
   const clientLogo = clientLogoForName(clientName)
   const isCall = kind === "call"
@@ -417,112 +435,91 @@ export function ActivityEntryCard({
     return { start, spanMs: Math.max(entry.durationMs ?? 0, end - start) }
   })()
 
-  return (
-    <Card size="sm" className="py-0">
-      <div className="px-3.5 py-2.5">
+  const headerContent = (
+    <div className="flex items-start gap-2.5 px-3.5 py-2.5">
+      <span
+        className={cn(
+          "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border",
+          tone
+        )}
+        aria-hidden="true"
+      >
+        <Icon className="size-3.5" />
+      </span>
+
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex items-center justify-between gap-2.5">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {expandable ? (
-              <button
-                type="button"
-                onClick={() => setOpen((value) => !value)}
-                aria-expanded={open}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left transition-opacity hover:opacity-85"
+          {expandable ? (
+            <CollapsibleTrigger className="group flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left transition-opacity hover:opacity-80">
+              <ChevronRightIcon
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-data-panel-open:rotate-90"
+              />
+              <span
+                className={cn(
+                  "truncate text-sm font-medium text-foreground",
+                  (isCall || isRun) && "font-mono"
+                )}
               >
-                <ChevronRight
-                  className={cn(
-                    "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                    open && "rotate-90"
-                  )}
-                />
-                <span
-                  className={cn(
-                    "flex size-6.5 shrink-0 items-center justify-center rounded-md border",
-                    tone
-                  )}
-                  aria-hidden="true"
-                >
-                  <Icon className="size-3.5" />
+                {title}
+              </span>
+              {hasTree ? (
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  · {childCalls.length}{" "}
+                  {childCalls.length === 1 ? "call" : "calls"}
+                  {failedChildCount > 0 ? (
+                    <span className="text-destructive">
+                      {" "}
+                      ({failedChildCount} err)
+                    </span>
+                  ) : null}
                 </span>
-                <span
-                  className={cn(
-                    "truncate text-sm font-medium text-foreground",
-                    (isCall || isRun) && "font-mono"
-                  )}
+              ) : null}
+              {hasCode ? (
+                <Badge
+                  variant="outline"
+                  className="hidden h-5 shrink-0 px-1.5 font-mono text-xs font-normal text-muted-foreground sm:inline-flex"
                 >
-                  {title}
-                </span>
-                {hasTree && (
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    · {childCalls.length}{" "}
-                    {childCalls.length === 1 ? "call" : "calls"}
-                    {failedChildCount > 0 && (
-                      <span className="text-destructive">
-                        {" "}
-                        ({failedChildCount} err)
-                      </span>
-                    )}
-                  </span>
+                  src
+                </Badge>
+              ) : null}
+            </CollapsibleTrigger>
+          ) : (
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span
+                className={cn(
+                  "truncate text-sm font-medium text-foreground",
+                  (isCall || isRun) && "font-mono"
                 )}
-                {hasCode && (
-                  <span className="hidden shrink-0 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
-                    src
-                  </span>
-                )}
-              </button>
-            ) : (
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <span
-                  className={cn(
-                    "flex size-6.5 shrink-0 items-center justify-center rounded-md border",
-                    tone
-                  )}
-                  aria-hidden="true"
-                >
-                  <Icon className="size-3.5" />
-                </span>
-                <span
-                  className={cn(
-                    "truncate text-sm font-medium text-foreground",
-                    (isCall || isRun) && "font-mono"
-                  )}
-                >
-                  {title}
-                </span>
-              </div>
-            )}
-          </div>
+              >
+                {title}
+              </span>
+            </div>
+          )}
 
           <div className="flex shrink-0 items-center gap-2">
-            {entry.durationMs !== undefined && (
-              <span
-                className="font-mono text-xs text-muted-foreground"
-                aria-label={`Duration ${formatDuration(entry.durationMs)}`}
-              >
+            {entry.durationMs !== undefined ? (
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                <span className="sr-only">Duration </span>
                 {formatDuration(entry.durationMs)}
               </span>
-            )}
-            {outcome && (
+            ) : null}
+            {outcome ? (
               <Badge
                 variant={outcome === "succeeded" ? "success" : "destructive"}
               >
                 {outcomes[outcome].label}
               </Badge>
-            )}
-            {!outcome && (isCall || isRun) && (
+            ) : null}
+            {!outcome && (isCall || isRun) ? (
               <Badge variant="outline">Incomplete</Badge>
-            )}
+            ) : null}
           </div>
         </div>
 
-        <div
-          className={cn(
-            "mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground",
-            expandable ? "pl-14" : "pl-8.5"
-          )}
-        >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
           <span>{dateTime(entry.startedAt ?? entry.at)}</span>
-          {deviceId && (
+          {deviceId ? (
             <>
               <span aria-hidden="true">·</span>
               <Link
@@ -533,11 +530,11 @@ export function ActivityEntryCard({
               >
                 {entry.deviceName ?? deviceId}
               </Link>
-              {entry.platform && (
+              {entry.platform ? (
                 <span>({devicePlatformLabel(entry.platform)})</span>
-              )}
+              ) : null}
             </>
-          )}
+          ) : null}
           {uniqueDevices.map((device) => (
             <span key={device.id} className="inline-flex items-center gap-1">
               <span aria-hidden="true">·</span>
@@ -551,96 +548,109 @@ export function ActivityEntryCard({
               </Link>
             </span>
           ))}
-          {clientName && (
-            <span className="inline-flex items-center gap-1">
+          {clientName ? (
+            <span className="inline-flex items-center gap-1.5">
               <span aria-hidden="true">·</span>
-              {clientLogo && (
-                <img
+              {clientLogo ? (
+                <ClientLogo
                   src={clientLogo}
-                  alt=""
-                  className="size-3.5 shrink-0 object-contain opacity-80 dark:invert"
+                  className="size-3.5 text-muted-foreground"
                 />
-              )}
+              ) : null}
               <span>{clientName}</span>
             </span>
-          )}
-          {entry.timeoutLimitMs !== undefined && (
+          ) : null}
+          {entry.timeoutLimitMs !== undefined ? (
             <>
               <span aria-hidden="true">·</span>
-              <span>Limit {formatDuration(entry.timeoutLimitMs)}</span>
+              <span className="font-mono tabular-nums">
+                Limit {formatDuration(entry.timeoutLimitMs)}
+              </span>
             </>
-          )}
-          {entry.toolCount !== undefined && (
+          ) : null}
+          {entry.toolCount !== undefined ? (
             <>
               <span aria-hidden="true">·</span>
-              <span>{entry.toolCount} tools</span>
+              <span className="tabular-nums">{entry.toolCount} tools</span>
             </>
-          )}
+          ) : null}
         </div>
       </div>
+    </div>
+  )
 
-      {open && expandable && (
-        <div className="flex flex-col gap-2 border-t border-border/70 bg-muted/15 px-3.5 py-2.5">
-          {hasCode && (
-            <CollapsibleCodeBlock
-              label="Code"
-              code={entry.code!}
-              language="js"
-              defaultOpen={false}
-            />
-          )}
+  return (
+    <Card size="sm" brackets={false} className="gap-0 py-0">
+      {expandable ? (
+        <Collapsible>
+          {headerContent}
+          <CollapsibleContent className="flex flex-col gap-2 border-t border-border bg-muted/30 px-3.5 py-3">
+            {hasCode ? (
+              <CollapsibleCodeBlock
+                label="Code"
+                code={entry.code!}
+                language="js"
+                defaultOpen={false}
+              />
+            ) : null}
 
-          {hasTree && (
-            <div className="ml-3 flex flex-col border-l border-border pl-3">
-              {childCalls.map((call) => (
-                <CallSpanRow
-                  key={call.id}
-                  call={call}
-                  runStart={runBounds.start}
-                  runSpanMs={runBounds.spanMs}
-                />
-              ))}
-            </div>
-          )}
+            {hasTree ? (
+              <div className="ml-3 flex flex-col border-l border-border pl-3">
+                {childCalls.map((call) => (
+                  <CallSpanRow
+                    key={call.id}
+                    call={call}
+                    runStart={runBounds.start}
+                    runSpanMs={runBounds.spanMs}
+                  />
+                ))}
+              </div>
+            ) : null}
 
-          {hasArgs &&
-            (() => {
-              const payload = formatPayload(entry.arguments)
-              return (
-                <CollapsibleCodeBlock
-                  label="Arguments"
-                  code={payload.code}
-                  language={payload.language}
-                  defaultOpen={false}
-                />
-              )
-            })()}
-          {hasOutput &&
-            (() => {
-              const payload = formatPayload(entry.output)
-              return (
-                <CollapsibleCodeBlock
-                  label="Output"
-                  code={payload.code}
-                  language={payload.language}
-                  defaultOpen={false}
-                />
-              )
-            })()}
-          {hasDetail &&
-            (() => {
-              const payload = formatPayload(entry.detail)
-              return (
-                <CollapsibleCodeBlock
-                  label="Error"
-                  code={payload.code}
-                  language={payload.language}
-                  tone="error"
-                  defaultOpen={false}
-                />
-              )
-            })()}
-        </div>
+            {hasArgs
+              ? (() => {
+                  const payload = formatPayload(entry.arguments)
+                  return (
+                    <CollapsibleCodeBlock
+                      label="Arguments"
+                      code={payload.code}
+                      language={payload.language}
+                      defaultOpen={false}
+                    />
+                  )
+                })()
+              : null}
+            {hasOutput
+              ? (() => {
+                  const payload = formatPayload(entry.output)
+                  return (
+                    <CollapsibleCodeBlock
+                      label="Output"
+                      code={payload.code}
+                      language={payload.language}
+                      defaultOpen={false}
+                    />
+                  )
+                })()
+              : null}
+            {hasDetail
+              ? (() => {
+                  const payload = formatPayload(entry.detail)
+                  return (
+                    <CollapsibleCodeBlock
+                      label="Error"
+                      code={payload.code}
+                      language={payload.language}
+                      tone="error"
+                      defaultOpen={false}
+                    />
+                  )
+                })()
+              : null}
+          </CollapsibleContent>
+        </Collapsible>
+      ) : (
+        headerContent
       )}
     </Card>
   )

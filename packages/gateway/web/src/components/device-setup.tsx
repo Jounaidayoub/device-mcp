@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query"
-import { useId } from "react"
 
 import { DevicePlatformIcon } from "@/components/device-platform"
-import { CopyButton, ErrorAlert } from "@/components/page-chrome"
+import { CopyableField, ErrorAlert } from "@/components/page-chrome"
 import { FieldLegend, FieldSet } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { errorMessage } from "@/lib/api"
 import { gatewayOriginFromMcpEndpoint } from "@/lib/format"
 import { resourceQuery } from "@/lib/resource-query"
@@ -35,30 +35,32 @@ export function PlatformPicker({
   platform: SetupPlatform
   onChange: (platform: SetupPlatform) => void
 }) {
-  const id = useId()
-
   return (
     <FieldSet className="min-w-0">
       <FieldLegend variant="label">Operating system</FieldLegend>
-      <div className="grid grid-cols-3 gap-2">
+      <ToggleGroup
+        variant="outline"
+        spacing={2}
+        className="w-full"
+        value={[platform]}
+        onValueChange={(values) => {
+          const next = values[0]
+          if (next === "macos" || next === "linux" || next === "windows") {
+            onChange(next)
+          }
+        }}
+      >
         {(Object.keys(platforms) as SetupPlatform[]).map((value) => (
-          <label
+          <ToggleGroupItem
             key={value}
-            className="flex min-h-14 min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-input bg-control px-1 py-2 text-center text-sm leading-tight text-muted-foreground hover:border-ring/70 has-checked:border-action-edge has-checked:bg-action has-checked:font-medium has-checked:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring sm:flex-row sm:gap-2"
+            value={value}
+            className="h-auto min-h-12 flex-1 flex-col gap-1 px-2 py-2 text-muted-foreground aria-pressed:border-ring aria-pressed:bg-muted aria-pressed:text-foreground sm:flex-row sm:gap-2"
           >
-            <input
-              type="radio"
-              name={id}
-              value={value}
-              className="sr-only"
-              checked={platform === value}
-              onChange={() => onChange(value)}
-            />
-            <DevicePlatformIcon platform={value} />
-            {platforms[value].label}
-          </label>
+            <DevicePlatformIcon platform={value} className="size-5" />
+            <span>{platforms[value].label}</span>
+          </ToggleGroupItem>
         ))}
-      </div>
+      </ToggleGroup>
     </FieldSet>
   )
 }
@@ -71,20 +73,12 @@ export function CopyableValue({
   label: string
 }) {
   return (
-    <div className="@container min-w-0 rounded-lg border bg-muted p-2.5">
-      <div className="flex flex-col items-start gap-2 @lg:flex-row @lg:flex-wrap @lg:items-center">
-        <code className="block max-w-full min-w-0 px-0.5 text-sm wrap-anywhere @lg:flex-1">
-          {value}
-        </code>
-        <CopyButton
-          key={value}
-          value={value}
-          label={`Copy ${label}`}
-          fallbackLabel={`${label} to copy`}
-          size="sm"
-        />
-      </div>
-    </div>
+    <CopyableField
+      key={value}
+      value={value}
+      label="Copy"
+      fallbackLabel={`${label} to copy`}
+    />
   )
 }
 

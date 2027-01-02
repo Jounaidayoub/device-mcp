@@ -3,32 +3,32 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow,translate] duration-100 ease-out select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive motion-safe:active:not-aria-[haspopup]:translate-y-px motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md border text-sm font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow,translate] duration-100 outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 motion-safe:active:not-aria-[haspopup]:translate-y-px [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
         default:
-          "control-physical border-action-edge bg-action text-primary hover:bg-action-hover active:bg-action-pressed",
+          "btn-tactile border-primary/80 bg-primary text-primary-foreground hover:bg-primary/90",
         outline:
-          "control-physical border-control-edge bg-control text-foreground hover:bg-control-hover active:bg-control-pressed aria-expanded:bg-control-hover",
+          "btn-tactile border-border bg-card text-foreground hover:border-foreground/30 hover:bg-accent aria-expanded:bg-accent",
         secondary:
-          "control-physical border-border bg-secondary text-secondary-foreground hover:border-control-edge hover:bg-accent active:bg-control-pressed aria-expanded:bg-accent",
+          "btn-tactile border-border bg-secondary text-secondary-foreground hover:border-foreground/25 hover:bg-accent aria-expanded:bg-accent",
         ghost:
-          "border-transparent text-muted-foreground hover:bg-control-hover hover:text-foreground active:bg-control-pressed aria-expanded:bg-control-hover aria-expanded:text-foreground",
+          "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground",
         destructive:
-          "control-physical border-destructive/55 bg-destructive/10 text-destructive hover:bg-destructive/20 active:bg-destructive/15",
-        link: "border-transparent text-primary underline-offset-4 hover:underline",
+          "btn-tactile border-destructive/40 bg-destructive/10 text-destructive hover:border-destructive/60 hover:bg-destructive/20 focus-visible:border-destructive focus-visible:ring-destructive/25",
+        link: "border-transparent text-foreground underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-9 gap-1.5",
-        xs: "h-6 gap-1 rounded-md px-2 text-xs in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-7 gap-1 rounded-md px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-10 gap-2",
-        icon: "size-8",
-        "icon-xs":
-          "size-6 rounded-md in-data-[slot=button-group]:rounded-lg [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-7 rounded-md in-data-[slot=button-group]:rounded-lg",
-        "icon-lg": "size-9",
+        default:
+          "h-9 gap-1.5 px-3 has-data-[icon=inline-end]:pr-2.5 has-data-[icon=inline-start]:pl-2.5",
+        xs: "h-6 gap-1 rounded-sm px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-8 gap-1.5 rounded-sm px-2.5 text-xs has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-10 gap-2 px-4 has-data-[icon=inline-end]:pr-3.5 has-data-[icon=inline-start]:pl-3.5",
+        icon: "size-9",
+        "icon-xs": "size-6 rounded-sm [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "size-8 rounded-sm",
+        "icon-lg": "size-10",
       },
     },
     defaultVariants: {

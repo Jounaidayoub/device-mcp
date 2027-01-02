@@ -34,7 +34,7 @@ export function WorkspaceShell({
   return (
     <div
       data-width={width}
-      data-sticky-header={stickyHeader || undefined}
+      data-sticky-header={stickyHeader ? "true" : undefined}
       className="workspace-shell"
     >
       {children}
@@ -50,13 +50,8 @@ export function WorkspaceHeader({
   children: ReactNode
 }) {
   return (
-    <header
-      className={cn(
-        "workspace-header border-b border-border bg-background",
-        sticky && "sticky top-0 z-30"
-      )}
-    >
-      <div className="workspace-header-inner flex min-h-16 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
+    <header className={cn("workspace-header", sticky && "sticky top-0 z-30")}>
+      <div className="workspace-header-inner flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-8">
         {children}
       </div>
       <RailMarks edge="bottom" />
@@ -71,7 +66,7 @@ export function WorkspaceMain({
 }: ComponentProps<"main">) {
   return (
     <main
-      className={cn("workspace-frame mx-auto grow px-4 sm:px-8", className)}
+      className={cn("workspace-frame grow px-4 sm:px-8", className)}
       {...props}
     >
       <div aria-hidden="true" className="surface-grid-wash">
@@ -84,7 +79,7 @@ export function WorkspaceMain({
 
 export function WorkspaceEndcap() {
   return (
-    <footer aria-label="Device MCP" className="workspace-endcap">
+    <footer aria-label="Device MCP" className="workspace-endcap mt-auto">
       <RailMarks edge="top" />
       <FooterPlate />
     </footer>

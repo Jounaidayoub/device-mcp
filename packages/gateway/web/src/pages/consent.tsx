@@ -1,6 +1,12 @@
-import { AppWindowIcon, TriangleAlertIcon } from "lucide-react"
+import { Link } from "@tanstack/react-router"
+import {
+  AppWindowIcon,
+  CircleAlertIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
 import { useEffect, useState } from "react"
 
+import { ClientLogo } from "@/components/page-chrome"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -8,7 +14,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
 import { Field, FieldGroup } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
@@ -96,12 +101,14 @@ export function ConsentPage() {
   }
 
   return (
-    <Card frame="inset" className="w-full overflow-hidden pt-0">
-      <div className="pt-3"></div>
+    <Card className="w-full">
       <CardHeader>
-        <CardTitle>
-          <h1 className="workspace-title">Authorize access</h1>
-        </CardTitle>
+        <h1
+          data-slot="card-title"
+          className="font-display text-2xl leading-tight font-normal tracking-tight text-foreground"
+        >
+          Authorize access
+        </h1>
         <CardDescription>
           Allow this application to access your Device MCP account?
         </CardDescription>
@@ -110,12 +117,11 @@ export function ConsentPage() {
         <form onSubmit={handleSubmit}>
           <FieldGroup>
             {clientId ? (
-              <div className="flex items-center gap-3 rounded-lg border bg-muted/40 px-3 py-2.5">
+              <div className="flex items-center gap-3 rounded-sm border border-border bg-muted/40 px-3 py-2.5">
                 {clientLogo ? (
-                  <span
-                    aria-hidden="true"
-                    className="size-5 shrink-0 bg-current mask-contain mask-center mask-no-repeat"
-                    style={{ maskImage: `url("${clientLogo}")` }}
+                  <ClientLogo
+                    src={clientLogo}
+                    className="size-5 text-foreground"
                   />
                 ) : (
                   <AppWindowIcon
@@ -135,7 +141,7 @@ export function ConsentPage() {
                 </div>
               </div>
             ) : null}
-            <Alert role="note">
+            <Alert variant="warning" role="note">
               <TriangleAlertIcon aria-hidden="true" />
               <AlertDescription>
                 Authorizing grants this app access to run commands, read or edit
@@ -144,6 +150,7 @@ export function ConsentPage() {
             </Alert>
             {error ? (
               <Alert variant="destructive">
+                <CircleAlertIcon aria-hidden="true" />
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             ) : null}
@@ -162,12 +169,24 @@ export function ConsentPage() {
               </p>
             )}
             {missingRequest ? (
-              <Alert variant="destructive">
-                <AlertDescription>
-                  There’s no authorization request. Return to the app and
-                  reconnect.
-                </AlertDescription>
-              </Alert>
+              <div className="flex flex-col gap-3">
+                <Alert variant="destructive">
+                  <CircleAlertIcon aria-hidden="true" />
+                  <AlertDescription>
+                    There’s no authorization request. Return to the app and
+                    reconnect.
+                  </AlertDescription>
+                </Alert>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="w-full sm:w-auto sm:self-start"
+                  nativeButton={false}
+                  render={<Link to="/dashboard" />}
+                >
+                  Back to devices
+                </Button>
+              </div>
             ) : (
               <Field
                 orientation="responsive"

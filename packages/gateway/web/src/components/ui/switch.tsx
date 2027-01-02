@@ -13,14 +13,14 @@ function Switch({
       data-slot="switch"
       data-size={size}
       className={cn(
-        "peer group/switch field-inset relative inline-flex shrink-0 cursor-pointer items-center rounded-full border outline-none transition-colors duration-150 after:absolute after:-inset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[size=default]:h-7 data-[size=default]:w-12 data-[size=default]:p-[3px] data-[size=sm]:h-5 data-[size=sm]:w-9 data-[size=sm]:p-0.5 data-checked:border-action-edge data-checked:bg-action hover:data-checked:bg-action-hover data-unchecked:border-control-edge data-unchecked:bg-control hover:data-unchecked:border-ring/60 data-disabled:cursor-not-allowed data-disabled:opacity-50 aria-invalid:border-destructive motion-reduce:transition-none",
+        "peer group/switch relative inline-flex shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors outline-none after:absolute after:-inset-2 focus-visible:ring-3 focus-visible:ring-ring/35 data-[size=default]:h-5 data-[size=default]:w-9 data-[size=sm]:h-4 data-[size=sm]:w-7 data-checked:bg-primary data-unchecked:bg-input data-disabled:cursor-not-allowed data-disabled:opacity-50 aria-invalid:border-destructive motion-reduce:transition-none",
         className
       )}
       {...props}
     >
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
-        className="control-physical pointer-events-none block rounded-full transition-transform duration-150 group-data-[size=default]/switch:size-5 group-data-[size=sm]/switch:size-3.5 group-data-[size=default]/switch:data-checked:translate-x-5 group-data-[size=sm]/switch:data-checked:translate-x-4 group-data-checked/switch:bg-primary group-data-unchecked/switch:translate-x-0 group-data-unchecked/switch:bg-muted-foreground motion-reduce:transition-none"
+        className="pointer-events-none block rounded-full bg-background shadow-xs ring-0 transition-transform duration-150 group-data-[size=default]/switch:size-4 group-data-[size=sm]/switch:size-3 group-data-[size=default]/switch:data-checked:translate-x-4 group-data-[size=sm]/switch:data-checked:translate-x-3 data-unchecked:translate-x-0.5 motion-reduce:transition-none"
       />
     </SwitchPrimitive.Root>
   )

@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
+  AlertTriangleIcon,
   BlocksIcon,
-  ChevronDownIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
+  LaptopIcon,
   SparklesIcon,
 } from "lucide-react"
 import { useEffect, useId, useRef, useState, type RefObject } from "react"
@@ -17,25 +17,23 @@ import {
   devicePlatformLabel,
 } from "@/components/device-platform"
 import {
+  ConfirmRevokeDialog,
   CopyButton,
   ErrorAlert,
   PageHeader,
   RefreshButton,
 } from "@/components/page-chrome"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardAction,
@@ -44,6 +42,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import {
   Empty,
   EmptyDescription,
@@ -86,7 +89,7 @@ function InlineCodeText({ text }: { text: string }) {
         part.length > 2 && part.startsWith("`") && part.endsWith("`") ? (
           <code
             key={index}
-            className="rounded bg-muted/80 px-1 py-0.5 font-mono text-[0.9em] text-foreground/90"
+            className="rounded border border-border/70 bg-code-bg px-1 py-0.5 font-mono text-[0.82em] text-foreground"
           >
             {part.slice(1, -1)}
           </code>
@@ -115,7 +118,7 @@ function ToolName({
   }
   return (
     <code className="font-mono text-xs font-medium wrap-anywhere">
-      <span className="text-muted-foreground/65">{prefix}</span>
+      <span className="text-muted-foreground">{prefix}</span>
       <span className="text-foreground">{toolName.slice(prefix.length)}</span>
     </code>
   )
@@ -129,55 +132,58 @@ function McpToolRow({
   tool: DeviceMcpTool
 }) {
   const [expanded, setExpanded] = useState(false)
-  const detailsId = useId()
   const isLong =
     tool.description.includes("\n") ||
     tool.description.length > LONG_TOOL_DESCRIPTION_CHARS
 
-  return (
-    <li className="flex flex-col gap-2 px-3 py-2.5">
-      <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[minmax(8.5rem,11.5rem)_minmax(0,1fr)_auto] sm:items-baseline">
-        <ToolName serverName={serverName} toolName={tool.name} />
-        {tool.description ? (
-          <p className="line-clamp-1 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
-            <InlineCodeText text={tool.description} />
-          </p>
-        ) : (
-          <span />
-        )}
-        {isLong ? (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-controls={detailsId}
-            aria-label={`${expanded ? "Hide" : "Show"} full description for ${tool.name}`}
-            onClick={() => setExpanded((current) => !current)}
-            className="inline-flex w-fit items-center gap-1 rounded-sm font-mono text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            {expanded ? "Less" : "More"}
-            <ChevronDownIcon
-              aria-hidden="true"
-              className={cn(
-                "size-3.5 transition-transform motion-reduce:transition-none",
-                expanded && "rotate-180"
-              )}
-            />
-          </button>
-        ) : null}
-      </div>
-      {isLong && expanded ? (
-        <div
-          id={detailsId}
-          className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-muted/35 px-3 py-2.5"
+  const summaryRow = (
+    <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[minmax(8.5rem,12rem)_minmax(0,1fr)_auto] sm:items-baseline">
+      <ToolName serverName={serverName} toolName={tool.name} />
+      {tool.description ? (
+        <p className="line-clamp-1 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+          <InlineCodeText text={tool.description} />
+        </p>
+      ) : (
+        <span />
+      )}
+      {isLong ? (
+        <CollapsibleTrigger
+          aria-label={`${expanded ? "Hide" : "Show"} full description for ${tool.name}`}
+          className="group inline-flex w-fit cursor-pointer items-center gap-1 rounded-sm font-mono text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/75">
-            Agent description
-          </span>
-          <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground wrap-anywhere">
-            <InlineCodeText text={tool.description} />
-          </p>
-        </div>
+          {expanded ? "Less" : "More"}
+          <ChevronRightIcon
+            aria-hidden="true"
+            className="size-3 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
+          />
+        </CollapsibleTrigger>
       ) : null}
+    </div>
+  )
+
+  if (!isLong) {
+    return <li className="px-3.5 py-2.5">{summaryRow}</li>
+  }
+
+  return (
+    <li className="px-3.5 py-2.5">
+      <Collapsible
+        open={expanded}
+        onOpenChange={setExpanded}
+        className="flex flex-col gap-2"
+      >
+        {summaryRow}
+        <CollapsibleContent>
+          <div className="flex flex-col gap-1.5 rounded-md bg-muted/60 px-3 py-2.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              Agent description
+            </span>
+            <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+              <InlineCodeText text={tool.description} />
+            </p>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </li>
   )
 }
@@ -451,44 +457,46 @@ function McpServerRow({
       </div>
 
       {server.tools.length > 0 ? (
-        <details className="group">
-          <summary className="inline-flex min-h-9 w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm px-0.5 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            <ChevronDownIcon
+        <Collapsible>
+          <CollapsibleTrigger className="group inline-flex min-h-8 w-fit cursor-pointer items-center gap-1.5 rounded-md px-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            <ChevronRightIcon
               aria-hidden="true"
-              className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+              className="size-3.5 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
             />
             {server.tools.length === 1
               ? "1 tool"
               : `${server.tools.length} tools`}
-          </summary>
-          <div className="mt-2 flex flex-col gap-2">
-            <ul
-              aria-label={`${server.name} tools`}
-              className="divide-y divide-border/60 rounded-md border border-border/60 bg-background/40"
-            >
-              {visibleTools.map((tool) => (
-                <McpToolRow
-                  key={tool.name}
-                  serverName={server.name}
-                  tool={tool}
-                />
-              ))}
-            </ul>
-            {server.tools.length > INITIAL_VISIBLE_TOOLS ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="w-fit text-muted-foreground"
-                onClick={() => setShowAllTools((current) => !current)}
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-2">
+            <div className="flex flex-col gap-2">
+              <ul
+                aria-label={`${server.name} tools`}
+                className="divide-y divide-border rounded-lg border border-border/70 bg-background/50"
               >
-                {hiddenToolsCount > 0
-                  ? `Show all ${server.tools.length} tools`
-                  : "Show fewer"}
-              </Button>
-            ) : null}
-          </div>
-        </details>
+                {visibleTools.map((tool) => (
+                  <McpToolRow
+                    key={tool.name}
+                    serverName={server.name}
+                    tool={tool}
+                  />
+                ))}
+              </ul>
+              {server.tools.length > INITIAL_VISIBLE_TOOLS ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="w-fit"
+                  onClick={() => setShowAllTools((current) => !current)}
+                >
+                  {hiddenToolsCount > 0
+                    ? `Show all ${server.tools.length} tools`
+                    : "Show fewer"}
+                </Button>
+              ) : null}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
       ) : null}
     </li>
   )
@@ -580,35 +588,37 @@ function SkillRow({
       </div>
 
       {skill.files.length > 0 ? (
-        <details className="group">
-          <summary className="inline-flex min-h-9 w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm px-0.5 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            <ChevronDownIcon
+        <Collapsible>
+          <CollapsibleTrigger className="group inline-flex min-h-8 w-fit cursor-pointer items-center gap-1.5 rounded-md px-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            <ChevronRightIcon
               aria-hidden="true"
-              className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+              className="size-3.5 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
             />
             {skill.files.length === 1
               ? "1 file"
               : `${skill.files.length} files`}
-          </summary>
-          <ul
-            aria-label={`${skill.name} files`}
-            className="mt-2 divide-y divide-border/60 rounded-md border border-border/60 bg-background/40"
-          >
-            {skill.files.map((file) => (
-              <li
-                key={file.path}
-                className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-3 py-2"
-              >
-                <code className="font-mono text-xs text-foreground wrap-anywhere">
-                  {file.path}
-                </code>
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                  {formatBytes(file.size)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </details>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-2">
+            <ul
+              aria-label={`${skill.name} files`}
+              className="divide-y divide-border rounded-lg border border-border/70 bg-background/50"
+            >
+              {skill.files.map((file) => (
+                <li
+                  key={file.path}
+                  className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-3.5 py-2"
+                >
+                  <code className="font-mono text-xs text-foreground wrap-anywhere">
+                    {file.path}
+                  </code>
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                    {formatBytes(file.size)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CollapsibleContent>
+        </Collapsible>
       ) : null}
     </li>
   )
@@ -743,21 +753,77 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
     <section className="flex flex-col gap-6">
       <PageHeader
         leading={
-          <Link
-            to="/dashboard"
-            className="inline-flex w-fit items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeftIcon aria-hidden="true" />
-            Back to devices
-          </Link>
+          <Breadcrumb>
+            <BreadcrumbList>
+              <BreadcrumbItem>
+                <BreadcrumbLink render={<Link to="/dashboard" />}>
+                  Devices
+                </BreadcrumbLink>
+              </BreadcrumbItem>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem>
+                <BreadcrumbPage>{device?.name ?? "Device details"}</BreadcrumbPage>
+              </BreadcrumbItem>
+            </BreadcrumbList>
+          </Breadcrumb>
         }
         title={device?.name ?? "Device details"}
+        meta={
+          device ? <DeviceConnectionStatus online={device.online} /> : undefined
+        }
         actions={
-          <RefreshButton
-            pending={refreshing}
-            disabled={loading || revoking}
-            onClick={refresh}
-          />
+          <>
+            {device ? (
+              <Button
+                variant="outline"
+                size="sm"
+                nativeButton={false}
+                render={
+                  <Link
+                    to="/dashboard"
+                    search={{ view: "activity", deviceId: id }}
+                  />
+                }
+              >
+                View activity
+              </Button>
+            ) : null}
+            <RefreshButton
+              pending={refreshing}
+              disabled={loading || revoking}
+              onClick={refresh}
+            />
+            {device ? (
+              <ConfirmRevokeDialog
+                trigger={
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={refreshing || revoking}
+                  >
+                    Revoke
+                  </Button>
+                }
+                title="Revoke this device?"
+                description={
+                  <span className="wrap-anywhere">
+                    {device.name} will lose access to your account. This cannot
+                    be undone.
+                  </span>
+                }
+                confirmLabel="Revoke device"
+                pending={revoking}
+                error={revokeError}
+                open={revokeOpen}
+                onOpenChange={(open) => {
+                  if (revoking) return
+                  setRevokeOpen(open)
+                  setRevokeError("")
+                }}
+                onConfirm={handleRevoke}
+              />
+            ) : null}
+          </>
         }
       />
 
@@ -775,21 +841,14 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
             Loading device…
           </p>
           <Card aria-hidden="true">
-            <CardHeader>
-              <Skeleton className="h-5 w-40" />
-              <Skeleton className="h-4 w-56 max-w-full" />
-            </CardHeader>
             <CardContent>
-              <div className="grid gap-6 sm:grid-cols-2">
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
                 {Array.from({ length: 4 }, (_, index) => (
                   <div key={index} className="flex flex-col gap-2">
-                    <Skeleton className="h-4 w-16" />
-                    <Skeleton className="h-5 w-32 max-w-full" />
+                    <Skeleton className="h-3.5 w-16" />
+                    <Skeleton className="h-5 w-28 max-w-full" />
                   </div>
                 ))}
-              </div>
-              <div className="mt-6 border-t pt-6">
-                <Skeleton className="h-11 w-36" />
               </div>
             </CardContent>
           </Card>
@@ -817,142 +876,85 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
           ))}
         </div>
       ) : error ? null : notFound || !device ? (
-        <Card frame="inset">
-          <CardHeader>
-            <CardTitle>
-              <h2>Device not found</h2>
-            </CardTitle>
-            <CardDescription>
-              This device may have been removed or may no longer be available.
-            </CardDescription>
-          </CardHeader>
+        <Card>
           <CardContent>
-            <Link to="/dashboard" className="text-link text-sm">
-              Return to devices
-            </Link>
+            <Empty className="py-10">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <LaptopIcon aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>Device not found</EmptyTitle>
+                <EmptyDescription>
+                  This device may have been removed or may no longer be
+                  available.
+                </EmptyDescription>
+              </EmptyHeader>
+              <Button
+                variant="outline"
+                size="sm"
+                nativeButton={false}
+                render={<Link to="/dashboard" />}
+              >
+                Back to devices
+              </Button>
+            </Empty>
           </CardContent>
         </Card>
       ) : (
         <>
-          <Card frame="inset">
-            <CardHeader>
-              <CardTitle>
-                <h2>Device information</h2>
-              </CardTitle>
-              <CardDescription>Details for this paired device.</CardDescription>
-            </CardHeader>
+          <Card>
             <CardContent>
-              <dl className="grid gap-6 sm:grid-cols-2">
-                <div className="flex flex-col gap-2">
-                  <dt className="text-sm text-muted-foreground">Status</dt>
+              <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-[auto_auto_auto_minmax(0,1fr)] lg:gap-x-8">
+                <div className="flex flex-col gap-1.5">
+                  <dt className="text-xs font-medium text-muted-foreground">
+                    Status
+                  </dt>
                   <dd>
                     <DeviceConnectionStatus online={device.online} />
                   </dd>
                 </div>
-                <div className="flex flex-col gap-2">
-                  <dt className="text-sm text-muted-foreground">Platform</dt>
-                  <dd className="flex items-center gap-2 font-medium wrap-anywhere">
+                <div className="flex flex-col gap-1.5">
+                  <dt className="text-xs font-medium text-muted-foreground">
+                    Platform
+                  </dt>
+                  <dd className="flex items-center gap-2 text-sm font-medium text-foreground wrap-anywhere">
                     <DevicePlatformIcon platform={device.platform} />
                     {devicePlatformLabel(device.platform)}
                   </dd>
                 </div>
-                <div className="flex flex-col gap-2">
-                  <dt className="text-sm text-muted-foreground">Added</dt>
-                  <dd className="font-medium">
+                <div className="flex flex-col gap-1.5">
+                  <dt className="text-xs font-medium text-muted-foreground">
+                    Added
+                  </dt>
+                  <dd className="text-sm font-medium text-foreground">
                     <time dateTime={device.createdAt}>
                       {formatDateTime(device.createdAt)}
                     </time>
                   </dd>
                 </div>
-                <div className="flex flex-col gap-2">
-                  <dt className="text-sm text-muted-foreground">Device ID</dt>
+                <div className="flex flex-col gap-1.5">
+                  <dt className="text-xs font-medium text-muted-foreground">
+                    Device ID
+                  </dt>
                   <dd className="flex flex-wrap items-center gap-2">
-                    <code className="font-mono text-xs wrap-anywhere">
+                    <code className="overflow-x-auto rounded border border-border/70 bg-code-bg px-2 py-0.5 font-mono text-xs whitespace-nowrap text-foreground">
                       {device.id}
                     </code>
                     <CopyButton
                       value={device.id}
-                      label="Copy device ID"
-                      copiedLabel="ID copied"
+                      label="Copy"
+                      copiedLabel="Copied"
                       fallbackLabel="Device ID to copy"
-                      size="sm"
+                      size="xs"
+                      variant="ghost"
                     />
                   </dd>
                 </div>
               </dl>
-              <div className="mt-6 flex flex-wrap items-center gap-2 border-t pt-6">
-                <Link
-                  to="/dashboard"
-                  search={{ view: "activity", deviceId: id }}
-                  className={buttonVariants({ size: "lg" })}
-                >
-                  View activity
-                  <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
-                </Link>
-                <AlertDialog
-                  open={revokeOpen}
-                  onOpenChange={(open, details) => {
-                    if (revoking) {
-                      details.cancel()
-                      return
-                    }
-                    setRevokeOpen(open)
-                    setRevokeError("")
-                  }}
-                >
-                  <AlertDialogTrigger
-                    render={
-                      <Button
-                        variant="outline"
-                        size="lg"
-                        className="text-muted-foreground"
-                      />
-                    }
-                    disabled={refreshing || revoking}
-                  >
-                    Revoke
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Revoke this device?</AlertDialogTitle>
-                      <AlertDialogDescription className="wrap-anywhere">
-                        {device.name} will lose access to your account. This
-                        cannot be undone.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    {revokeError ? (
-                      <Alert variant="destructive">
-                        <AlertDescription>{revokeError}</AlertDescription>
-                      </Alert>
-                    ) : null}
-                    <AlertDialogFooter>
-                      <AlertDialogCancel disabled={revoking}>
-                        Cancel
-                      </AlertDialogCancel>
-                      <AlertDialogAction
-                        variant="destructive"
-                        disabled={revoking}
-                        onClick={(event) => {
-                          event.preventDefault()
-                          handleRevoke()
-                        }}
-                      >
-                        {revoking ? (
-                          <Spinner
-                            data-icon="inline-start"
-                            aria-hidden="true"
-                          />
-                        ) : null}
-                        {revoking ? "Revoking…" : "Revoke device"}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              </div>
             </CardContent>
           </Card>
 
-          <Card frame="inset">
+          <Card>
             <CardHeader>
               <CardTitle>
                 <h2>MCP servers</h2>
@@ -962,7 +964,7 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
               </CardDescription>
               {connectedServers.length > 0 ? (
                 <CardAction>
-                  <Badge variant="secondary">
+                  <Badge variant="secondary" className="font-mono tabular-nums">
                     {`${enabledConnectedServerCount} / ${connectedServers.length} on`}
                   </Badge>
                 </CardAction>
@@ -1011,8 +1013,8 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
               ) : (
                 <>
                   {!device.online ? (
-                    <Alert role="note">
-                      <CircleAlertIcon aria-hidden="true" />
+                    <Alert variant="warning" role="note">
+                      <AlertTriangleIcon aria-hidden="true" />
                       <AlertDescription>
                         Device offline. Showing saved hidden servers.
                       </AlertDescription>
@@ -1020,7 +1022,7 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
                   ) : null}
                   <ul
                     aria-label="MCP servers"
-                    className="divide-y divide-border/70"
+                    className="divide-y divide-border"
                   >
                     {device.mcpServers.map((server) => (
                       <McpServerRow
@@ -1036,7 +1038,7 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
             </CardContent>
           </Card>
 
-          <Card frame="inset">
+          <Card>
             <CardHeader>
               <CardTitle>
                 <h2>Skills</h2>
@@ -1046,7 +1048,7 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
               </CardDescription>
               {connectedSkills.length > 0 ? (
                 <CardAction>
-                  <Badge variant="secondary">
+                  <Badge variant="secondary" className="font-mono tabular-nums">
                     {`${enabledConnectedSkillCount} / ${connectedSkills.length} on`}
                   </Badge>
                 </CardAction>
@@ -1089,7 +1091,7 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
                       {device.online ? (
                         <>
                           Place skill folders in{" "}
-                          <code className="font-mono text-xs">
+                          <code className="rounded border border-border/70 bg-code-bg px-1 py-0.5 font-mono text-[0.82em] text-foreground">
                             &lt;configDir&gt;/skills/&lt;name&gt;/SKILL.md
                           </code>
                         </>
@@ -1102,17 +1104,14 @@ export function DeviceDetailPage({ id, ownerId }: DeviceDetailPageProps) {
               ) : (
                 <>
                   {!device.online ? (
-                    <Alert role="note">
-                      <CircleAlertIcon aria-hidden="true" />
+                    <Alert variant="warning" role="note">
+                      <AlertTriangleIcon aria-hidden="true" />
                       <AlertDescription>
                         Device offline. Showing saved hidden skills.
                       </AlertDescription>
                     </Alert>
                   ) : null}
-                  <ul
-                    aria-label="Skills"
-                    className="divide-y divide-border/70"
-                  >
+                  <ul aria-label="Skills" className="divide-y divide-border">
                     {device.skills.map((skill) => (
                       <SkillRow
                         key={skill.name}

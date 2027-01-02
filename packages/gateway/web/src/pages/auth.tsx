@@ -1,5 +1,7 @@
 import { Link, useLocation } from "@tanstack/react-router"
+import { CircleAlertIcon, EyeIcon, EyeOffIcon } from "lucide-react"
 import { useEffect, useState } from "react"
+import { z } from "zod"
 
 import googleLogo from "@/assets/google-g.svg?no-inline"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -10,14 +12,23 @@ import {
   CardDescription,
   CardFooter,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldGroup,
+  FieldLabel,
+  FieldSeparator,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, request } from "@/lib/api"
 import { authRedirect, browserUrl, signInForm, signUpForm } from "@/lib/schemas"
-import { z } from "zod"
 
 const authProviders = z.object({ google: z.boolean() })
 
@@ -27,6 +38,7 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [googleEnabled, setGoogleEnabled] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -126,23 +138,23 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   }
 
   return (
-    <Card frame="inset" className="w-full overflow-hidden pt-0">
-      <div className="pt-3"></div>
+    <Card className="w-full">
       <CardHeader>
-        <CardTitle>
-          <h1 className="workspace-title">
-            {isSignUp ? "Create an account" : "Sign in"}
-          </h1>
-        </CardTitle>
+        <h1
+          data-slot="card-title"
+          className="font-display text-2xl leading-tight font-normal tracking-tight text-foreground"
+        >
+          {isSignUp ? "Create an account" : "Sign in"}
+        </h1>
         <CardDescription>
           {isSignUp
             ? "Create an account to connect your devices."
             : "Sign in to continue to Device MCP."}
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-col gap-5">
         {googleEnabled ? (
-          <div className="mb-5">
+          <div className="flex flex-col gap-5">
             <Button
               type="button"
               size="lg"
@@ -158,16 +170,15 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
                   src={googleLogo}
                   alt=""
                   aria-hidden="true"
-                  className="size-5"
+                  data-icon="inline-start"
+                  className="size-4 shrink-0"
                 />
               )}
               Continue with Google
             </Button>
-            <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
-              <span className="h-px flex-1 bg-border" />
-              <span>or continue with email</span>
-              <span className="h-px flex-1 bg-border" />
-            </div>
+            <FieldSeparator className="my-0 *:data-[slot=field-separator-content]:bg-card">
+              or
+            </FieldSeparator>
           </div>
         ) : null}
         <form onSubmit={handleSubmit}>
@@ -198,18 +209,38 @@ export function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
             </Field>
             <Field data-disabled={pending || undefined}>
               <FieldLabel htmlFor="password">Password</FieldLabel>
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                autoComplete={isSignUp ? "new-password" : "current-password"}
-                minLength={isSignUp ? 8 : undefined}
-                required
-                disabled={pending}
-              />
+              <InputGroup data-disabled={pending || undefined}>
+                <InputGroupInput
+                  id="password"
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={isSignUp ? "new-password" : "current-password"}
+                  minLength={isSignUp ? 8 : undefined}
+                  required
+                  disabled={pending}
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    disabled={pending}
+                    aria-label={
+                      showPassword ? "Hide password" : "Show password"
+                    }
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((current) => !current)}
+                  >
+                    {showPassword ? (
+                      <EyeOffIcon aria-hidden="true" />
+                    ) : (
+                      <EyeIcon aria-hidden="true" />
+                    )}
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
             </Field>
             {error ? (
               <Alert variant="destructive">
+                <CircleAlertIcon aria-hidden="true" />
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             ) : null}
