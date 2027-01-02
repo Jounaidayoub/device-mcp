@@ -70,9 +70,117 @@ import {
   type Device,
   type DeviceDetail,
   type DeviceMcpServer,
+  type DeviceMcpTool,
   type DeviceSkill,
 } from "@/lib/schemas"
 import { cn } from "@/lib/utils"
+
+const INITIAL_VISIBLE_TOOLS = 8
+const LONG_TOOL_DESCRIPTION_CHARS = 105
+
+function InlineCodeText({ text }: { text: string }) {
+  const parts = text.split(/(`[^`]+`)/g)
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.length > 2 && part.startsWith("`") && part.endsWith("`") ? (
+          <code
+            key={index}
+            className="rounded bg-muted/80 px-1 py-0.5 font-mono text-[0.9em] text-foreground/90"
+          >
+            {part.slice(1, -1)}
+          </code>
+        ) : (
+          <span key={index}>{part}</span>
+        )
+      )}
+    </>
+  )
+}
+
+function ToolName({
+  serverName,
+  toolName,
+}: {
+  serverName: string
+  toolName: string
+}) {
+  const prefix = `${serverName}_`
+  if (!toolName.startsWith(prefix) || toolName.length <= prefix.length) {
+    return (
+      <code className="font-mono text-xs font-medium text-foreground wrap-anywhere">
+        {toolName}
+      </code>
+    )
+  }
+  return (
+    <code className="font-mono text-xs font-medium wrap-anywhere">
+      <span className="text-muted-foreground/65">{prefix}</span>
+      <span className="text-foreground">{toolName.slice(prefix.length)}</span>
+    </code>
+  )
+}
+
+function McpToolRow({
+  serverName,
+  tool,
+}: {
+  serverName: string
+  tool: DeviceMcpTool
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const detailsId = useId()
+  const isLong =
+    tool.description.includes("\n") ||
+    tool.description.length > LONG_TOOL_DESCRIPTION_CHARS
+
+  return (
+    <li className="flex flex-col gap-2 px-3 py-2.5">
+      <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[minmax(8.5rem,11.5rem)_minmax(0,1fr)_auto] sm:items-baseline">
+        <ToolName serverName={serverName} toolName={tool.name} />
+        {tool.description ? (
+          <p className="line-clamp-1 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+            <InlineCodeText text={tool.description} />
+          </p>
+        ) : (
+          <span />
+        )}
+        {isLong ? (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={detailsId}
+            aria-label={`${expanded ? "Hide" : "Show"} full description for ${tool.name}`}
+            onClick={() => setExpanded((current) => !current)}
+            className="inline-flex w-fit items-center gap-1 rounded-sm font-mono text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            {expanded ? "Less" : "More"}
+            <ChevronDownIcon
+              aria-hidden="true"
+              className={cn(
+                "size-3.5 transition-transform motion-reduce:transition-none",
+                expanded && "rotate-180"
+              )}
+            />
+          </button>
+        ) : null}
+      </div>
+      {isLong && expanded ? (
+        <div
+          id={detailsId}
+          className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-muted/35 px-3 py-2.5"
+        >
+          <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/75">
+            Agent description
+          </span>
+          <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+            <InlineCodeText text={tool.description} />
+          </p>
+        </div>
+      ) : null}
+    </li>
+  )
+}
 
 type DeviceDetailPageProps = {
   id: string
@@ -250,8 +358,17 @@ function McpServerRow({
 }) {
   const switchId = useId()
   const descriptionId = useId()
+  const [showAllTools, setShowAllTools] = useState(false)
   const showTitle = Boolean(server.title && server.title !== server.name)
-  const description = server.description ?? server.instructionsSummary
+  const description = (server.description ?? server.instructionsSummary)?.replace(
+    /\s+\.\.\.$/,
+    ""
+  )
+  const visibleTools =
+    showAllTools || server.tools.length <= INITIAL_VISIBLE_TOOLS
+      ? server.tools
+      : server.tools.slice(0, INITIAL_VISIBLE_TOOLS)
+  const hiddenToolsCount = server.tools.length - visibleTools.length
 
   if (!server.connected) {
     return (
@@ -315,9 +432,9 @@ function McpServerRow({
           {description ? (
             <span
               id={descriptionId}
-              className="text-sm text-muted-foreground wrap-anywhere"
+              className="line-clamp-2 text-sm leading-relaxed text-muted-foreground wrap-anywhere"
             >
-              {description}
+              <InlineCodeText text={description} />
             </span>
           ) : null}
         </label>
@@ -344,23 +461,33 @@ function McpServerRow({
               ? "1 tool"
               : `${server.tools.length} tools`}
           </summary>
-          <ul
-            aria-label={`${server.name} tools`}
-            className="mt-2 flex flex-col gap-2.5 border-l border-border pl-4"
-          >
-            {server.tools.map((tool) => (
-              <li key={tool.name} className="flex flex-col gap-0.5">
-                <code className="font-mono text-xs font-medium text-foreground wrap-anywhere">
-                  {tool.name}
-                </code>
-                {tool.description ? (
-                  <p className="text-xs text-muted-foreground wrap-anywhere">
-                    {tool.description}
-                  </p>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+          <div className="mt-2 flex flex-col gap-2">
+            <ul
+              aria-label={`${server.name} tools`}
+              className="divide-y divide-border/60 rounded-md border border-border/60 bg-background/40"
+            >
+              {visibleTools.map((tool) => (
+                <McpToolRow
+                  key={tool.name}
+                  serverName={server.name}
+                  tool={tool}
+                />
+              ))}
+            </ul>
+            {server.tools.length > INITIAL_VISIBLE_TOOLS ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="w-fit text-muted-foreground"
+                onClick={() => setShowAllTools((current) => !current)}
+              >
+                {hiddenToolsCount > 0
+                  ? `Show all ${server.tools.length} tools`
+                  : "Show fewer"}
+              </Button>
+            ) : null}
+          </div>
         </details>
       ) : null}
     </li>
@@ -434,9 +561,9 @@ function SkillRow({
           {skill.description ? (
             <span
               id={descriptionId}
-              className="text-sm text-muted-foreground wrap-anywhere"
+              className="line-clamp-2 text-sm leading-relaxed text-muted-foreground wrap-anywhere"
             >
-              {skill.description}
+              <InlineCodeText text={skill.description} />
             </span>
           ) : null}
         </label>
@@ -465,12 +592,12 @@ function SkillRow({
           </summary>
           <ul
             aria-label={`${skill.name} files`}
-            className="mt-2 flex flex-col gap-1.5 border-l border-border pl-4"
+            className="mt-2 divide-y divide-border/60 rounded-md border border-border/60 bg-background/40"
           >
             {skill.files.map((file) => (
               <li
                 key={file.path}
-                className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5"
+                className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-3 py-2"
               >
                 <code className="font-mono text-xs text-foreground wrap-anywhere">
                   {file.path}
